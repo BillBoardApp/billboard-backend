@@ -22,6 +22,11 @@ import { isBulkMessage, listingTimeOfCorrelationId } from "./retryLadder";
  * the 8 read again later was missing an update congress.gov's answer then had. About half the re-check calls went to
  * the few bills congress.gov re-stamps every few minutes, whose later listings fetch them anyway. So a re-check now
  * stops when a later listing was stored, and the default is 5 re-checks (75 minutes).
+ *
+ * 2026-12-02: the window that listed a bill can be longer than the 8 minutes the fetcher assumed (the poller's
+ * watermark trails slow runs), and a copy inside it looked older: all 10 re-checks that gave up over 11-25 to 12-02 were
+ * such copies, none missing an update. So the poller sends the start of the list request's range with each message
+ * (listedFrom), and the comparison takes it (listingWindowStart).
  */
 export type OlderCopyRecheckMode = "off" | "watch" | "on";
 
@@ -103,16 +108,38 @@ export const storedCopyListedAtMs = (rawBill: unknown): number | null =>
 export const isRecheckSuperseded = (storedListedAtMs: number | null, listedAtMs: number): boolean =>
   storedListedAtMs !== null && storedListedAtMs > listedAtMs;
 
+/** Where the listing's window started, and whether the message said so or it was assumed (listingWindowStart). */
+export interface ListingWindowStart {
+  startMs: number;
+  source: "message" | "assumed";
+}
+
 /**
- * Whether a bill answer is older than its listing: its update time is before the start of the window that listed it.
- * The fetcher does not know that start; the poller's window starts at the run before (SCHEDULE: 5 minutes) less its
- * 120-second overlap, so `windowSeconds` (480: those 7 minutes and one more for a late run) before the listing is
- * the earliest a listed row's time can be, counted from the window's top (the run start in whole seconds). A window
- * that was longer (a run after an outage) only makes a copy look older and costs re-checks, never one missed. No
- * update time: not older (nothing to compare).
+ * The earliest a listed row's time can be: the start of the time range of the list request that listed it.
+ * - The message's listedFrom (the poller sends it since 2026-12-02): congress.gov listed the row for a range starting
+ *   there, so the bill's update is no earlier. Taken when it is a time no later than the listing.
+ * - Otherwise (a message sent before then, or by a rollback's poller) assumed: the poller's window starts at the run
+ *   before (SCHEDULE: 5 minutes) less its 120-second overlap, so `windowSeconds` (480: those 7 minutes and one more for
+ *   a late run) before the window's top (the run start in whole seconds). A window that was longer makes a copy look
+ *   older: on 2026-11-25 to 12-02, 28 of 2,053 runs listed more than 8 minutes (their watermark trailed 1 to 4 runs),
+ *   and 35 copies inside their real window were checked again for nothing, the 10 re-checks that gave up among them.
  */
-export const isOlderThanListing = (updateMs: number | null, listedAtMs: number, windowSeconds: number): boolean =>
-  updateMs !== null && updateMs < Math.floor(listedAtMs / 1000) * 1000 - windowSeconds * 1000;
+export const listingWindowStart = (
+  listedFrom: unknown,
+  listedAtMs: number,
+  windowSeconds: number,
+): ListingWindowStart => {
+  const fromMs = isoTimeMs(listedFrom);
+  if (fromMs !== null && fromMs <= listedAtMs) return { startMs: fromMs, source: "message" };
+  return { startMs: Math.floor(listedAtMs / 1000) * 1000 - windowSeconds * 1000, source: "assumed" };
+};
+
+/**
+ * Whether a bill answer is older than its listing: its update time is before the start of the window that listed it
+ * (listingWindowStart). No update time: not older (nothing to compare).
+ */
+export const isOlderThanListing = (updateMs: number | null, windowStartMs: number): boolean =>
+  updateMs !== null && updateMs < windowStartMs;
 
 /**
  * What a re-check does: superseded (isRecheckSuperseded: a later listing was stored, no call), or with the bill's
@@ -130,13 +157,13 @@ export const decideOlderCopyRecheck = (input: {
   answerUpdateMs: number | null;
   /** The stored copy's update time; when it cannot be read, the update time the older answer had. */
   storedUpdateMs: number | null;
-  listedAtMs: number;
-  windowSeconds: number;
+  /** The start of the window that listed the bill (listingWindowStart). */
+  windowStartMs: number;
   attempt: number;
   maxRechecks: number;
 }): Exclude<OlderCopyRecheckOutcome, "superseded"> => {
-  const { answerUpdateMs, storedUpdateMs, listedAtMs, windowSeconds, attempt, maxRechecks } = input;
+  const { answerUpdateMs, storedUpdateMs, windowStartMs, attempt, maxRechecks } = input;
   if (answerUpdateMs === null || storedUpdateMs === null || answerUpdateMs > storedUpdateMs) return "newer";
-  if (!isOlderThanListing(storedUpdateMs, listedAtMs, windowSeconds)) return "caught_up";
+  if (!isOlderThanListing(storedUpdateMs, windowStartMs)) return "caught_up";
   return attempt < maxRechecks ? "still_older" : "gave_up";
 };

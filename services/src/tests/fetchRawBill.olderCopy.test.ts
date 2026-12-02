@@ -8,6 +8,7 @@ import {
   decideOlderCopyRecheck,
   isOlderThanListing,
   isRecheckSuperseded,
+  listingWindowStart,
   olderCopyRecheckOf,
   parseOlderCopyRecheckMode,
   pollerListingTimeMs,
@@ -360,21 +361,39 @@ describe("olderCopy: the rules", () => {
     expect(storedCopyUpdateMs(null)).toBeNull();
   });
 
-  it("calls an answer older than its listing only when its time is before the window's earliest start", () => {
+  it("takes the window start the poller sent, else assumes the window spans 480 s before the run start", () => {
     const listed = Date.parse(LISTED_AT);
-    // The window's top is the run start in whole seconds (19:13:39), so its earliest start is 19:05:39.
-    const edge = Date.parse("2026-11-19T19:05:39.000Z");
-    expect(isOlderThanListing(edge, listed, 480)).toBe(false);
-    expect(isOlderThanListing(edge - 1, listed, 480)).toBe(true);
-    expect(isOlderThanListing(Date.parse(LISTED_UPDATE), listed, 480)).toBe(false);
-    expect(isOlderThanListing(Date.parse(OLD_UPDATE), listed, 480)).toBe(true);
-    expect(isOlderThanListing(null, listed, 480)).toBe(false);
+    // The window's top is the run start in whole seconds (19:13:39), so the assumed start is 19:05:39.
+    const assumed = { startMs: Date.parse("2026-11-19T19:05:39.000Z"), source: "assumed" };
+    expect(listingWindowStart(undefined, listed, 480)).toEqual(assumed);
+    // A run whose watermark trailed: its window started 37 minutes back, which the 480 s do not cover.
+    expect(listingWindowStart("2026-11-19T18:36:39.000Z", listed, 480)).toEqual({
+      startMs: Date.parse("2026-11-19T18:36:39.000Z"),
+      source: "message",
+    });
+    // A later slice of the window starts after the assumed start; so can the run itself.
+    expect(listingWindowStart("2026-11-19T19:10:00.000Z", listed, 480).startMs).toBe(
+      Date.parse("2026-11-19T19:10:00Z"),
+    );
+    expect(listingWindowStart(LISTED_AT, listed, 480).source).toBe("message");
+    // Not a time, or after the listing: assumed.
+    for (const value of ["2026-11-19T19:13:40.000Z", "2026-11-19", "yesterday", "", null, 1_795_000_000_000, {}]) {
+      expect(listingWindowStart(value, listed, 480)).toEqual(assumed);
+    }
+  });
+
+  it("calls an answer older than its listing only when its time is before the window's start", () => {
+    const start = Date.parse("2026-11-19T19:05:39.000Z");
+    expect(isOlderThanListing(start, start)).toBe(false);
+    expect(isOlderThanListing(start - 1, start)).toBe(true);
+    expect(isOlderThanListing(Date.parse(LISTED_UPDATE), start)).toBe(false);
+    expect(isOlderThanListing(Date.parse(OLD_UPDATE), start)).toBe(true);
+    expect(isOlderThanListing(null, start)).toBe(false);
   });
 
   it("decides a re-check: newer, caught_up, still_older, then gave_up on the last", () => {
     const base = {
-      listedAtMs: Date.parse(LISTED_AT),
-      windowSeconds: 480,
+      windowStartMs: Date.parse("2026-11-19T19:05:39.000Z"),
       attempt: 1,
       maxRechecks: 2,
     };
@@ -431,7 +450,9 @@ describe('OLDER_COPY_RECHECK "on" (as shipped)', () => {
       event: "older_copy",
       billUpdatedAt: "2026-07-28T08:06:33.000Z",
       listedAt: LISTED_AT,
-      listingWindowSeconds: 480,
+      // The message carries no listedFrom (sent before 2026-12-02): the window is assumed to span 480 s.
+      windowFrom: "2026-11-19T19:05:39.000Z",
+      windowFromSource: "assumed",
       recheckAttempt: 0,
       nextRecheckAttempt: 1,
       maxRechecks: 5,
@@ -708,6 +729,82 @@ describe('OLDER_COPY_RECHECK "on" (as shipped)', () => {
     expect(
       lineWith("congress.gov's bill answer is older than its listing; the bill text retry fetches it again"),
     ).toMatchObject({ recheckAttempt: 0 });
+  });
+});
+
+describe("the window start the poller sends (listedFrom, 2026-12-02)", () => {
+  // H.R. 77's run (19:13:39) listed a window that started 37 minutes back, its watermark trailing slow runs:
+  // BETWEEN_UPDATE (18:40:02) is inside it, though older than the 480 s the fetcher assumes.
+  const WIDE_FROM = "2026-11-19T18:36:39.000Z";
+  // A later slice of a busy window, which starts after the assumed start (19:05:39).
+  const SLICE_FROM = "2026-11-19T19:10:00.000Z";
+  const SLICE_UPDATE = "2026-11-19T19:08:00Z";
+  const STILL_OLDER = "Checked congress.gov's bill answer again: still older than its listing; checking again later";
+
+  it("checks nothing again for a copy inside the window that listed it, however far back that started", async () => {
+    const handler = loadHandler("on");
+    congress.billUpdates = [BETWEEN_UPDATE];
+
+    expect((await handler(event({ ...BODY, listedFrom: WIDE_FROM }))).batchItemFailures).toEqual([]);
+
+    expect(storedUpdate()).toBe(BETWEEN_UPDATE);
+    expect(sentTo(DIFFER_QUEUE)).toHaveLength(1);
+    expect(rechecksSent()).toEqual([]);
+    expect(metricDatums("RawBillOlderThanListing")).toEqual([]);
+  });
+
+  it("checks the same copy again on a message without it, as before", async () => {
+    const handler = loadHandler("on");
+    congress.billUpdates = [BETWEEN_UPDATE];
+
+    expect((await handler(event())).batchItemFailures).toEqual([]);
+
+    expect(rechecksSent()).toHaveLength(1);
+    expect(lineWith(OLDER_THAN_LISTING)).toMatchObject({
+      windowFrom: "2026-11-19T19:05:39.000Z",
+      windowFromSource: "assumed",
+    });
+  });
+
+  it("checks a copy older than its slice's start again, and each re-check keeps it and decides by it", async () => {
+    const handler = loadHandler("on");
+    congress.billUpdates = [SLICE_UPDATE];
+    const body = { ...BODY, listedFrom: SLICE_FROM };
+
+    expect((await handler(event(body))).batchItemFailures).toEqual([]);
+
+    expect(lineWith(OLDER_THAN_LISTING)).toMatchObject({
+      billUpdatedAt: "2026-11-19T19:08:00.000Z",
+      windowFrom: SLICE_FROM,
+      windowFromSource: "message",
+    });
+    expect(JSON.parse(rechecksSent()[0].MessageBody)).toEqual({
+      ...body,
+      olderCopyRecheck: { attempt: 1, updateDate: "2026-11-19T19:08:00.000Z" },
+    });
+
+    // The answer stays at 19:08. Against the assumed start (19:05:39) the stored copy would be caught up; against the
+    // slice's start it is still older, so the re-check goes on, and the next one keeps the slice's start.
+    expect((await runLastRecheck(handler)).batchItemFailures).toEqual([]);
+    expect(recheckOutcomes()).toEqual(["still_older"]);
+    expect(lineWith(STILL_OLDER)).toMatchObject({ windowFrom: SLICE_FROM, windowFromSource: "message" });
+    expect(JSON.parse(rechecksSent()[0].MessageBody)).toMatchObject({
+      listedFrom: SLICE_FROM,
+      olderCopyRecheck: { attempt: 2 },
+    });
+  });
+
+  it("assumes the 480 s when the window start sent is after the listing or not a time", async () => {
+    for (const listedFrom of ["2026-11-19T19:20:00.000Z", "2026-11-19", "soon"]) {
+      const handler = loadHandler("on");
+      congress.billUpdates = [BETWEEN_UPDATE];
+      nextInvocation();
+
+      expect((await handler(event({ ...BODY, listedFrom }))).batchItemFailures).toEqual([]);
+
+      expect(rechecksSent()).toHaveLength(1);
+      expect(lineWith(OLDER_THAN_LISTING)).toMatchObject({ windowFromSource: "assumed" });
+    }
   });
 });
 
