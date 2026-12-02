@@ -439,6 +439,14 @@ const enqueuedGuids = (): string[] =>
     (cmd.input.Entries as Array<{ MessageBody: string }>).map((entry) => JSON.parse(entry.MessageBody).guid as string),
   );
 
+// The bodies sent since the mock was last cleared.
+const enqueuedBodies = (): Array<{ guid: string; listedFrom?: string }> =>
+  mockSQSSend.mock.calls.flatMap(([cmd]) =>
+    (cmd.input.Entries as Array<{ MessageBody: string }>).map((entry) => JSON.parse(entry.MessageBody)),
+  );
+const listedFromOf = (guid: string): string | undefined =>
+  enqueuedBodies().find((body) => body.guid === guid)?.listedFrom;
+
 const metricData = (metricName: string): Array<{ MetricName: string; Dimensions?: unknown; Value: number }> =>
   mockCloudWatchSend.mock.calls.flatMap(([cmd]) =>
     (cmd.input.MetricData ?? []).filter((datum: { MetricName?: string }) => datum.MetricName === metricName),
@@ -553,6 +561,12 @@ describe("billsApiPoller windows across runs (REL-06, REL-56)", () => {
     expect(url.searchParams.get("limit")).toBe("250");
     // Asked for, though congress.gov does not keep to it (REL-56): nothing here relies on the order.
     expect(url.searchParams.get("sort")).toBe("updateDate+desc");
+    // REL-56 (2026-12-02): each message says where the window it was listed in started, here 34 hours before the run:
+    // FetchRawBill compares the bill's answer to that, not to the 8 minutes a window usually spans.
+    expect(enqueuedBodies().map((body) => body.listedFrom)).toEqual(Array(5).fill("2026-02-28T23:58:00.000Z"));
+    expect(logLinesWithMessage(console.log, "Enqueued bill")).toContainEqual(
+      expect.objectContaining({ guid: "BILLS-119hr901", listedFrom: "2026-02-28T23:58:00.000Z" }),
+    );
     expect(persistedState.cursors.hr).toEqual(cursorAtWatermark(topIso));
     // The fields code from before REL-56 reads: the midnight that starts the next window.
     expect(persistedState.cursors.hr).toMatchObject({
@@ -703,6 +717,29 @@ describe("billsApiPoller sliced listing (REL-56)", () => {
     expect(pagingWarnings()).toEqual([]);
     expect(metricData("BillPollerPageDrift")).toEqual([]);
     expect(persistedState.cursors.hr).toEqual(cursorAtWatermark(topIso));
+  });
+
+  it("sends each bill with the start of the slice that listed it, which its update is no earlier than", async () => {
+    reloadHandler({ MAX_PAGES_PER_BILL_TYPE: "100" });
+    const bills = billsAtRandom(600, "2026-11-07T08:58:00.000Z", topIso);
+    const updateOf = new Map(bills.map((bill) => [`BILLS-119hr${bill.number}`, Date.parse(bill.at)]));
+    mockFetch.mockImplementation(serveBillList(bills, { reorder: shuffledEachRequest() }));
+
+    await runAt(topIso);
+
+    const requestedFroms = new Set(
+      requestUrls().map((url) => new Date(url.searchParams.get("fromDateTime") ?? "").toISOString()),
+    );
+    const bodies = enqueuedBodies();
+    expect(bodies).toHaveLength(600);
+    for (const body of bodies) {
+      expect(requestedFroms.has(body.listedFrom ?? "")).toBe(true);
+      expect(updateOf.get(body.guid)).toBeGreaterThanOrEqual(Date.parse(body.listedFrom ?? ""));
+    }
+    // A slice's start is later than the window's for every slice but the first: tighter than the window's start.
+    const listedFroms = new Set(bodies.map((body) => body.listedFrom));
+    expect(listedFroms.size).toBeGreaterThan(1);
+    expect(listedFroms.has("2026-11-07T08:58:00.000Z")).toBe(true);
   });
 
   it("splits a slice at a + floor((b - a) / 2) into [a, m + 1] and [m, b], in whole seconds", async () => {
@@ -3548,6 +3585,11 @@ describe("billsApiPoller same-day updates and the watermark (REL-56)", () => {
     );
 
     expect(await runAt("2026-11-08T09:00:00.000Z")).toEqual(hr("3", "2"));
+    // The unfiltered list is read down to the day the window starts in: no row it sends was updated before that day.
+    expect(enqueuedBodies().map((body) => body.listedFrom)).toEqual([
+      "2026-11-07T00:00:00.000Z",
+      "2026-11-07T00:00:00.000Z",
+    ]);
 
     expect(requestUrls().map((url) => [url.searchParams.has("fromDateTime"), url.searchParams.get("offset")])).toEqual([
       [true, "0"],
@@ -3743,6 +3785,8 @@ describe("billsApiPoller same-day updates and the watermark (REL-56)", () => {
         const guids = await runAt("2026-11-07T16:00:00.000Z");
 
         expect(guids).toEqual(hr("2", "7"));
+        // Sent with the start of the probe's window, which listed it: its update (14:56:00Z) is no earlier.
+        expect(listedFromOf("BILLS-119hr7")).toBe("2026-11-07T14:53:00.000Z");
         expect(probeUrls()).toHaveLength(1);
         expect(metricData("BillPollerLateRows")).toEqual([
           { MetricName: "BillPollerLateRows", Unit: "Count", Value: 1 },

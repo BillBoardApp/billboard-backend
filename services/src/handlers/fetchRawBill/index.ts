@@ -72,11 +72,13 @@ import {
   decideOlderCopyRecheck,
   isOlderThanListing,
   isRecheckSuperseded,
+  listingWindowStart,
   olderCopyRecheckOf,
   parseOlderCopyRecheckMode,
   pollerListingTimeMs,
   storedCopyListedAtMs,
   storedCopyUpdateMs,
+  type ListingWindowStart,
   type OlderCopyRecheck,
   type OlderCopyRecheckMode,
   type OlderCopyRecheckOutcome,
@@ -205,8 +207,8 @@ const FETCH_RETRY_ON = FETCH_RETRY_LADDER !== null;
  * REL-56 (2026-11-21): a poller message whose fetched bill answer is older than its listing (olderCopy.ts). Under
  * OLDER_COPY_RECHECK "on" it is sent again to UpdatedBillsQueue (TEXT_RETRY_QUEUE_URL, as the text retry) after
  * OLDER_COPY_RECHECK_DELAY_SECONDS (SQS allows 900 at most), at most OLDER_COPY_MAX_RECHECKS times (5 since
- * 2026-11-25: 75 minutes; it was 2, olderCopy.ts); a listed row's time is at most OLDER_COPY_LISTING_WINDOW_SECONDS
- * before the run that listed it.
+ * 2026-11-25: 75 minutes; it was 2, olderCopy.ts); a listed row's time is no earlier than the message's listedFrom, or,
+ * on a message without it, at most OLDER_COPY_LISTING_WINDOW_SECONDS before the run that listed it.
  */
 const OLDER_COPY_RECHECK_MODE: OlderCopyRecheckMode = parseOlderCopyRecheckMode(process.env.OLDER_COPY_RECHECK);
 const OLDER_COPY_RECHECK_DELAY_SECONDS = positiveIntegerEnv("OLDER_COPY_RECHECK_DELAY_SECONDS", 900, 900);
@@ -247,6 +249,11 @@ interface FeedItem {
    * title by it (messageListing).
    */
   listedAt?: string;
+  /**
+   * REL-56 (2026-12-02): on the poller's messages, the start (ISO) of the time range of the list request that listed
+   * the bill: its update is no earlier (olderCopy.ts, listingWindowStart). Re-checks and text retries keep it.
+   */
+  listedFrom?: string;
   /** REL-56 (2026-11-21): set on the re-check FetchRawBill sends itself when the bill's answer was older (olderCopy.ts). */
   olderCopyRecheck?: OlderCopyRecheck;
 }
@@ -1010,6 +1017,16 @@ const isoOf = (ms: number | null): string | null => (ms === null ? null : new Da
 /** Whether this fetch may send an older-copy re-check: "on", with the queue set. */
 const olderCopyRechecksSent = (): boolean => OLDER_COPY_RECHECK_MODE === "on" && TEXT_RETRY_QUEUE_URL !== "";
 
+/** Where the window that listed the message's bill started: its listedFrom, else assumed (listingWindowStart). */
+const listingWindowOf = (feedItem: FeedItem, listedAtMs: number): ListingWindowStart =>
+  listingWindowStart(feedItem.listedFrom, listedAtMs, OLDER_COPY_LISTING_WINDOW_SECONDS);
+
+/** The window start's log fields. */
+const windowFields = (window: ListingWindowStart): { windowFrom: string | null; windowFromSource: string } => ({
+  windowFrom: isoOf(window.startMs),
+  windowFromSource: window.source,
+});
+
 /**
  * After a full fetch is stored: when the poller listed the bill (listedAtMs) and the bill's answer is older than that
  * listing, count it (RawBillOlderThanListing, on a first fetch) and, under "on", send the next re-check unless this was
@@ -1026,13 +1043,14 @@ const handleOlderCopy = async (
 ): Promise<void> => {
   if (OLDER_COPY_RECHECK_MODE === "off" || listedAtMs === null) return;
   const updateMs = billAnswerUpdateMs(billAnswer);
-  if (!isOlderThanListing(updateMs, listedAtMs, OLDER_COPY_LISTING_WINDOW_SECONDS)) return;
+  const window = listingWindowOf(feedItem, listedAtMs);
+  if (!isOlderThanListing(updateMs, window.startMs)) return;
   const fields = {
     event: "older_copy",
     olderCopyRecheckMode: OLDER_COPY_RECHECK_MODE,
     billUpdatedAt: isoOf(updateMs),
     listedAt: isoOf(listedAtMs),
-    listingWindowSeconds: OLDER_COPY_LISTING_WINDOW_SECONDS,
+    ...windowFields(window),
     recheckAttempt: attempt,
   };
   if (attempt === 0) await putMetric(METRIC_NAMESPACE, "RawBillOlderThanListing", 1);
@@ -1114,11 +1132,11 @@ const recheckOlderCopy = async (
   await emitCoreApiCallsMetric(1);
   const answerUpdateMs = billAnswerUpdateMs(answer);
   const storedUpdateMs = storedCopyUpdateMs(stored) ?? (recheck.updateDate ? Date.parse(recheck.updateDate) : null);
+  const window = listingWindowOf(feedItem, listedAtMs);
   const outcome = decideOlderCopyRecheck({
     answerUpdateMs,
     storedUpdateMs,
-    listedAtMs,
-    windowSeconds: OLDER_COPY_LISTING_WINDOW_SECONDS,
+    windowStartMs: window.startMs,
     attempt: recheck.attempt,
     maxRechecks: OLDER_COPY_MAX_RECHECKS,
   });
@@ -1131,6 +1149,7 @@ const recheckOlderCopy = async (
     billUpdatedAt: isoOf(answerUpdateMs),
     storedUpdatedAt: isoOf(storedUpdateMs),
     listedAt: isoOf(listedAtMs),
+    ...windowFields(window),
   };
   if (outcome === "newer") {
     logger.info("Checked congress.gov's bill answer again: newer than the stored copy; fetching the bill", fields);

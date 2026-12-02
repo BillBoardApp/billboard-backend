@@ -17,6 +17,12 @@ export interface UpdatedBillMessage {
   congress?: string;
   billNumber?: string;
   updateDate?: string;
+  /**
+   * REL-56 (2026-12-02): the start (ISO) of the time range of the list request that listed the row, so its update is
+   * no earlier; FetchRawBill compares the bill's answer to it (olderCopy.ts). The poller sets it when it sends the
+   * message (sendBatches), not here: refetch:stale-bills' messages carry none.
+   */
+  listedFrom?: string;
 }
 
 export const toTrimmedString = (value: unknown): string => (typeof value === "string" ? value.trim() : "");

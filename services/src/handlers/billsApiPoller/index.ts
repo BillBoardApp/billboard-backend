@@ -1175,7 +1175,7 @@ const pollBillType = async (
   let discovered = 0;
   let missingUpdateDateCount = 0;
   let apiCalls = 0;
-  const enqueuePage = async (pageMessages: UpdatedBillMessage[]): Promise<void> => {
+  const enqueuePage = async (pageMessages: UpdatedBillMessage[], listedFrom: string | null): Promise<void> => {
     const fresh = collapseToLatestPerGuid(pageMessages).filter((message) => !handledGuids.has(message.guid));
     discovered += fresh.length;
     missingUpdateDateCount += fresh.filter((message) => !message.updateDate).length;
@@ -1184,7 +1184,7 @@ const pollBillType = async (
           admitTrailingUpdate(gate, message.guid, latestActions.get(message) ?? { text: "", actionDate: "" }),
         )
       : fresh;
-    enqueued += await sendBatches(admitted, runStartedAtIso);
+    enqueued += await sendBatches(admitted, runStartedAtIso, listedFrom);
     for (const message of fresh) {
       handledGuids.add(message.guid);
       if (message.billNumber) handledNumbers.add(message.billNumber);
@@ -1260,12 +1260,15 @@ const pollBillType = async (
     return { kind: "page", rows, count };
   };
 
-  // Enqueues an answer's rows. Returns each row's guid (null for a row with no bill number), and whether the unfiltered
-  // fallback reached a row dated before `fromDay` (rows are dated by day), where it stops.
+  // Enqueues an answer's rows, each with `listedFrom`: the start of the range the answer was asked for (the unfiltered
+  // fallback's: the start of `fromDay`), which no listed row's update is before. Returns each row's guid (null for a
+  // row with no bill number), and whether the unfiltered fallback reached a row dated before `fromDay` (rows are dated
+  // by day), where it stops.
   const takeRows = async (
     scan: ScanProgress,
     rows: UnknownRecord[],
     fromDay: string | null,
+    listedFrom: string | null,
   ): Promise<{ rowGuids: Array<string | null>; reachedEarlierDay: boolean }> => {
     const rowGuids: Array<string | null> = [];
     const pageMessages: UpdatedBillMessage[] = [];
@@ -1284,7 +1287,7 @@ const pollBillType = async (
       if (gate) latestActions.set(msg, latestActionOf(row));
       pageMessages.push(msg);
     }
-    await enqueuePage(pageMessages);
+    await enqueuePage(pageMessages, listedFrom);
     return { rowGuids, reachedEarlierDay };
   };
 
@@ -1337,7 +1340,7 @@ const pollBillType = async (
       if (pages === 1) firstCount = pageCount;
       // A resumed range's top is in the past: a row that shows in it now came late, so it explains nothing it lacks.
       if (!resume && count !== null && pageCount !== null && pageCount > count) risen += pageCount - count;
-      const { rowGuids, reachedEarlierDay } = await takeRows(scan, rows, fromDay);
+      const { rowGuids, reachedEarlierDay } = await takeRows(scan, rows, fromDay, range?.from ?? fromDay);
       for (const guid of rowGuids) if (guid !== null) listedGuids.add(guid);
 
       // A resumed paging whose first page has no count cannot be checked for rows that moved since: read the range
@@ -1542,10 +1545,11 @@ const pollBillType = async (
         outcome.incompleteReason = "max_pages";
         return false;
       }
-      const read = await requestPage(scan, sliceRange(slice), 0);
+      const range = sliceRange(slice);
+      const read = await requestPage(scan, range, 0);
       if (read.kind !== "page") return stopOn(read);
       if (outcome.windowRows === undefined) outcome.windowRows = read.count;
-      const { rowGuids } = await takeRows(scan, read.rows, null);
+      const { rowGuids } = await takeRows(scan, read.rows, null, range.from);
       const { rows, count } = read;
       // Rows by bill, so a row listed twice cannot stand in for one left out; a row with no bill number counts once.
       const distinctRows =
@@ -1781,13 +1785,21 @@ const pollBillType = async (
 
 // Each bill starts its pipeline trace here: the correlation id "<runStartedAt>:<guid>" goes in the
 // message's correlationId attribute and every later hop copies it (OBS-10, shared/correlation.ts).
-const sendBatches = async (messages: UpdatedBillMessage[], runStartedAtIso: string): Promise<number> => {
+// `listedFrom` (REL-56, 2026-12-02): the start of the time range the rows were listed for, sent in each body, so
+// FetchRawBill compares the bill's answer to where its window really started (olderCopy.ts).
+const sendBatches = async (
+  messages: UpdatedBillMessage[],
+  runStartedAtIso: string,
+  listedFrom: string | null,
+): Promise<number> => {
   if (messages.length === 0) return 0;
 
   const runStartedAt = new Date(runStartedAtIso);
   let enqueued = 0;
   for (let i = 0; i < messages.length; i += QUEUE_BATCH_SIZE) {
-    const batch = messages.slice(i, i + QUEUE_BATCH_SIZE);
+    const batch = messages
+      .slice(i, i + QUEUE_BATCH_SIZE)
+      .map((message): UpdatedBillMessage => (listedFrom === null ? message : { ...message, listedFrom }));
     const correlationIds = batch.map((item) => mintCorrelationId(item.guid, runStartedAt));
     const response = await sqs.send(
       new SendMessageBatchCommand({
@@ -1817,6 +1829,7 @@ const sendBatches = async (messages: UpdatedBillMessage[], runStartedAtIso: stri
         guid: item.guid,
         correlationId: correlationIds[idx],
         updateDate: item.updateDate,
+        listedFrom: item.listedFrom,
       }),
     );
     enqueued += response.Successful ? response.Successful.length : batch.length;
@@ -2263,7 +2276,7 @@ const checkLateRows = async (
           ),
       );
       if (late.length > 0) {
-        enqueued = await sendBatches(late, run.runStartedAtIso);
+        enqueued = await sendBatches(late, run.runStartedAtIso, old.from);
         await emitMetric("BillPollerLateRows", late.length);
         logger.warn("Bills showed in congress.gov's list after their window was read; enqueued them now", {
           ...line,
