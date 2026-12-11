@@ -829,12 +829,6 @@ export const HELD_2026_12_11: readonly ReviewedResolution[] = [
     officialTitle: "Recognizing the 30th anniversary of the Dayton Peace Accords.",
   },
   {
-    guid: "BILLS-119sconres9",
-    billType: "sconres",
-    headline: "Recognize abortion providers on March 10",
-    officialTitle: null,
-  },
-  {
     guid: "BILLS-119sres128",
     billType: "sres",
     headline: "Recognize March 14, 2025, as Black Midwives Day",
@@ -1083,13 +1077,6 @@ export const HELD_2026_12_11: readonly ReviewedResolution[] = [
     headline: "Recognizes biodiversity conservation and Armenia's hosting of international conference",
     officialTitle:
       "Recognizing the importance of biodiversity conservation, welcoming the Republic of Armenia as host of the Seventeenth Meeting of the Conference of the Parties to the Convention on Biological Diversity, and supporting the protection of Armenia’s sovereign territory and natural heritage.",
-  },
-  {
-    guid: "BILLS-119hres329",
-    billType: "hres",
-    headline: "Commemorates Louisville shootings and reaffirms commitment against gun violence",
-    officialTitle:
-      "Commemorating the second anniversary of the shootings that occurred in Louisville, Kentucky, on April 10, 2023, in the Old National Bank building, and near Jefferson Community and Technical College and the shooting on April 15, 2023, in Chickasaw Park, honoring the memory of the victims of the attacks, expressing support to all those impacted by these tragedies, and reaffirming the commitment of the House of Representatives to support all victims of gun violence.",
   },
   {
     guid: "BILLS-119hres361",
@@ -1369,5 +1356,268 @@ export const GUARD_DECIDED_2026_12_11: readonly ReviewedResolution[] = [
     headline: "Recognize need to support mothers in workforce through Mom Economy",
     officialTitle:
       "Recognizing that the United States needs to support and strengthen mothers in the workforce by investing in the Mom Economy.",
+  },
+];
+
+/**
+ * The maintainers' answers of 2026-12-11 to the review's open questions: ceremonial, by guid (CURATED_OVERRIDES true),
+ * with the headline and official title each stored processed bill had on 2026-12-11.
+ */
+export const CEREMONIAL_2026_12_11: readonly ReviewedResolution[] = [
+  {
+    guid: "BILLS-119hres787",
+    billType: "hres",
+    headline: "Designate September 2025 as Hawaiian History Month",
+    officialTitle:
+      "Expressing support for the designation of September 2025 as Hawaiian History Month to recognize the history, culture and contributions of Native Hawaiians and reaffirm the United States Federal trust responsibility to the Native Hawaiian community to support their well-being.",
+  },
+  {
+    guid: "BILLS-119hres1590",
+    billType: "hres",
+    headline: "Designate September 2026 as Hawaiian History Month",
+    officialTitle:
+      "Expressing support for the designation of September 2026 as Hawaiian History Month to recognize the history, culture, and contributions of Native Hawaiians and reaffirm the United States Federal trust responsibility to the Native Hawaiian Community to support their well-being.",
+  },
+  {
+    guid: "BILLS-119sres419",
+    billType: "sres",
+    headline: "Designate September 2025 as Hawaiian History Month",
+    officialTitle:
+      "Expressing support for the designation of September 2025 as Hawaiian History Month to recognize the history, culture and contributions of Native Hawaiians and reaffirm the United States Federal trust responsibility to the Native Hawaiian Community to support their well-being.",
+  },
+  {
+    guid: "BILLS-119hres329",
+    billType: "hres",
+    headline: "Commemorates Louisville shootings and reaffirms commitment against gun violence",
+    officialTitle:
+      "Commemorating the second anniversary of the shootings that occurred in Louisville, Kentucky, on April 10, 2023, in the Old National Bank building, and near Jefferson Community and Technical College and the shooting on April 15, 2023, in Chickasaw Park, honoring the memory of the victims of the attacks, expressing support to all those impacted by these tragedies, and reaffirming the commitment of the House of Representatives to support all victims of gun violence.",
+  },
+  {
+    guid: "BILLS-119hres1572",
+    billType: "hres",
+    headline: "Recognize National LGBTQ+ Servicemembers and Veterans Day",
+    officialTitle: "Encouraging the recognition of a National LGBTQ+ Servicemembers and Veterans Day.",
+  },
+  {
+    guid: "BILLS-119sres408",
+    billType: "sres",
+    headline: "Recognizes September 20, 2025, as National LGBTQ+ Servicemembers and Veterans Day",
+    officialTitle: "Recognizing September 20, 2025, as National LGBTQ+ Servicemembers and Veterans Day.",
+  },
+  {
+    guid: "BILLS-119sres868",
+    billType: "sres",
+    headline: "Recognize September 20, 2026 as LGBTQ+ Servicemembers and Veterans Day",
+    officialTitle: "Recognizing September 20, 2026, as National LGBTQ+ Servicemembers and Veterans Day.",
+  },
+  {
+    guid: "BILLS-119sres756",
+    billType: "sres",
+    headline: "Recognize Gun Violence Awareness Day and Month",
+    officialTitle: null,
+  },
+  {
+    guid: "BILLS-119hres457",
+    billType: "hres",
+    headline: "Designate June 6, 2025 as National Gun Violence Awareness Day",
+    officialTitle:
+      "Expressing support for the designation of June 6, 2025, as National Gun Violence Awareness Day and June 2025 as National Gun Violence Awareness Month.",
+  },
+  {
+    guid: "BILLS-119sres260",
+    billType: "sres",
+    headline: "Designates June 6, 2025 as National Gun Violence Awareness Day",
+    officialTitle:
+      "Expressing support for the designation of June 6, 2025, as National Gun Violence Awareness Day and June 2025 as National Gun Violence Awareness Month.",
+  },
+  {
+    guid: "BILLS-119hres1342",
+    billType: "hres",
+    headline: "Designate June 5, 2026, as National Gun Violence Awareness Day",
+    officialTitle:
+      "Expressing support for the designation of June 5, 2026, as National Gun Violence Awareness Day and June 2026 as National Gun Violence Awareness Month.",
+  },
+  {
+    guid: "BILLS-119hres1477",
+    billType: "hres",
+    headline: "Honors Small Firearm Makers and Designates National Shooting Sports Month",
+    officialTitle:
+      "Honoring the contributions of small manufacturers of firearms to the economy, culture, and recreational heritage of the United States and supporting the designation of August 2026 as National Shooting Sports Month.",
+  },
+  {
+    guid: "BILLS-119hconres18",
+    billType: "hconres",
+    headline: "Recognize Abortion Providers Appreciation Day",
+    officialTitle: null,
+  },
+  {
+    guid: "BILLS-119hconres78",
+    billType: "hconres",
+    headline: "Honor Abortion Providers Day",
+    officialTitle: null,
+  },
+  {
+    guid: "BILLS-119sconres9",
+    billType: "sconres",
+    headline: "Recognize abortion providers on March 10",
+    officialTitle: null,
+  },
+  {
+    guid: "BILLS-119hres1225",
+    billType: "hres",
+    headline: "Commend Pakistan for mediating U.S.-Israel-Iran peace",
+    officialTitle:
+      "Commending the Islamic Republic of Pakistan for its efforts to facilitate peace between the United States and Israel with Iran.",
+  },
+  {
+    guid: "BILLS-119hres219",
+    billType: "hres",
+    headline: "Recognizes Fellowship Programs for Foreign Affairs Workforce",
+    officialTitle:
+      "Recognizing the contributions of the Charles B. Rangel Graduate Fellowship Program, the Thomas R. Pickering Foreign Affairs Graduate Fellowship Program, the William D. Clarke, Sr. Diplomatic Security Fellowship, and the Donald M. Payne International Development Graduate Fellowship Program to advance America’s national security, development, and diplomacy efforts.",
+  },
+  {
+    guid: "BILLS-119hres225",
+    billType: "hres",
+    headline: "Designate March as Autoimmune Awareness Month",
+    officialTitle:
+      "Supporting the designation of March as Autoimmune Awareness Month and supporting efforts to increase awareness of autoimmune diseases and increase funding for autoimmune disease research.",
+  },
+  {
+    guid: "BILLS-119sres210",
+    billType: "sres",
+    headline: "Honor Blinded Veterans Association 80th Anniversary",
+    officialTitle: "Honoring and commending the 80th anniversary of the Blinded Veterans Association.",
+  },
+  {
+    guid: "BILLS-119sres437",
+    billType: "sres",
+    headline: "Honors pilots and personnel in Operation Midnight Hammer",
+    officialTitle:
+      "Honoring the pilots, maintainers, analysts, sailors, support aircraft, and families, among various other essential groups involved in the success of Operation Midnight Hammer.",
+  },
+  {
+    guid: "BILLS-119sres482",
+    billType: "sres",
+    headline: "Recognize National Veterans Small Business Week",
+    officialTitle:
+      "Recognizing the week of November 3 through November 7, 2025, as National Veterans Small Business Week.",
+  },
+  {
+    guid: "BILLS-119sres509",
+    billType: "sres",
+    headline: "Designates October 16, 2025 and 2026 as World Food Day",
+    officialTitle: "Designating October 16, 2025, and October 16, 2026, as World Food Day.",
+  },
+  {
+    guid: "BILLS-119sres540",
+    billType: "sres",
+    headline: "Recognizes Human Rights Day and Universal Declaration Anniversary",
+    officialTitle:
+      "Recognizing Human Rights Day on December 10, 2025, and commemorating the 77th anniversary of the Universal Declaration of Human Rights and the Celebration of Human Rights Day.",
+  },
+  {
+    guid: "BILLS-119sres580",
+    billType: "sres",
+    headline: "Honor cops who protected Capitol on January 6",
+    officialTitle: null,
+  },
+  {
+    guid: "BILLS-119sres587",
+    billType: "sres",
+    headline: "National School Choice Week",
+    officialTitle: null,
+  },
+  {
+    guid: "BILLS-119sres613",
+    billType: "sres",
+    headline: "Recognize Army-Navy Football Game as America's Game",
+    officialTitle: "A resolution recognizing the Army-Navy football game as America’s Game.",
+  },
+  {
+    guid: "BILLS-119sres762",
+    billType: "sres",
+    headline: "Designate Second Friday in June as National Service and Conservation Corps Day",
+    officialTitle:
+      "Supporting the designation of the second Friday in June as National Service and Conservation Corps Day.",
+  },
+  {
+    guid: "BILLS-119sres933",
+    billType: "sres",
+    headline: "Designate October 2026 as National Dyslexia Awareness Month",
+    officialTitle: "Expressing support for the designation of October 2026 as National Dyslexia Awareness Month.",
+  },
+  {
+    guid: "BILLS-119sres958",
+    billType: "sres",
+    headline: "Recognize National Veterans Small Business Week",
+    officialTitle:
+      "Recognizing the week of November 9 through November 13, 2026, as National Veterans Small Business Week.",
+  },
+  {
+    guid: "BILLS-119sres246",
+    billType: "sres",
+    headline: "Recognize Jewish American Heritage Month and Counter Antisemitism",
+    officialTitle:
+      "Recognizing the significance of Jewish American Heritage Month and calling on elected officials and civil society leaders to counter antisemitism.",
+  },
+  {
+    guid: "BILLS-119hres352",
+    billType: "hres",
+    headline: "Calls on leaders to counter antisemitism and educate on Jewish American contributions",
+    officialTitle:
+      "Calling on elected officials and civil society leaders to counter antisemitism and educate the public on the contributions of the Jewish American community.",
+  },
+  {
+    guid: "BILLS-119hres1251",
+    billType: "hres",
+    headline: "Fight antisemitism and celebrate Jewish-American contributions",
+    officialTitle: null,
+  },
+  {
+    guid: "BILLS-119hres1565",
+    billType: "hres",
+    headline: "Issue Commemorative Stamp Honoring Lewis Howard Latimer",
+    officialTitle:
+      "Expressing the sense of the House of Representatives that the United States Postal Service should issue a commemorative postage stamp honoring Lewis Howard Latimer, in recognition of his distinctive life, scientific achievements, and his civic contributions to technological advancement, to commemorate the 178th year anniversary of his birth and that the Citizens Stamp Advisory Committee should recommend to the Postmaster General that such a stamp be issued.",
+  },
+  {
+    guid: "BILLS-119hres69",
+    billType: "hres",
+    headline: "Celebrates Hindu Americans and condemns anti-Hindu bigotry",
+    officialTitle:
+      "Celebrating Hindu Americans, condemning attacks on Hindu places of worship, Hinduphobia, and anti-Hindu bigotry, and for other purposes.",
+  },
+  {
+    guid: "BILLS-119hconres21",
+    billType: "hconres",
+    headline: "Recognizes wage disparity between men and women",
+    officialTitle: "Recognizing the significance of equal pay and the disparity between wages paid to men and women.",
+  },
+  {
+    guid: "BILLS-119hres1637",
+    billType: "hres",
+    headline: "Recognizes pay gap between disabled women and nondisabled men",
+    officialTitle:
+      "Recognizing the significance of equal pay and the pay disparity between disabled women and nondisabled men.",
+  },
+  {
+    guid: "BILLS-119sconres41",
+    billType: "sconres",
+    headline: "Recognizes wage gap between Latinas and White men",
+    officialTitle:
+      "Recognizing the significance of equal pay and the disparity in wages paid to Latinas in comparison to White, non-Hispanic men.",
+  },
+  {
+    guid: "BILLS-119hres1004",
+    billType: "hres",
+    headline: "Honor MLK and stand against hate",
+    officialTitle: null,
+  },
+  {
+    guid: "BILLS-119hres1077",
+    billType: "hres",
+    headline: "Honor a Black Army pioneer with a stamp",
+    officialTitle: null,
   },
 ];

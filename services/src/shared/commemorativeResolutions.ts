@@ -103,6 +103,55 @@ const CURATED_OVERRIDES: ReadonlyMap<string, boolean> = new Map([
   // Ceremonial, like hres48, though the headline fights or stops hate and the official title calls on or condemns.
   ["BILLS-119sres738", true], // "Celebrate Jewish American Heritage Month and fight hate"
   ["BILLS-119hres819", true], // "Honoring Indian Americans and stopping racism against them"
+  // 2026-12-11, the maintainers' answers to the review's open questions: ceremonial, whatever a title says.
+  // Hawaiian History Month: a heritage month; its Federal trust responsibility wording is standard.
+  ["BILLS-119hres787", true], // "Expressing support for the designation of September 2025 as Hawaiian History..."
+  ["BILLS-119hres1590", true], // "Expressing support for the designation of September 2026 as Hawaiian History..."
+  ["BILLS-119sres419", true], // "Expressing support for the designation of September 2025 as Hawaiian History..."
+  // The Louisville shootings anniversary, a memorial (it was held).
+  ["BILLS-119hres329", true], // "Commemorating the second anniversary of the shootings that occurred in..."
+  // LGBTQ+ Servicemembers and Veterans Day, an observance.
+  ["BILLS-119hres1572", true], // "Encouraging the recognition of a National LGBTQ+ Servicemembers and Veterans Day."
+  ["BILLS-119sres408", true], // "Recognizing September 20, 2025, as National LGBTQ+ Servicemembers and Veterans Day."
+  ["BILLS-119sres868", true], // "Recognizing September 20, 2026, as National LGBTQ+ Servicemembers and Veterans Day."
+  // Gun Violence Awareness Day and Month, and National Shooting Sports Month: observances.
+  ["BILLS-119sres756", true], // "Recognize Gun Violence Awareness Day and Month"
+  ["BILLS-119hres457", true], // "Expressing support for the designation of June 6, 2025, as National Gun Violence..."
+  ["BILLS-119sres260", true], // "Expressing support for the designation of June 6, 2025, as National Gun Violence..."
+  ["BILLS-119hres1342", true], // "Expressing support for the designation of June 5, 2026, as National Gun Violence..."
+  ["BILLS-119hres1477", true], // "Honoring the contributions of small manufacturers of firearms to the economy..."
+  // Abortion Provider Appreciation Day 2025 and 2026 (sconres9 was held; sconres28, whose text condemns, is not
+  // ceremonial).
+  ["BILLS-119hconres18", true], // "Recognize Abortion Providers Appreciation Day"
+  ["BILLS-119hconres78", true], // "Honor Abortion Providers Day"
+  ["BILLS-119sconres9", true], // "Recognize abortion providers on March 10"
+  // Observances and honors a reviewer had raised.
+  ["BILLS-119hres1225", true], // "Commending the Islamic Republic of Pakistan for its efforts to facilitate peace..."
+  ["BILLS-119hres219", true], // "Recognizing the contributions of the Charles B. Rangel Graduate Fellowship..."
+  ["BILLS-119hres225", true], // "Supporting the designation of March as Autoimmune Awareness Month and supporting..."
+  ["BILLS-119sres210", true], // "Honoring and commending the 80th anniversary of the Blinded Veterans Association."
+  ["BILLS-119sres437", true], // "Honoring the pilots, maintainers, analysts, sailors, support aircraft, and..."
+  ["BILLS-119sres482", true], // "Recognizing the week of November 3 through November 7, 2025, as National Veterans..."
+  ["BILLS-119sres509", true], // "Designating October 16, 2025, and October 16, 2026, as World Food Day."
+  ["BILLS-119sres540", true], // "Recognizing Human Rights Day on December 10, 2025, and commemorating the 77th..."
+  ["BILLS-119sres580", true], // "Honor cops who protected Capitol on January 6"
+  ["BILLS-119sres587", true], // "National School Choice Week"
+  ["BILLS-119sres613", true], // "A resolution recognizing the Army-Navy football game as America’s Game."
+  ["BILLS-119sres762", true], // "Supporting the designation of the second Friday in June as National Service and..."
+  ["BILLS-119sres933", true], // "Expressing support for the designation of October 2026 as National Dyslexia..."
+  ["BILLS-119sres958", true], // "Recognizing the week of November 9 through November 13, 2026, as National..."
+  // Twins of sres738, hres862 and hres819, ceremonial since 2026-10-29.
+  ["BILLS-119sres246", true], // "Recognizing the significance of Jewish American Heritage Month and calling on..."
+  ["BILLS-119hres352", true], // "Calling on elected officials and civil society leaders to counter antisemitism..."
+  ["BILLS-119hres1251", true], // "Fight antisemitism and celebrate Jewish-American contributions"
+  ["BILLS-119hres1565", true], // "Expressing the sense of the House of Representatives that the United States..."
+  ["BILLS-119hres69", true], // "Celebrating Hindu Americans, condemning attacks on Hindu places of worship..."
+  // Equal Pay Day, as hconres81 and the others, and look-alikes of hres48 and hres862, so no title can untag them.
+  ["BILLS-119hconres21", true], // "Recognizing the significance of equal pay and the disparity between wages paid..."
+  ["BILLS-119hres1637", true], // "Recognizing the significance of equal pay and the pay disparity between disabled..."
+  ["BILLS-119sconres41", true], // "Recognizing the significance of equal pay and the disparity in wages paid to..."
+  ["BILLS-119hres1004", true], // "Honor MLK and stand against hate"
+  ["BILLS-119hres1077", true], // "Honor a Black Army pioneer with a stamp"
   // 2026-12-11, the review that read every tagged resolution: not ceremonial, by the maintainers' decision. Each takes
   // a policy or political position in its text that the guards (NOT_CEREMONIAL_RE, POLICY_POSITION_RE, below) do not
   // catch by its title, today or after a re-summary. The deciding title:
@@ -188,7 +237,7 @@ const CURATED_OVERRIDE_COMPANIONS: ReadonlyMap<string, string> = new Map([
  * the curated overrides record as not ceremonial (hconres107, hres1365, hres1304, hres955, hconres112, hres440,
  * hres1528); they stayed as they were in production. The holds of 2026-12-11 untag bills that were tagged until then:
  * twins of held or overridden bills, borderline rows (judged from their stored summaries, not the bill text), two rows
- * POLICY_POSITION_RE untags today, held so that a later title cannot tag them, and one row pending a question. Held, a
+ * POLICY_POSITION_RE untags today, held so that a later title cannot tag them. Held, a
  * bill keeps its topics and life areas on its row, from GET /processed-bill and in push matching. A reason's quote is
  * from the bill text (govinfo, read 2026-10-29) unless marked as a summary's; a "Borderline" reason quotes the deciding
  * title.
@@ -238,7 +287,7 @@ const HELD_FOR_REVIEW: ReadonlyMap<string, string> = new Map([
   ],
   // 2026-12-11, the review that read every tagged resolution: tagged until then, untagged while held. Twins of the
   // bills above and of the ones overridden on 2026-10-29; borderline rows (the review read their stored summaries,
-  // not the bill text); hres329, pending a question to the maintainers.
+  // not the bill text).
   [
     "BILLS-119hres1542",
     "Voting Rights Month 2026 (House): sres854's title word for word; encourages Congress to pass voting rights legislation (summary)",
@@ -505,10 +554,6 @@ const HELD_FOR_REVIEW: ReadonlyMap<string, string> = new Map([
     "Borderline (review of 2026-12-11, stored summary): 'Recognizing the 30th anniversary of the Dayton Peace Accords.'",
   ],
   [
-    "BILLS-119sconres9",
-    "Borderline (review of 2026-12-11, stored summary): 'Recognize abortion providers on March 10'",
-  ],
-  [
     "BILLS-119sres128",
     "Borderline (review of 2026-12-11, stored summary): 'Recognizing March 14, 2025, as Black Midwives Day and the longstanding a...'",
   ],
@@ -644,10 +689,6 @@ const HELD_FOR_REVIEW: ReadonlyMap<string, string> = new Map([
   [
     "BILLS-119hres1616",
     "Borderline (review of 2026-12-11, stored summary): 'Recognizing the importance of biodiversity conservation, welcoming the R...'",
-  ],
-  [
-    "BILLS-119hres329",
-    "Louisville shootings anniversary: reaffirms a commitment to support all victims of gun violence (hconres107's subject)",
   ],
   [
     "BILLS-119hres361",
