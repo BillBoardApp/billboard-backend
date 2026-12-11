@@ -14,7 +14,7 @@ import { emitEmbeddedMetric } from "../../shared/metrics";
 
 /**
  * UX-40 L7, "Download my votes": GET /account-data/votes, the caller's own votes, a page at a time, for app 1.3 to
- * write as CSV or JSON on the phone. Votes only (project decision D32, 2026-11-23): preferences, follows, devices and the
+ * write as CSV or JSON on the phone. Votes only (a project decision of 2026-11-23): preferences, follows, devices and the
  * verification record stay with "Contact us".
  *
  * - Only the caller's partition: the partition key is always the authorizer's sub, never anything from the request.

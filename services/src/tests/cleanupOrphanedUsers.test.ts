@@ -838,7 +838,7 @@ describe("cleanupOrphanedUsers handler", () => {
     expect(batchDeletedUsers()).toEqual(new Set(["gone-user"]));
   });
 
-  describe("stalled deletions (D3 step 1)", () => {
+  describe("stalled deletions (C1.10 step 1)", () => {
     const sharedDevices: DeviceRow[] = [
       { deviceId: "dev-1", pushToken: "aa11", endpointArn: "arn:endpoint/own" },
       { deviceId: "dev-2", pushToken: "bb22", endpointArn: "arn:endpoint/shared" },

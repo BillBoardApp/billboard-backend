@@ -406,7 +406,7 @@ nonisolated enum UserAPIContractsV1 {
         /// first. Only bills the bills manifest lists (a bill still waiting for its text is left out), except when the
         /// manifest could not be read, when every counted bill is sent and some lack a title. At most 250
         /// (sponsoredBillCount is the whole number). Sent on the first page only (no cursor, no billGuids). Label them
-        /// by each bill's congress (D78): from 2027-01-03 they span more than one Congress.
+        /// by each bill's congress (approved 2026-11-23): from 2027-01-03 they span more than one Congress.
         let sponsoredBills: [CongressMemberRecordBill]?
         /// How many bills in BillBoard the member sponsored, sponsoredBills or more: the sum of sponsoredBillCounts.
         /// Sent with sponsoredBills.

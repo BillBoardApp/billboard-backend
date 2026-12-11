@@ -3,7 +3,7 @@ import { normalizeInlineText, truncateUtf8 } from "./pushText";
 import { formatWeeklyDigestShortRange } from "./weeklyDigestSchedule";
 
 /*
- * What the Sunday Weekly Brief push says (UX-28, decision D4 (a)). UX-27's rule is that a push says what it is about,
+ * What the Sunday Weekly Brief push says (UX-28, a project decision of 2026-11-23). UX-27's rule is that a push says what it is about,
  * so it names the brief's week and its bills, never counts:
  * - Title: "Weekly Brief · Nov 15–21", the week as app 1.3's front page docket gives it ("Oct 25–Nov 1" across months).
  * - Body: "Includes {bill}." for one bill, "Includes {bill 1} and {bill 2}." for two, "Includes {bill 1}, {bill 2}, and

@@ -575,7 +575,7 @@ describe("UserAPIServiceStack", () => {
     });
   });
 
-  // C1.10 (D3 step 1): the abort minimum drops to 2, the resume settings and the shared-endpoint index
+  // C1.10 (step 1, approved 2026-10-07): the abort minimum drops to 2, the resume settings and the shared-endpoint index
   // arrive, and DRY_RUN stays "true". No new IAM: the deletes come with step 2.
   test("CleanupOrphanedUsers gets the step-1 safety-net settings, still in dry run and with no new delete permission", () => {
     const [cleanup] = Object.values(templates.userApiTemplate.findResources("AWS::Lambda::Function", {
@@ -2595,7 +2595,7 @@ describe("UserAPIServiceStack, account integrity", () => {
 
 // REL-53: CleanupOrphanedUsers deletes sign-ups left UNCONFIRMED for more than UNCONFIRMED_SIGNUP_MAX_AGE_HOURS,
 // under its own switch. The flips compare with a 'dry_run' synth, not the shipped template, so they hold in either
-// position (and prove the rollback from 'delete'). The IAM invariants elsewhere (security.test.ts, the D3 and X23
+// position (and prove the rollback from 'delete'). The IAM invariants elsewhere (security.test.ts, the deletion safety net and X23
 // tests above, data-store-grants.test.ts) follow the constant, so a change of position changes only the pin in
 // abuse-limits.test.ts.
 describe("CleanupOrphanedUsers: sign-ups left unconfirmed (REL-53)", () => {

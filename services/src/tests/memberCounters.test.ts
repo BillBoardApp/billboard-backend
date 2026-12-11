@@ -102,7 +102,7 @@ describe("memberCounters (REL-46)", () => {
       });
     });
 
-    it("gives no 119th counts for a row with later counters only (D8)", () => {
+    it("gives no 119th counts for a row with later counters only (approved 2026-11-12)", () => {
       expect(memberCountsFromItem({ billsSupported120: { N: "2" } }, now)).toEqual({
         tracked: null,
         current: { congress: 120, sponsored: 0, supported: 2 },

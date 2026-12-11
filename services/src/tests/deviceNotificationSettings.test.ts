@@ -218,7 +218,7 @@ describe("deviceNotificationSettings handler", () => {
   });
 
   // UX-28: the Weekly Brief push flag has no default. It is returned and kept only once stored, and only an app that
-  // sends it (1.3) stores it, so 1.1 and 1.2 devices never get the Sunday push (decision D2).
+  // sends it (1.3) stores it, so 1.1 and 1.2 devices never get the Sunday push (a project decision of 2026-11-23).
   describe("the Weekly Brief flag (notify_weekly_brief)", () => {
     const signedIn = { authorizer: { jwt: { claims: { sub: "user-1" } } } };
     const adult = { Item: { adultStatus: { S: "attested_adult" } } };

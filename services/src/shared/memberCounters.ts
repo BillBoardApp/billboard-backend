@@ -113,7 +113,7 @@ export interface MemberCounts {
   /**
    * The 119th Congress's counts (trackedSponsoredCount and trackedSupportedCount), or null when the row has no 119th
    * counter: a member new in the 120th Congress gets a row with their first 120th bill, and must still get no 119th
-   * counts (REL-46, project decision D8).
+   * counts (REL-46, a project decision of 2026-11-12).
    */
   tracked: CongressCounts | null;
   /** The newest Congress the row has a counter for, else null (currentCongressCounts). */

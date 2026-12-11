@@ -1,4 +1,4 @@
-// REL-56 backfill, decision D2 (docs/RUNBOOK.md 4.9 and 16.1): a first publication the backfill wrote is dated by
+// REL-56 backfill, a project decision of 2026-11-09 (docs/RUNBOOK.md 4.9 and 16.1): a first publication the backfill wrote is dated by
 // congress.gov's update time, not by the backfill window's storedAt; every other write is dated as before.
 process.env.BUCKET_NAME = "test-bucket";
 process.env.TABLE_NAME = "test-table";
@@ -188,7 +188,7 @@ const written = (correlationId: string, rawVersion?: string): Record<string, str
 
 const basisOf = (doc: ProcessedDoc) => formatDateBasis(manifestDateBasis(doc, TEXT["source-text-hash"]));
 
-/** The exact row a first publication of `doc` writes at `updatedAt`: every attribute, as before D2, and its facts. */
+/** The exact row a first publication of `doc` writes at `updatedAt`: every attribute, as before that decision, and its facts. */
 const firstRow = (doc: ProcessedDoc, updatedAt: string, documentStoredAt = doc.storedAt): Item => ({
   pk: { S: "BILL" },
   sk: { S: `${updatedAt}#${guid}` },
@@ -238,7 +238,7 @@ const sentTo = (queueUrl: string) =>
     .flatMap((send) => send.Entries.map((entry) => JSON.parse(entry.MessageBody).Records[0].s3));
 const stats = (response: { body: string }) => JSON.parse(response.body).stats;
 
-describe("createBillsManifest: a first publication of the REL-56 backfill is dated by congress.gov (D2)", () => {
+describe("createBillsManifest: a first publication of the REL-56 backfill is dated by congress.gov (approved 2026-11-09)", () => {
   let info: jest.SpyInstance;
   let warn: jest.SpyInstance;
   const linesOf = (message: string) =>
@@ -406,7 +406,7 @@ describe("createBillsManifest: a first publication of the REL-56 backfill is dat
     expect(await load()).toEqual([`${guid} ${MAY_DATE}`]);
     expect(await load(window28)).toEqual([]);
 
-    // Dated by its storedAt, as without D2 (no rel56 id), the same bill comes with the windowed load.
+    // Dated by its storedAt, as without that decision (no rel56 id), the same bill comes with the windowed load.
     mockS3 = new FakeVersionedS3("2026-11-20T15:00:00.000Z");
     mockTable = new Map();
     const pollerRawVersion = mockS3.put(rawKey, rawCopy(MAY_UPDATE, BACKFILL_FETCHED_AT));

@@ -57,12 +57,12 @@
 // (titles_govinfo: no news, and a new title would re-summarize the same text). A bill with no raw copy gets
 // billListRowMessage, the poller's message for its list row. Correlation ids are rel56:<run start>:<guid>, and each
 // message carries the snapshot's listedAt, which FetchRawBill dates the stored title by (REL-58).
-// resummaries_likely forecasts the next batch's re-summaries (resummaryLikely; RUNBOOK 16.1, D5), and --apply says so
+// resummaries_likely forecasts the next batch's re-summaries (resummaryLikely; RUNBOOK 16.1, approved 2026-11-12), and --apply says so
 // when it is above --max-summaries. Two more --apply preconditions: the snapshot's congress is the poller state's and
 // the primary one (the backfill bypasses a trailing Congress's outcome gate), and the time is before 2026-12-28T00:00Z
 // (RUNBOOK 24.1: no quiet window from then; no send goes out after it either). The progress file's header names the
 // snapshot (its SHA-256 and listedAt); another snapshot's file, or a cutoff or text-recovery file, is refused. Decision
-// D3: a first summary (a BillDiffer pass with reason no_processed: the bill had no processed copy) of a bill the
+// The cap rule: a first summary (a BillDiffer pass with reason no_processed: the bill had no processed copy) of a bill the
 // backfill sent, in this run or an earlier one (the progress file), is expected and does not count against
 // --max-summaries. Re-summaries and passes not in the logs yet still do. The last lines are
 //   Refetch plan: mode=snapshot missing= stale= fetched_since= already_sent= to_send= unsendable= unreadable= first_summaries= titles_differ= titles_govinfo= resummaries_likely= calls= hours= windows=
@@ -76,12 +76,12 @@
 // --per-hour 300 by default (at most 400) and pauses while UpdatedBillsQueue or BillSummarizerQueue holds --max-backlog
 // visible messages, and on Sundays from 09:30 to 11:00 New York time (the weekly digest). A run sends at most --limit
 // bills (3,000 by default) with no window time; nothing goes out from 2026-12-28T00:00Z. Without --max-summaries the
-// cap is the run's resummaries_likely + 5 (D5 b), held as the run goes: at each check, the bills sent so far that
+// cap is the run's resummaries_likely + 5 (approved 2026-11-12), held as the run goes: at each check, the bills sent so far that
 // resummaries_likely flags, + 5 (a given --max-summaries is held as given). It stops (exit 2) on a watched DLQ
 // message, on FetchRawBill Errors, CongressApi429, CongressApiAuthFailure or BillTextUnavailable since the start, on
 // FetchRawBill's record failures by the same rule as a window's run (recordFailureStop; the poller's traffic counts too
 // in all of them), on more re-summaries of bills it sent than the cap (BillDiffer's logs, rel56: ids, first summaries
-// left out, D3), on NotificationType:prod no longer reading skip, on any UserMatcher line with a rel56: id (a backfill
+// left out), on NotificationType:prod no longer reading skip, on any UserMatcher line with a rel56: id (a backfill
 // change reached the push path), on MEMBER_VOTE_CARRY_MODE no longer on, or when a window is opened. A check that
 // cannot run is tried 3 times, 30 s apart. Just before each send it reads the bill's raw copy (HeadObject) and skips
 // one stored since the snapshot's listedAt (the poller has it). Ctrl-C stops after the send in hand, under `npm run`
@@ -163,7 +163,7 @@ export const UNATTENDED_DEFAULT_PER_HOUR = 300;
 export const UNATTENDED_MAX_PER_HOUR = 400;
 /** --unattended: the bills one run sends when --limit is not given, about 10 hours at 300 an hour. */
 export const UNATTENDED_DEFAULT_LIMIT = 3_000;
-/** D5 (b): a run's --max-summaries, when not given, is its resummaries_likely plus this. */
+/** Approved 2026-11-12: a run's --max-summaries, when not given, is its resummaries_likely plus this. */
 export const D5_MARGIN = 5;
 /** --unattended: a check that cannot run is tried this many times, CHECK_RETRY_WAIT_MS apart, before the run stops. */
 export const UNATTENDED_CHECK_ATTEMPTS = 3;
@@ -192,7 +192,7 @@ export const ENQUEUED_DIFFS_QUERY = [
 export const FIRST_SUMMARY_REASON = "no_processed";
 /**
  * --unattended: BillDiffer's enqueues since the start that count against --max-summaries: the backfill's (a rel56:
- * correlation id; the poller's passes are its own) other than first summaries (D3). A row with no reason counts.
+ * correlation id; the poller's passes are its own) other than first summaries. A row with no reason counts.
  */
 export const BACKFILL_RESUMMARIES_QUERY = [
   'filter message = "Diffed raw bill" and outcome = "enqueued" and correlationId like /^rel56:/',
@@ -313,7 +313,7 @@ export interface CliOptions {
   snapshotFile: string | null;
   /** REL-56 (--unattended, with --snapshot-file): send without a quiet window; set only when given. */
   unattended?: boolean;
-  /** --unattended without --max-summaries: the cap is the run's resummaries_likely + D5_MARGIN (D5 b). */
+  /** --unattended without --max-summaries: the cap is the run's resummaries_likely + D5_MARGIN (approved 2026-11-12). */
   maxSummariesFromForecast?: boolean;
 }
 
@@ -683,7 +683,7 @@ export interface StaleBill {
   titleDiffers?: boolean;
   /** --snapshot-file: a stored title in GovInfo's form (titleChange "govinfo"); it is sent as stored. */
   titleGovInfo?: boolean;
-  /** --snapshot-file: a stored bill that will likely be re-summarized (resummaryLikely; RUNBOOK 16.1, D5). */
+  /** --snapshot-file: a stored bill that will likely be re-summarized (resummaryLikely; RUNBOOK 16.1, approved 2026-11-12). */
   resummaryLikely?: boolean;
 }
 
@@ -873,7 +873,7 @@ export const isGovInfoTitle = (title: string, guid: string): boolean => {
  * - same: the row's title is the one the text hash reads (metadata.title, else content.bill.bill.title). The row's is
  *   sent, which changes nothing.
  * - differs: congress.gov retitled the bill since it was stored. The row's title is sent, as the poller sends it
- *   (FetchRawBill stores the message's title, and the app shows it): a re-summary when the bill has text (D5).
+ *   (FetchRawBill stores the message's title, and the app shows it): a re-summary when the bill has text (approved 2026-11-12).
  */
 export type TitleChange = "none" | "govinfo" | "same" | "differs";
 export const titleChange = (rawBill: RawBill, row: Record<string, unknown>, guid: string): TitleChange => {
@@ -885,7 +885,7 @@ export const titleChange = (rawBill: RawBill, row: Record<string, unknown>, guid
 };
 
 /**
- * REL-56 (RUNBOOK 16.1, D5): whether refetching this stored bill will likely end in a re-summary
+ * REL-56 (RUNBOOK 16.1, approved 2026-11-12): whether refetching this stored bill will likely end in a re-summary
  * (summarize_text_changed), from what the scan already reads: the stored raw copy and the snapshot's list row. A
  * re-summary needs a new text hash, which covers the title and the bill text. So it is likely when:
  * - the refetch sends a new title (`titleChanges`) and the bill has text;
@@ -894,7 +894,7 @@ export const titleChange = (rawBill: RawBill, row: Record<string, unknown>, guid
  *   dated by the action it came with, so a new one needs a later action.
  * It errs high. On BillDiffer's poller passes from 2026-10-28 to 11-09 with both raw versions still kept (86 passes on
  * processed bills), it flagged 29 for 14 re-summaries and missed none; where the copy before was 30 days old or more,
- * 16 for 11. A bill with no processed copy gets a first summary instead, which D3 leaves out of the cap.
+ * 16 for 11. A bill with no processed copy gets a first summary instead, which the cap rule leaves out.
  */
 export const resummaryLikely = (rawBill: RawBill, row: Record<string, unknown>, titleChanges: boolean): boolean => {
   const content = (rawBill as { content?: unknown }).content as Record<string, unknown> | undefined;
@@ -1312,7 +1312,7 @@ export interface SummaryCount {
   /** inLogs + unseen: the bills held against --max-summaries. */
   bills: number;
   /**
-   * --snapshot-file (D3): distinct keys of bills the backfill sent whose every pass in the logs is a first summary
+   * --snapshot-file: distinct keys of bills the backfill sent whose every pass in the logs is a first summary
    * (reason no_processed), so expected and not counted.
    */
   expected?: number;
@@ -1323,7 +1323,7 @@ export interface SummaryCount {
 /**
  * The summary cap's bills: the distinct keys BillDiffer logged as enqueued, plus one for each BillDifferEnqueued the
  * logs do not show yet. A slow or broken log query can only raise the count (up to the passes), never lower it.
- * `sentKeys` (--snapshot-file, decision D3): raw keys of the bills the backfill sent, in this run or an earlier one
+ * `sentKeys` (--snapshot-file): raw keys of the bills the backfill sent, in this run or an earlier one
  * (the progress file). A pass that is a first summary of one of them (reason no_processed: no processed copy, whether
  * the bill was never stored or stored without one) is expected and not counted. A key counts when any of its passes
  * is not: a re-summary (text_changed), a reason missing, a bill the backfill did not send. A row without a key, and a
@@ -1770,7 +1770,7 @@ export class AwsChecks {
 
   /**
    * The stop conditions, then UpdatedBillsQueue's backlog. Any check that throws stops the run. `sentKeys`
-   * (--snapshot-file): the raw keys of the bills the backfill sent; their first summaries are left out of the cap (D3).
+   * (--snapshot-file): the raw keys of the bills the backfill sent; their first summaries are left out of the cap.
    */
   async run(since: Date, maxSummaries: number, sentKeys?: ReadonlySet<string>): Promise<CheckResult> {
     try {
@@ -1819,7 +1819,7 @@ export class AwsChecks {
    * --unattended (REL-56): the stop conditions of `run`, without the window, plus what running without one relies on:
    * NotificationType:prod still skips, no backfill change reached UserMatcher, the carry is still on, and no window was
    * opened. The summary cap counts the backfill's re-summaries only (countBackfillResummaries); `limitNote` says how
-   * `maxSummaries` was reached when it is held as the run goes (D5 b). Then the backlog: the larger of
+   * `maxSummaries` was reached when it is held as the run goes (approved 2026-11-12). Then the backlog: the larger of
    * UpdatedBillsQueue's and BillSummarizerQueue's visible messages. Any check that throws stops the run.
    */
   async runUnattended(since: Date, maxSummaries: number, limitNote?: string): Promise<CheckResult> {
@@ -2015,7 +2015,7 @@ const printScanReport = (
 };
 
 /**
- * REL-56 (D5): the next batch's likely re-summaries, all of the bills to send, the titles the run changes and the
+ * REL-56 (approved 2026-11-12): the next batch's likely re-summaries, all of the bills to send, the titles the run changes and the
  * GovInfo-form titles it keeps.
  */
 export const resummaryForecast = (
@@ -2422,7 +2422,7 @@ export const runRefetch = async ({
       `${unattended ? ", shared with the poller" : ""}), ` +
       `${estimate.windows} ${unattended ? "runs" : "windows"} of up to ${estimate.batchPerWindow}`,
   );
-  /** D5 (b): --unattended without --max-summaries caps a run at its resummaries_likely + 5. */
+  /** Approved 2026-11-12: --unattended without --max-summaries caps a run at its resummaries_likely + 5. */
   const capFor = (likelyBatch: number): number =>
     unattended && options.maxSummariesFromForecast ? likelyBatch + D5_MARGIN : options.maxSummaries;
   const readFailed = scan.unreadable.length > 0;
@@ -2527,15 +2527,15 @@ export const runRefetch = async ({
         : progressHeader(cutoff, options.olderThanDays, options.textRecovery ? "text-recovery" : undefined),
     );
   }
-  // D3: the raw keys of the bills the backfill sent, this run's and (after a stop and a rerun, or from earlier
+  // The cap rule: the raw keys of the bills the backfill sent, this run's and (after a stop and a rerun, or from earlier
   // windows) the progress file's; their first summaries are not held against the cap.
   const sentKeys = snapshot
     ? new Set<string>([...progress.sent].map((guid) => `${config.rawPrefix}${guid}.json`))
     : undefined;
-  // CreateBillsManifest dates a first publication with a rel56: id by congress.gov (RUNBOOK 4.9, D2): mint it from
+  // CreateBillsManifest dates a first publication with a rel56: id by congress.gov (RUNBOOK 4.9, approved 2026-11-09): mint it from
   // the prefix it checks.
   const correlationPrefix = snapshot ? REL56_BACKFILL_CORRELATION_PREFIX : "refetch:";
-  // D5 (b), --unattended without --max-summaries: D5 set a batch's cap at its forecast + 5, for windows of 800 bills.
+  // Approved 2026-11-12, --unattended without --max-summaries: the decision set a batch's cap at its forecast + 5, for windows of 800 bills.
   // A run of 3,000 holds it to the bills sent so far, so a re-summary the forecast cannot see (a misread legacy
   // anchor) stops the run within minutes, not hundreds of bills in. Sends come before the passes they cause, so the
   // cap rises before the count. maxSummaries is where it ends; a given --max-summaries is held as given.

@@ -1017,7 +1017,7 @@ export interface ClassifiedRow {
   row: Record<string, unknown>;
   /**
    * A stored bill's title against its row's (titleChange): "differs" (congress.gov retitled it; the refetch sends the
-   * row's, as the poller does, a re-summary when the bill has text; RUNBOOK 16.1, D5), "govinfo" (a stored title in the
+   * row's, as the poller does, a re-summary when the bill has text; RUNBOOK 16.1, approved 2026-11-12), "govinfo" (a stored title in the
    * older GovInfo form, which the refetch keeps), "same", or "none" (no row title, or never stored).
    */
   titleChange: TitleChange;

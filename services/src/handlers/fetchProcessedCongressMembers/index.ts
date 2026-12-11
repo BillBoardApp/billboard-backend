@@ -17,7 +17,7 @@ const processedMemberDao = new ProcessedCongressMemberDao(s3, BUCKET_NAME);
 
 // Null when the stats table is not configured, the read failed, or the member has no stats row; then the member gets no
 // counts at all. A row gives its 119th counts only when it has a 119th counter: a member new in the 120th Congress has
-// none, so the apps hide "Tracked by Billboard" (REL-46, project decision D8). A row keeps its counts, zeros included.
+// none, so the apps hide "Tracked by Billboard" (REL-46, a project decision of 2026-11-12). A row keeps its counts, zeros included.
 const getMemberCounts = async (bioguideId: string): Promise<MemberCounts | null> => {
   if (!STATS_TABLE_NAME) return null;
 
@@ -68,7 +68,7 @@ const withStatsFields = (member: Record<string, unknown>, counts: MemberCounts |
 // currentCongressBillsSupportedCount is kept for app builds that read it. All three 119th counts are left out when the
 // stats could not be read (tracked counts since APPF-03, the supported count since REL-52), so the app never shows a
 // false zero: apps 1.1 and 1.2 then show the members manifest's tracked counts, or no "Tracked by Billboard" rows. A
-// member with no 119th counter gets none either (REL-46, D8), and the manifest leaves them out of that member too.
+// member with no 119th counter gets none either (REL-46, approved 2026-11-12), and the manifest leaves them out of that member too.
 // currentCongressCounts, the newest Congress the member has counters for, follows the same rules.
 const augmentProcessedMemberPayload = (payload: unknown, counts: MemberCounts | null): unknown => {
   if (!payload || typeof payload !== "object") return payload;

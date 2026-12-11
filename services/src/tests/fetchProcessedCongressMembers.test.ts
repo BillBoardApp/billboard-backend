@@ -138,7 +138,7 @@ describe("fetchProcessedCongressMembers handler", () => {
     );
   });
 
-  // REL-46, project decision D8: no stats row means no tracked 119th bill (every member new in the 120th Congress). Apps
+  // REL-46, a project decision of 2026-11-12: no stats row means no tracked 119th bill (every member new in the 120th Congress). Apps
   // 1.1 and 1.2 hide "Tracked by Billboard" when the member and its manifest entry have none of the three counts.
   it("omits all three counts, and drops any the stored object carries, when the member has no stats row", async () => {
     const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
@@ -240,7 +240,7 @@ describe("fetchProcessedCongressMembers handler", () => {
       ]);
     });
 
-    it("sends no 119th counts for a member new in the 120th, whose row holds 120th counts only (D8)", async () => {
+    it("sends no 119th counts for a member new in the 120th, whose row holds 120th counts only (approved 2026-11-12)", async () => {
       jest.spyOn(Date, "now").mockReturnValue(IN_THE_120TH);
       mockSend.mockResolvedValueOnce({
         Body: jsonReadable({ member: { bioguideId: "N000001", name: "New", trackedSponsoredCount: 0 } }),

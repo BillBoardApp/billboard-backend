@@ -186,7 +186,7 @@ const VETOED_MUST_REJECT = [false, "true", 1, null].flatMap((value) => [
   [WEEKLY_DIGEST, `vetoed ${JSON.stringify(value)} on a brief item`, withDigestItems(withVetoed(value))],
 ]);
 
-// ── Your bills this week (UX-41 concept 4, decision D5 (a)) ──
+// ── Your bills this week (UX-41 concept 4, approved 2026-11-23) ──
 // A top-level list of brief items, left out in a week with none (and by every server before it), so a brief without it
 // must validate. Its items are brief items: no vote, no undeclared field. The sections stay as 1.1 and 1.2 read them, so
 // a bill can be in both. The fixture has one, so check:swift decodes it.
@@ -1239,7 +1239,7 @@ function checkCrossFieldRules(fixtures) {
 
 /**
  * The CivicScore sample as fetchCivicScore serves it. Its civicScore is the sum of its three parts, and its streakBonus
- * a multiple of 5 no greater than 5 x longestStreak: the day-streak bonus is frozen (D85 (a)), so it can fall behind
+ * a multiple of 5 no greater than 5 x longestStreak: the day-streak bonus is frozen (approved 2026-11-23), so it can fall behind
  * the best streak but never pass it. Its weeks (UX-41): consecutive Sundays, oldest first, the last the week of the
  * sample's last day (recentVoteDays ends today), weeksVotedRecent the weeks with a vote, and no more votes in them than
  * totalVotes.

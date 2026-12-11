@@ -58,7 +58,7 @@ Rules the page keeps:
 - **Vetoed** (project decision 2026-11-19): a response with `vetoed: true` is stamped Vetoed, in the Failed colour with
   a single rule, whatever status it keeps (Passed, or Failed once an override fails), and never a law. Like any
   outcome it stands over the ended stamp, as app 1.3 plans to.
-- **The ended note** (REL-46 D16), worked out from the date: "The 119th Congress ended on January 3, 2027. This bill
+- **The ended note** (REL-46), worked out from the date: "The 119th Congress ended on January 3, 2027. This bill
   did not become law. To move forward it would have to be introduced again." A Congress ends at noon Eastern on
   January 3 of the odd year after it, and the text is built from the bill's Congress, so it works for every Congress.
   New, Updated and Failed bills get it from then; a Passed bill, or one whose actions show a passage or the President,

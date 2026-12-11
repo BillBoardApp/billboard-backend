@@ -80,7 +80,7 @@ const CURATED_OVERRIDES: ReadonlyMap<string, boolean> = new Map([
   ["BILLS-119hres1365", false],
   ["BILLS-119hconres107", false],
   ["BILLS-119hres1304", false],
-  // 2026-10-29, second round, answer 1. Not ceremonial: a policy goal's importance or a need (hconres107).
+  // 2026-10-29, second round. Not ceremonial: a policy goal's importance or a need (hconres107).
   ["BILLS-119hres955", false], // "Recognizing the importance of a continued commitment to ending pediatric HIV ..."
   ["BILLS-119hconres112", false], // "Recognizing the need to improve physical access to ... federally funded facilities"
   // Ceremonial: the yearly Equal Pay Day resolutions, so no title (a "disparity", a "wage gap") can untag them.
@@ -91,7 +91,7 @@ const CURATED_OVERRIDES: ReadonlyMap<string, boolean> = new Map([
   ["BILLS-119hconres56", true], // Equal Pay Day: "Recognizing ... the disparity in wages paid to Latina women ..."
   ["BILLS-119hconres123", true], // Equal Pay Day: "Recognizing the disparity in wages paid to Latinas ..."
   ["BILLS-119hres829", true], // Equal Pay Day: "Recognizing ... the pay disparity between disabled women and ... men."
-  // Answer 2. Not ceremonial, as hres1304 and hres1365: a denial of rights, a national priority.
+  // 2026-10-29, second round. Not ceremonial, as hres1304 and hres1365: a denial of rights, a national priority.
   ["BILLS-119hres440", false], // hres1304's headline, "Honoring DC military members denied voting rights", for 2025
   ["BILLS-119hres1528", false], // "Recognize suicide prevention as a national health priority"
   // Ceremonial, like hres48, though the headline fights or stops hate and the official title calls on or condemns.
@@ -107,9 +107,9 @@ const CURATED_OVERRIDES: ReadonlyMap<string, boolean> = new Map([
  * - BILLS-119sconres34, "Recognizing gun violence as a public health problem on America's 250th birthday", follows
  *   hconres107 ("A concurrent resolution recognizing the importance of saving lives, ..."). Tagged by its headline, it
  *   would take hconres107's topics out of the Brief whenever both bills are in it. The review kept it so on 2026-10-29
- *   (second round, answer 3).
+ *   (second round).
  * - BILLS-119sconres16, "Recognizing Black Women's Equal Pay Day", follows hconres42, an Equal Pay Day resolution
- *   overridden as ceremonial so that no title can untag it (2026-10-29, second round, answer 1). Its own official
+ *   overridden as ceremonial so that no title can untag it (2026-10-29, second round). Its own official
  *   title, "A concurrent resolution recognizing the significance of equal pay and the disparity in wages paid to men
  *   and to Black women.", is the one sconres36's decision guards against.
  */

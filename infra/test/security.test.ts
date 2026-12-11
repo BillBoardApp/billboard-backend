@@ -623,7 +623,7 @@ describe('security invariants across every synthesized stack', () => {
     // deletes its own probe accounts (its code guards AdminDeleteUser, which IAM cannot narrow). REL-53: with
     // UNCONFIRMED_SIGNUP_CLEANUP_MODE 'delete', and only then, CleanupOrphanedUsers gets AdminDeleteUser too (its code
     // guards it the same way; the app's policy minimization merges it into the role's pool statement). DRY_RUN is
-    // then all that keeps the D3 resume path from deleting a sign-in (docs/RUNBOOK.md 8.1). UX-36: with
+    // then all that keeps the deletion safety net's resume path from deleting a sign-in (docs/RUNBOOK.md 8.1). UX-36: with
     // RETIRED_PROFILE_ATTRIBUTES_MODE 'clear', ExportCognitoUsers may delete user attributes (its code sends only
     // party, gender and birth date, which IAM cannot narrow to).
     test('Cognito user pool actions are granted only on the pool, and only to these functions', () => {

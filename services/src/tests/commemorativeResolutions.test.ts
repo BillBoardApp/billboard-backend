@@ -266,7 +266,7 @@ describe("the curated overrides of 2026-10-29", () => {
       }),
     ).toBe(false);
     // Its headline alone would tag it, and the Brief shows the pair as one item, ceremonial when either is. The review
-    // kept it so (2026-10-29, second round, answer 3).
+    // kept it so (2026-10-29, second round).
     expect(isCommemorativeResolution({ billType: "sconres", title: headline })).toBe(true);
     // Named as a companion's, not as an override of S.Con.Res. 34 itself.
     expect(curatedCommemorativeOverride("BILLS-119sconres34is")).toBe(false);
@@ -277,7 +277,7 @@ describe("the curated overrides of 2026-10-29", () => {
 
   it("decides S.Con.Res. 16, H.Con.Res. 42's identical Senate companion, as the curated overrides decide the Equal Pay Day resolutions", () => {
     // BILLS-119sconres16, "Recognizing Black Women's Equal Pay Day": a published companion of hconres42 (pairsVersion
-    // 25), which a curated override makes ceremonial so that no title can untag it (2026-10-29, second round, answer 1).
+    // 25), which a curated override makes ceremonial so that no title can untag it (2026-10-29, second round).
     const sconres16 = {
       guid: "BILLS-119sconres16",
       billType: "sconres",
@@ -331,24 +331,24 @@ describe("the second review round of 2026-10-29: the look-alikes now agree with 
     ];
   };
 
-  it("leaves BILLS-119hres440 untagged as hres1304, whose headline it shares (answer 2)", () => {
+  it("leaves BILLS-119hres440 untagged as hres1304, whose headline it shares (decided 2026-10-29)", () => {
     expect(decision("BILLS-119hres440").headline).toBe(decision("BILLS-119hres1304").headline);
     expect(verdicts("BILLS-119hres440")).toEqual([false, false]);
     expect(verdicts("BILLS-119hres1304")).toEqual([false, false]);
   });
 
-  it("leaves BILLS-119hres1528, a national health priority, untagged as hres1365 (answer 2)", () => {
+  it("leaves BILLS-119hres1528, a national health priority, untagged as hres1365 (decided 2026-10-29)", () => {
     expect(verdicts("BILLS-119hres1528")).toEqual([false, false]);
     expect(verdicts("BILLS-119hres1365")).toEqual([false, false]);
   });
 
-  it("tags BILLS-119sres738 and hres819, which fight or stop hate, as hres48, which condemns it (answer 2)", () => {
+  it("tags BILLS-119sres738 and hres819, which fight or stop hate, as hres48, which condemns it (decided 2026-10-29)", () => {
     expect(verdicts("BILLS-119sres738")).toEqual([true, true]);
     expect(verdicts("BILLS-119hres819")).toEqual([true, true]);
     expect(verdicts("BILLS-119hres48")).toEqual([true, true]);
   });
 
-  it("leaves BILLS-119hres955 and hconres112, a policy goal's importance and a need, untagged as hconres107 (answer 1)", () => {
+  it("leaves BILLS-119hres955 and hconres112, a policy goal's importance and a need, untagged as hconres107 (decided 2026-10-29)", () => {
     expect(verdicts("BILLS-119hres955")).toEqual([false, false]);
     expect(verdicts("BILLS-119hconres112")).toEqual([false, false]);
     expect(verdicts("BILLS-119hconres107")).toEqual([false, false]);
@@ -362,12 +362,12 @@ describe("the second review round of 2026-10-29: the look-alikes now agree with 
     "BILLS-119hconres56",
     "BILLS-119hconres123",
     "BILLS-119hres829",
-  ])("tags the Equal Pay Day resolution %s, by either title (answer 1)", (guid) => {
+  ])("tags the Equal Pay Day resolution %s, by either title (decided 2026-10-29)", (guid) => {
     expect(verdicts(guid)).toEqual([true, true]);
   });
 });
 
-describe("a deciding headline that designates a day, week, month or year (answer 4, 2026-10-29)", () => {
+describe("a deciding headline that designates a day, week, month or year (decided 2026-10-29)", () => {
   it.each([
     "Make May ALS Awareness Month",
     'Make July "Disability Pride Month"',

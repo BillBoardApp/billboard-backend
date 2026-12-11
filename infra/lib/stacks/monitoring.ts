@@ -558,7 +558,7 @@ export class MonitoringStack extends cdk.Stack {
 
     // UX-31: two new reads in the vote and score paths answer a handled 500 instead of throwing, so the alias Errors
     // alarms never count them, the API 5XX alarms cannot reach 5 a minute at this traffic, and the canary calls neither
-    // route. Routine only. Rolling SetFeedback back is safe; rolling FetchCivicScore back is not since D85 (a), as its
+    // route. Routine only. Rolling SetFeedback back is safe; rolling FetchCivicScore back is not since the bonus freeze (approved 2026-11-23), as its
     // alarm says (RUNBOOK 19.6). Neither alarm is in a deployment group: the 10-minute shift would rarely see one at
     // this traffic, and RUNBOOK 19.6 checks both right after the deploy.
     notify('service', new cloudwatch.Alarm(this, 'EarlierVoteReadFailedAlarm', {

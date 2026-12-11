@@ -80,7 +80,7 @@ export const CURATED_CEREMONIAL_OVERRIDES: readonly CuratedCeremonialOverride[] 
     subCategories: ["Elections and Voting"],
     lifeAreas: [],
   },
-  // Second round, answer 1: a policy goal's importance or a need is not ceremonial (as hconres107)...
+  // Second round (2026-10-29): a policy goal's importance or a need is not ceremonial (as hconres107)...
   {
     guid: "BILLS-119hres955",
     billType: "hres",
@@ -184,7 +184,7 @@ export const CURATED_CEREMONIAL_OVERRIDES: readonly CuratedCeremonialOverride[] 
     subCategories: [],
     lifeAreas: ["Taxes"],
   },
-  // Second round, answer 2: hres440 and hres1528 are not ceremonial (as hres1304 and hres1365)...
+  // Second round (2026-10-29): hres440 and hres1528 are not ceremonial (as hres1304 and hres1365)...
   {
     guid: "BILLS-119hres440",
     billType: "hres",

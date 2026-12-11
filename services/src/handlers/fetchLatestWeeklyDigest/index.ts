@@ -21,7 +21,7 @@ const snapshotDao = new WeeklyDigestSnapshotDao(dynamo, {
 });
 
 /**
- * UX-28, decision D7 (a): app 1.3 adds ?trigger=push to the brief fetch it makes after a tap on the Sunday push. Each
+ * UX-28, approved 2026-11-23: app 1.3 adds ?trigger=push to the brief fetch it makes after a tap on the Sunday push. Each
  * such fetch adds 1 to WeeklyBriefOpenedFromPush (BillBoard/WeeklyDigest), a count beside WeeklyBriefPushesSent. The
  * metric line carries no user id, and nothing is stored.
  */

@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
  * `__dispatch__#<n>`, where n is a stable hash of the user id modulo DISPATCH_SHARD_COUNT.
  *
  * The legacy unsharded value is still read by the dispatcher and deleted by userNotifier, so
- * markers written by an older Lambda version during a rollout (TTL one day for versions before D1,
+ * markers written by an older Lambda version during a rollout (TTL one day for versions before the project decision of 2026-10-07,
  * 26 hours since) are never lost.
  *
  * DISPATCH_SHARD_COUNT must be the same for every function that reads or writes markers. It may

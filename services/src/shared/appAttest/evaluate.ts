@@ -492,7 +492,7 @@ const bindAccount = async (
   const enforced = config.mode === "enforce" && !exempt;
   if (overLimit && enforced) return { overLimit, limitBlocked: true };
   // The binding and its count in one transaction; under enforce the limit is part of that write, so
-  // parallel first votes from new accounts cannot all pass the count read above (C3 D1).
+  // parallel first votes from new accounts cannot all pass the count read above (C3, a design decision of 2026-10-07).
   const bound = await store.bindAccount(
     { userId, keyId: key.keyId, now, ...(enforced ? { limit: config.maxAccountsPerKey } : {}) },
     { signal },

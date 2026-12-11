@@ -271,7 +271,7 @@ function buildMemberUpdateInput(
 
 // The rows that already have this Congress's counters, so a member whose bills are gone is reset to 0. A row with
 // only another Congress's counters is left alone: writing zeros there would give a member new in the 120th Congress
-// 119th counts of 0, which the member APIs must not send (REL-46, D8).
+// 119th counts of 0, which the member APIs must not send (REL-46, approved 2026-11-12).
 function rowHasCongressCounters(item, attributes = ATTRIBUTES) {
   return item?.[attributes.sponsored] !== undefined || item?.[attributes.supported] !== undefined;
 }

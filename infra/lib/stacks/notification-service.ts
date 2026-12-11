@@ -75,7 +75,7 @@ import { scheduledJobFailuresQueue } from './helpers/scheduled-job-failures';
 export type PendingExpiryMode = 'watch' | 'enforce';
 
 /**
- * X6 (the expired-push cutoff of C1.3, decision D1). In 'watch', UserNotifier counts a pending row past its
+ * X6 (the expired-push cutoff of C1.3, a project decision of 2026-10-07). In 'watch', UserNotifier counts a pending row past its
  * 24-hour lifetime (NotificationsExpiredUndelivered) and logs it as "would_expire", then sends and deletes it
  * exactly as before, so a unit mismatch shows as an alarm instead of lost pushes. 'enforce' deletes such
  * rows unsent. It shipped as 'watch' and is 'enforce' since the metric stayed 0 for at least 7 days of normal

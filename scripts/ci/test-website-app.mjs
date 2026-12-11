@@ -1,5 +1,5 @@
 // Unit checks for website/app.js, the shared-bill page, run without a browser. A wrong "did not become law" on
-// a bill that was signed is a public factual error, so the ended note (REL-46 D16, website content review 5.4)
+// a bill that was signed is a public factual error, so the ended note (REL-46, website content review 5.4)
 // is checked against faked dates: January 3 before and after noon Eastern, February 1, resolutions, Passed bills,
 // and a later Congress. Also the app's action list, the roll-call tallies, Report a problem and the source link.
 import assert from "node:assert/strict";

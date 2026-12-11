@@ -61,7 +61,7 @@ const chunk = <T>(items: T[], size: number): T[][] => {
  * Reads each member's counters from CongressMembersStats (shared/memberCounters.ts). A member missing from the map has no
  * stats row, or its row could not be read (no table configured, a failed read, or a key still unprocessed after the
  * retries): it gets no counts at all. A member with a row gets what the row holds, zeros included: its 119th counts
- * only when the row has a 119th counter (none for a member new in the 120th Congress; REL-46, project decision D8), and
+ * only when the row has a 119th counter (none for a member new in the 120th Congress; REL-46, a project decision of 2026-11-12), and
  * the newest Congress it has a counter for.
  */
 const getMemberCountsByBioguideId = async (bioguideIds: string[]): Promise<Map<string, MemberCounts>> => {
@@ -168,7 +168,7 @@ export async function handler(event?: ManifestRequestEvent): Promise<APIGatewayP
     const enrichedMembers = members.map((member): CongressMemberManifestEntry => {
       const counts = memberCounts.get(member.bioguideId);
       // The three 119th counts are omitted when the stats could not be read (APPF-03 and REL-52), so the app never
-      // shows a false zero, and for a member with no 119th counter (REL-46, D8), so apps 1.1 and 1.2 hide "Tracked by
+      // shows a false zero, and for a member with no 119th counter (REL-46, approved 2026-11-12), so apps 1.1 and 1.2 hide "Tracked by
       // Billboard". currentCongressCounts names the Congress its counts cover; apps from 1.3 label the counts with it.
       return {
         ...member,

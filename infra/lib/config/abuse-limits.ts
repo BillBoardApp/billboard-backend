@@ -75,7 +75,7 @@ export const APP_ATTEST_CHALLENGE_TTL_SECONDS = 300;
  * the same to the handlers). Synth fails on anything that is not one to three dot-separated numbers. */
 export const MIN_APP_VERSION: string = '';
 
-/** The Cognito group whose members' votes are never blocked (their outcomes are still recorded; C3 3.7, D9).
+/** The Cognito group whose members' votes are never blocked (their outcomes are still recorded; C3 3.7, a design decision of 2026-10-07).
  * Created empty; the project adds the canary and UI smoke users before any vote enforcement. */
 export const APP_ATTEST_EXEMPT_GROUP = 'AppAttestExempt';
 
@@ -144,7 +144,7 @@ export const SIGNUP_FILTER_CHECK_ADDRESS = 'signup-check@billboard-project.com';
 
 /** The switch, independent of the cleanup's DRY_RUN. 'off' is the kill switch (no call at all); 'dry_run' lists and
  * counts what it would delete and writes nothing; 'delete' deletes. The Cognito AdminDeleteUser and SignUpEmailClaims
- * DeleteItem grants come only with 'delete' (the role is shared with the D3 resume path, which DRY_RUN then holds
+ * DeleteItem grants come only with 'delete' (the role is shared with the deletion safety net's resume path, which DRY_RUN then holds
  * alone). 'delete' after 14 daily dry-run reports (RUNBOOK 8.2); it must stay 'delete' while SIGNUP_FILTER_MODE is
  * 'enforce' (UA-29, app-wide-invariants.test.ts). Rollback: 'off' (or 'dry_run') and deploy. The handler reads any
  * other value as off. */

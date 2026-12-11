@@ -1535,7 +1535,7 @@ describe("districtVerification address claims and limits", () => {
       expect(piiOf(fake, "u1")?.verifiedAddressKey).toBeUndefined();
     });
 
-    describe("a re-check of the unit the account holds (REL-46, D14)", () => {
+    describe("a re-check of the unit the account holds (REL-46, approved 2026-11-12)", () => {
       const NEW_LINES: Place = { ...HOME, cd: "14", congress: 120 };
       const driftPii = (fields: Row, removed: string[] = []) => {
         const pii = { ...piiOf(fake, "u1")!, ...fields };
@@ -2261,7 +2261,7 @@ describe("districtVerification Census layers and vintages", () => {
     });
   });
 
-  describe("a redistricting re-check (REL-46, D14)", () => {
+  describe("a redistricting re-check (REL-46, approved 2026-11-12)", () => {
     const SKIPPED_LINE = "Vote re-stamp skipped: only the district changed at the same address";
     const logLines = (): Array<Record<string, unknown>> =>
       logSpy.mock.calls

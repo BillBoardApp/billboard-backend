@@ -42,7 +42,7 @@ import {
  *   and the eyebrow's status word, which both apps strip. Its item adds `vetoed: true` for app 1.3's VETOED stamp, and
  *   the lines that would say "Passed this week" or "Failed this week" say what the veto news of the week was instead
  *   (vetoNews). A companion group shows its vetoed member over a partner that only passed (COMPANION_STATUS_RANK).
- * - "Your bills this week" (`yourBills`, UX-41 concept 4, decision D5 (a)): every bill the user voted on whose latest
+ * - "Your bills this week" (`yourBills`, UX-41 concept 4, a project decision of 2026-11-23): every bill the user voted on whose latest
  *   action is dated in the week, newest action first, at most YOUR_BILLS_MAX. It is a top-level field because apps 1.1
  *   and 1.2 decode section kinds as a strict enum but ignore unknown top-level keys; app 1.3 shows it first. Its items
  *   say "You voted on this" (1.3 words the reader's own vote from its own store); no vote choice is ever written. It is

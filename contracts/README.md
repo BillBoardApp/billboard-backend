@@ -96,7 +96,7 @@ How the schemas map to code:
   `clientData`; the `UserCivicProfile` sample's `themeVotes` has no count above `votesUsed`, and its themes at
   `minThemeVotes` or more are exactly the themes in `axes`, `themesReady` of them; the `CivicScore` sample's weeks are
   consecutive Sundays ending with the week of its last day, with `weeksVotedRecent` the weeks voted in, its
-  `civicScore` is `voteScore + streakBonus + honorBonus`, and its `streakBonus` (frozen, D85 (a)) is a multiple of 5
+  `civicScore` is `voteScore + streakBonus + honorBonus`, and its `streakBonus` (frozen, approved 2026-11-23) is a multiple of 5
   no greater than 5 x `longestStreak`; the `VoteExport` sample's reasons are sorted and distinct.
 - `openapi/user-api.v1.json` validates as OpenAPI 3.1 with its `$ref`s into `schemas/`, and documents exactly the
   routes (method, path and auth) declared in `infra/lib/stacks/user-api-service.ts`. `stackRoutes()` parses that file:
@@ -156,12 +156,12 @@ covers. All of it is optional and additive; builds 1.1 and 1.2 keep decoding bot
 
 - `trackedSponsoredCount`, `trackedSupportedCount` and `currentCongressBillsSupportedCount` stay the 119th Congress's,
   which 1.1 and 1.2 label "119th Congress". They are absent when the member has no 119th counts: a member new in the
-  120th Congress has a stats row once a 120th bill counts, but still none of the three (project decision D8).
+  120th Congress has a stats row once a 120th bill counts, but still none of the three (a project decision of 2026-11-12).
 - `currentCongressCounts` (`$defs/congressCounts` of `congress-member-manifest.v1`, title `CongressMemberCongressCountsV1`,
   also on `processed-congress-member.v1` by `$ref`): `congress` (an integer, at least 119), `sponsored` and `supported`
   (at least 0), all required, nothing else. It is the newest Congress the member has counts in, else the 119th, and is
   absent when the member has none or the stats could not be read. Label the counts with `congress`, never with a
-  Congress computed from a date (decision D78). A returning member shows the 119th until a 120th bill counts (D79).
+  Congress computed from a date (a project decision of 2026-11-23). A returning member shows the 119th until a 120th bill counts (approved 2026-11-23).
 - `check-contracts.mjs` accepts each member shape without the field and a member new in the 120th Congress (the field
   without the 119th counts), and rejects a Congress before the 119th or as a string, a missing count, a negative count
   and an extra key.
@@ -216,7 +216,7 @@ and `cursor`) it serves only the member's votes on those bills. New and additive
   newest Congress first, then by `updatedAt`; at most 250. Each has the guid parts, and `title`, `billStatus`, `vetoed`
   (only as `true`) and `updatedAt` from the manifest. A bill still waiting for its text is left out of all three, except
   when the manifest could not be read, when every counted bill is sent and some lack a title. From 2027-01-03 they span
-  more than one Congress: label them by each bill's `congress` or by `sponsoredBillCounts` (D78), not as the 119th.
+  more than one Congress: label them by each bill's `congress` or by `sponsoredBillCounts` (approved 2026-11-23), not as the 119th.
 - Public facts only: no score, no ranking and no BillBoard user's vote. Clients add "You voted ..." from the caller's own
   votes. An unknown member gets empty lists; 400s are `ApiError` with `INVALID_BIOGUIDE_ID`, `INVALID_LIMIT`,
   `INVALID_CURSOR` and `INVALID_BILL_GUIDS`.
@@ -370,11 +370,11 @@ and every day field stays.
   when there is one, else the first), the vote its day also comes from; a vote on the other bill in another week does
   not mark that week.
 - `CivicScore.weeksVotedRecent`: the weeks of `recentVoteWeeks` with a count above 0, 0 to 8. One vote fills a week.
-- Weeks earn no points, and the day-streak bonus is frozen (project decision 2026-11-23, D85 (a)) at the freeze,
+- Weeks earn no points, and the day-streak bonus is frozen (project decision 2026-11-23) at the freeze,
   Monday 2026-11-23 00:00 America/New_York. `streakBonus` is 5 x the larger of the best streak on the caller's record
   (the one the score last showed) and the longest run of days with a bill first voted on before the freeze, so it is
   the same whenever the app reads, and 0 for a caller who first voted after the freeze unless the score code before
-  D85 (live until its deploy, or after a rollback) had already stored a best streak for them, which then counts. It
+  the freeze (live until its deploy, or after a rollback) had already stored a best streak for them, which then counts. It
   is stored once and never changes, so it can be below 5 x `longestStreak`. `longestStreak` and `currentStreak` still
   follow the days, because 1.1 and 1.2 show them; 1.3 shows the bonus as "Best streak +N". The record on `UserPII`
   gains `civicStreakBonus`, the frozen value, and holds no week.
