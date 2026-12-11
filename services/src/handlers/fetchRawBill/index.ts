@@ -83,6 +83,16 @@ import {
   type OlderCopyRecheckMode,
   type OlderCopyRecheckOutcome,
 } from "./olderCopy";
+import {
+  coalescedMarkerOf,
+  decideCoalesce,
+  MAX_COALESCE_SECONDS,
+  messageFetchReason,
+  parseFetchCoalesceMode,
+  type CoalescedMarker,
+  type CoalesceDecision,
+  type FetchCoalesceMode,
+} from "./coalesce";
 
 const BUCKET_NAME = process.env.BUCKET_NAME!;
 const SECRET_NAME = process.env.SECRET_NAME!;
@@ -215,6 +225,28 @@ const OLDER_COPY_RECHECK_DELAY_SECONDS = positiveIntegerEnv("OLDER_COPY_RECHECK_
 const OLDER_COPY_MAX_RECHECKS = positiveIntegerEnv("OLDER_COPY_MAX_RECHECKS", 5, 5);
 const OLDER_COPY_LISTING_WINDOW_SECONDS = positiveIntegerEnv("OLDER_COPY_LISTING_WINDOW_SECONDS", 480, 86_400);
 
+/**
+ * REL-57 (approved 2026-12-11): repeat listings of the same bill, merged without dropping any (coalesce.ts). Before a
+ * plain poller message is fetched, the stored copy is read once more (one S3 GET) and decideCoalesce says fetch,
+ * covered or defer. FETCH_COALESCE_MODE:
+ * - "off" (unset or empty, the code default): nothing is read or decided; a deferred message (its coalesced marker)
+ *   is fetched like any other.
+ * - "watch" (as shipped, and any value it does not know): a covered listing logs "Listing is covered by a later fetch
+ *   of the bill; it would not be fetched (watch)" and counts RawBillListingWouldCover; a deferral logs "The bill was
+ *   fetched recently; the listing would be sent back (watch)" and counts RawBillListingWouldDefer. Every message is
+ *   then fetched, stored and sent on exactly as before.
+ * - "on": a covered listing is not fetched, stored or sent to BillDifferQueue (vote enrichment is still queued when
+ *   the stored copy needs it, as REFETCH_UNCHANGED_MODE "on" does), and counts RawBillListingCovered; a deferred one is
+ *   sent back to UpdatedBillsQueue (TEXT_RETRY_QUEUE_URL, as the text retry and the older-copy re-check) with its
+ *   coalesced marker, its correlation id and the delay decideCoalesce gives, and counts RawBillListingDeferred.
+ * FETCH_COALESCE_SECONDS (900 as shipped, at most 900, SQS's largest delay; 0 never defers) is how long after a poller
+ * copy's fetch a listing is deferred. Under "watch" and "on" each "Successfully processed bill" line of a poller
+ * message has listingCoalesce, the reason. Ships as "watch" (infra, FetchRawBill env FETCH_COALESCE_MODE); "off" is
+ * the rollback, and "watch" too: a deferred message that comes back then is fetched.
+ */
+const FETCH_COALESCE_MODE: FetchCoalesceMode = parseFetchCoalesceMode(process.env.FETCH_COALESCE_MODE);
+const FETCH_COALESCE_SECONDS = positiveIntegerEnv("FETCH_COALESCE_SECONDS", 900, MAX_COALESCE_SECONDS);
+
 const s3 = new S3Client({});
 const rawBillDao = new RawBillDao(s3, BUCKET_NAME);
 const sqs = new SQSClient({});
@@ -256,6 +288,11 @@ interface FeedItem {
   listedFrom?: string;
   /** REL-56 (2026-11-21): set on the re-check FetchRawBill sends itself when the bill's answer was older (olderCopy.ts). */
   olderCopyRecheck?: OlderCopyRecheck;
+  /**
+   * REL-57: set on the message FetchRawBill sends back once under FETCH_COALESCE_MODE "on" when the bill was fetched
+   * recently (coalesce.ts, attempt 1). Such a message is never deferred again.
+   */
+  coalesced?: CoalescedMarker;
 }
 
 /** The handler context FetchRawBill reads: the logger's request id and the time left. */
@@ -1416,7 +1453,177 @@ type ProcessRecordResult = {
   completeness: "none" | "partial" | "complete";
   /** False when REL-57 left the stored copy as it was: nothing goes to BillDifferQueue. */
   stored: boolean;
+  /** REL-57, FETCH_COALESCE_MODE "on": the listing was covered by a later fetch, or sent back; nothing was fetched. */
+  coalesce?: "covered" | "deferred";
 } | null;
+
+// ─── REL-57: repeat listings of the same bill (FETCH_COALESCE_MODE) ──────────
+
+/** A chamber's vote that EnrichOfficialVotes still has to fill: no member data and no members. */
+const chamberNeedsEnrichment = (
+  chamberVote: { memberDataAvailable?: boolean; members?: unknown[] } | undefined,
+): boolean =>
+  !chamberVote?.memberDataAvailable && (!Array.isArray(chamberVote?.members) || chamberVote.members.length === 0);
+
+/** Whether a stored raw bill needs vote enrichment: a chamber with a vote action whose vote has no members yet. */
+const needsVoteEnrichment = (bill: RawBill): boolean => {
+  const officialVotes = officialVotesOf(bill);
+  const house = hasVoteRelatedActionForChamber(bill, "house") && chamberNeedsEnrichment(officialVotes?.house);
+  const senate = hasVoteRelatedActionForChamber(bill, "senate") && chamberNeedsEnrichment(officialVotes?.senate);
+  return house || senate;
+};
+
+/** The stored raw bill for the coalescing decision, or undefined when it cannot be read (logged; the bill is fetched). */
+const readCoalesceCopy = async (guid: string): Promise<StoredJson<RawBill> | undefined> => {
+  try {
+    return await rawBillDao.getRevisionByGuid(guid);
+  } catch (error) {
+    logger.warn("Could not read the stored raw bill to coalesce the listing; fetching the bill", {
+      event: "listing_coalesce",
+      fetchCoalesceMode: FETCH_COALESCE_MODE,
+      error,
+    });
+    return undefined;
+  }
+};
+
+/**
+ * Sends the message back to UpdatedBillsQueue (TEXT_RETRY_QUEUE_URL), `delaySeconds` later, with its coalesced marker
+ * and the same correlation id, as sendOlderCopyRecheck does. A failed send throws, so SQS retries the record.
+ */
+const sendCoalescedListing = async (feedItem: FeedItem, delaySeconds: number, correlationId: string): Promise<void> => {
+  const marker: CoalescedMarker = { attempt: 1 };
+  const response = await sqs.send(
+    new SendMessageBatchCommand({
+      QueueUrl: TEXT_RETRY_QUEUE_URL,
+      Entries: [
+        {
+          Id: `coalesced-${marker.attempt}`,
+          MessageBody: JSON.stringify({ ...feedItem, coalesced: marker }),
+          DelaySeconds: delaySeconds,
+          ...correlationIdMessageAttributes(correlationId),
+        },
+      ],
+    }),
+  );
+  const failed = response?.Failed ?? [];
+  if (failed.length > 0) {
+    throw new Error(
+      `Failed to send the listing back: ${failed.map((failure) => failure.Message ?? failure.Id ?? "unknown").join(", ")}`,
+    );
+  }
+};
+
+/** The fields of a coalescing line: the decision, the listing and the stored copy it was decided on. */
+const coalesceFields = (
+  decision: CoalesceDecision,
+  stored: StoredJson<RawBill> | undefined,
+  listedAtMs: number,
+  window: ListingWindowStart,
+  marker: CoalescedMarker | null,
+): Record<string, unknown> => ({
+  event: "listing_coalesce",
+  fetchCoalesceMode: FETCH_COALESCE_MODE,
+  decision: decision.action,
+  reason: decision.reason,
+  ...(decision.notCovered ? { notCovered: decision.notCovered } : {}),
+  listedAt: isoOf(listedAtMs),
+  ...windowFields(window),
+  storedFetchStartedAt: isoOf(decision.storedFetchStartMs ?? null),
+  ...(decision.storedFetchStartSource ? { storedFetchStartSource: decision.storedFetchStartSource } : {}),
+  storedUpdatedAt: isoOf(decision.storedUpdateMs ?? null),
+  ...(decision.storedAgeSeconds === undefined ? {} : { storedAgeSeconds: decision.storedAgeSeconds }),
+  ...(decision.delaySeconds === undefined ? {} : { delaySeconds: decision.delaySeconds }),
+  storedVersionId: stored?.versionId,
+  storedCorrelationId: correlationIdFromMetadata(stored?.metadata),
+  ...(marker ? { coalescedAttempt: marker.attempt } : {}),
+});
+
+/** What the coalescing step leaves to processRecord. */
+interface CoalesceStep {
+  /** Under "on", a covered or deferred listing: processRecord returns this without a fetch. */
+  done?: NonNullable<ProcessRecordResult>;
+  /** Under "watch" and "on": the decision, whose reason the "Successfully processed bill" line carries. */
+  decision?: CoalesceDecision;
+}
+
+/**
+ * REL-57: decides whether a message is fetched now (coalesce.ts), and under "on" acts on a covered or deferred
+ * listing; under "watch" only logs and counts it. Only a plain poller message reads the stored copy (one S3 GET).
+ */
+const coalesceListing = async (message: {
+  feedItem: FeedItem;
+  guid: string;
+  messageCorrelationId: string | undefined;
+  correlationId: string;
+  listedAtMs: number | null;
+  olderCopyRecheck: boolean;
+  textRetryAttempt: number;
+}): Promise<CoalesceStep> => {
+  if (FETCH_COALESCE_MODE === "off") return {};
+  const { feedItem, guid, messageCorrelationId, correlationId, listedAtMs } = message;
+  const facts = {
+    messageCorrelationId,
+    bulk: isBulkMessage(feedItem, messageCorrelationId),
+    textRetryAttempt: message.textRetryAttempt,
+    olderCopyRecheck: message.olderCopyRecheck,
+    listedAtMs,
+  };
+  const messageReason = messageFetchReason(facts);
+  if (messageReason !== null || listedAtMs === null) {
+    return { decision: { action: "fetch", reason: messageReason ?? "not_poller_message" } };
+  }
+  const window = listingWindowOf(feedItem, listedAtMs);
+  const marker = coalescedMarkerOf(feedItem.coalesced);
+  const stored = await readCoalesceCopy(guid);
+  const decision = decideCoalesce({
+    ...facts,
+    deferred: marker !== null,
+    windowStartMs: window.startMs,
+    stored,
+    nowMs: Date.now(),
+    windowSeconds: FETCH_COALESCE_SECONDS,
+  });
+  if (decision.action === "fetch") return { decision };
+  const fields = coalesceFields(decision, stored, listedAtMs, window, marker);
+  const covered = decision.action === "covered";
+
+  if (FETCH_COALESCE_MODE !== "on") {
+    logger.info(
+      covered
+        ? "Listing is covered by a later fetch of the bill; it would not be fetched (watch)"
+        : "The bill was fetched recently; the listing would be sent back (watch)",
+      fields,
+    );
+    await putMetric(METRIC_NAMESPACE, covered ? "RawBillListingWouldCover" : "RawBillListingWouldDefer", 1);
+    return { decision };
+  }
+
+  const done = { guid, correlationId, callBudgetUsed: 0, stored: false };
+  if (covered && stored?.value) {
+    const storedBill = stored.value;
+    logger.info("Listing is covered by a later fetch of the bill; not fetched", fields);
+    await putMetric(METRIC_NAMESPACE, "RawBillListingCovered", 1);
+    return {
+      decision,
+      done: {
+        ...done,
+        needsVoteEnrichment: needsVoteEnrichment(storedBill),
+        completeness: officialVotesOf(storedBill)?.completeness ?? "none",
+        coalesce: "covered",
+      },
+    };
+  }
+  if (decision.action !== "defer" || decision.delaySeconds === undefined) return { decision };
+  if (!TEXT_RETRY_QUEUE_URL) {
+    logger.warn("TEXT_RETRY_QUEUE_URL is not set; the listing is fetched now instead of being sent back", fields);
+    return { decision };
+  }
+  await sendCoalescedListing(feedItem, decision.delaySeconds, correlationId);
+  logger.info("The bill was fetched recently; the listing is sent back to be covered or fetched later", fields);
+  await putMetric(METRIC_NAMESPACE, "RawBillListingDeferred", 1);
+  return { decision, done: { ...done, needsVoteEnrichment: false, completeness: "none", coalesce: "deferred" } };
+};
 
 const processRecord = async (record: SQSRecord, remainingMs?: () => number): Promise<ProcessRecordResult> => {
   // REL-58 (FETCH_RETRY_BACKOFF on): the deadline guard's clock.
@@ -1461,17 +1668,32 @@ const processRecord = async (record: SQSRecord, remainingMs?: () => number): Pro
     }
 
     const apiBillType = toAbbreviatedBillType(billId.billType);
+    // REL-56 (2026-11-21): when the poller listed the bill (null for any other message), and whether this message is
+    // FetchRawBill's own re-check of an answer that was older than that listing: it reads the bill's answer first and
+    // fetches the rest only when that answer is newer than the stored copy.
+    const listedAtMs = pollerListingTimeMs(feedItem, messageCorrelationId);
+    const recheck = olderCopyRecheckOf(feedItem.olderCopyRecheck);
+    const textRetryAttempt = textRetryAttemptOf(feedItem.textRetryAttempt);
+    // REL-57 (FETCH_COALESCE_MODE): under "on", a listing a later fetch covers, or one that follows a recent fetch, is
+    // not fetched now.
+    const coalesce = await coalesceListing({
+      feedItem,
+      guid,
+      messageCorrelationId,
+      correlationId,
+      listedAtMs,
+      olderCopyRecheck: recheck !== null,
+      textRetryAttempt,
+    });
+    if (coalesce.done) return coalesce.done;
     logger.info("Fetching comprehensive bill data", {
       congress: billId.congress,
       billType: apiBillType,
       billNumber: billId.billNumber,
       sourceBillType: billId.billType,
     });
-    // REL-56 (2026-11-21): when the poller listed the bill (null for any other message), and whether this message is
-    // FetchRawBill's own re-check of an answer that was older than that listing: it reads the bill's answer first and
-    // fetches the rest only when that answer is newer than the stored copy.
-    const listedAtMs = pollerListingTimeMs(feedItem, messageCorrelationId);
-    const recheck = olderCopyRecheckOf(feedItem.olderCopyRecheck);
+    // REL-57: before this fetch's first congress.gov request; stored as metadata.fetchStartedAt (coalesce.ts).
+    const fetchStartedAt = new Date().toISOString();
     let recheckedAnswer: Record<string, unknown> | undefined;
     if (recheck && listedAtMs !== null && olderCopyRechecksSent()) {
       const answer = await recheckOlderCopy(feedItem, billId, recheck, listedAtMs, guid, correlationId, clock);
@@ -1487,7 +1709,6 @@ const processRecord = async (record: SQSRecord, remainingMs?: () => number): Pro
     // The re-check's own call was counted when it was made.
     const coreApiCalls = endpointCalls + (recheckedAnswer ? 1 : 0);
 
-    const textRetryAttempt = textRetryAttemptOf(feedItem.textRetryAttempt);
     const text = await resolveBillText(
       guid,
       billData.text,
@@ -1521,6 +1742,7 @@ const processRecord = async (record: SQSRecord, remainingMs?: () => number): Pro
         description: feedItem.description,
         legislationUrl: feedItem.legislationUrl ?? extractLegislationUrl(billData) ?? buildLegislationUrl(billId),
         fetchedAt: nowIso,
+        fetchStartedAt,
       },
       content: billData,
     };
@@ -1582,24 +1804,14 @@ const processRecord = async (record: SQSRecord, remainingMs?: () => number): Pro
       });
     }
 
-    const chamberNeedsEnrichment = (
-      chamberVote: { memberDataAvailable?: boolean; members?: unknown[] } | undefined,
-    ): boolean =>
-      !chamberVote?.memberDataAvailable && (!Array.isArray(chamberVote?.members) || chamberVote.members.length === 0);
-
-    const needsHouseVoteEnrichment = Boolean(
-      hasVoteRelatedActionForChamber(storedBill, "house") && chamberNeedsEnrichment(officialVotes?.house),
-    );
-    const needsSenateVoteEnrichment = Boolean(
-      hasVoteRelatedActionForChamber(storedBill, "senate") && chamberNeedsEnrichment(officialVotes?.senate),
-    );
+    const needsEnrichment = needsVoteEnrichment(storedBill);
 
     logger.info("Successfully processed bill", {
       billGuid: guid,
       callBudgetUsed: coreApiCalls,
       completeness,
       billText: text.marker?.outcome,
-      needsVoteEnrichment: needsHouseVoteEnrichment || needsSenateVoteEnrichment,
+      needsVoteEnrichment: needsEnrichment,
       // REL-57, under "watch" and "on": whether the bill was stored, and why.
       ...(refetch
         ? {
@@ -1608,12 +1820,14 @@ const processRecord = async (record: SQSRecord, remainingMs?: () => number): Pro
             ...(refetch.changedPaths ? { refetchChangedPaths: refetch.changedPaths } : {}),
           }
         : {}),
+      // REL-57, FETCH_COALESCE_MODE "watch" and "on": why this listing was fetched (or, under "watch", would not be).
+      ...(coalesce.decision ? { listingCoalesce: coalesce.decision.reason } : {}),
     });
 
     return {
       guid,
       correlationId,
-      needsVoteEnrichment: needsHouseVoteEnrichment || needsSenateVoteEnrichment,
+      needsVoteEnrichment: needsEnrichment,
       callBudgetUsed: coreApiCalls,
       completeness,
       stored,
@@ -1799,6 +2013,9 @@ export const handler = async (event: SQSEvent, context?: FetchRawBillContext): P
   let totalCallBudgetUsed = 0;
   // REL-57: records whose refetch equalled the stored copy, which was left as it was.
   let unchangedBills = 0;
+  // REL-57, FETCH_COALESCE_MODE "on": listings a later fetch covered, and listings sent back.
+  let coveredBills = 0;
+  let deferredBills = 0;
 
   for (const record of event.Records) {
     await logger.withKeys({ sqsMessageId: record.messageId }, async () => {
@@ -1810,6 +2027,10 @@ export const handler = async (event: SQSEvent, context?: FetchRawBillContext): P
           if (result.stored) {
             storedBills.push(bill);
             successfulRecordIds.push(record.messageId);
+          } else if (result.coalesce === "covered") {
+            coveredBills += 1;
+          } else if (result.coalesce === "deferred") {
+            deferredBills += 1;
           } else {
             unchangedBills += 1;
           }
@@ -1857,11 +2078,14 @@ export const handler = async (event: SQSEvent, context?: FetchRawBillContext): P
   // REL-58: set when each failed record comes back.
   if (FETCH_RETRY_LADDER && failures.length > 0) await scheduleRetries(FETCH_RETRY_LADDER, failures);
 
+  const succeeded = storedBills.length + unchangedBills + coveredBills + deferredBills;
   logger.info(
-    `Completed processing: ${storedBills.length + unchangedBills} succeeded, ${batchItemFailures.length} failed, ${voteEnrichmentBills.length} queued for vote enrichment, ${totalCallBudgetUsed} core calls used`,
+    `Completed processing: ${succeeded} succeeded, ${batchItemFailures.length} failed, ${voteEnrichmentBills.length} queued for vote enrichment, ${totalCallBudgetUsed} core calls used`,
     {
-      succeeded: storedBills.length + unchangedBills,
+      succeeded,
       unchanged: unchangedBills,
+      ...(coveredBills > 0 ? { covered: coveredBills } : {}),
+      ...(deferredBills > 0 ? { deferred: deferredBills } : {}),
       failed: batchItemFailures.length,
       queuedForVoteEnrichment: voteEnrichmentBills.length,
       coreCallsUsed: totalCallBudgetUsed,

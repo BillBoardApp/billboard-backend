@@ -118,10 +118,11 @@ describe("isPollerCorrelationId", () => {
 });
 
 describe("rawBillDifferences and unchangedRawBill (the REL-57 equality)", () => {
-  it("names exactly four volatile paths: storedAt, metadata.fetchedAt, metadata.listedAt and content.billXMLFetch", () => {
+  it("names exactly five volatile paths: storedAt, metadata.fetchedAt, fetchStartedAt and listedAt, content.billXMLFetch", () => {
     expect(REFETCH_VOLATILE_PATHS.map((path) => path.join("."))).toEqual([
       "storedAt",
       "metadata.fetchedAt",
+      "metadata.fetchStartedAt",
       "metadata.listedAt",
       "content.billXMLFetch",
     ]);
@@ -145,6 +146,30 @@ describe("rawBillDifferences and unchangedRawBill (the REL-57 equality)", () => 
         next: { ...next, metadata: { ...next.metadata, listedAt: "2026-11-11T10:03:39.684Z" } },
       }),
     ).toMatchObject({ unchanged: true, volatileChanged: expect.arrayContaining(["metadata.listedAt"]) });
+  });
+
+  it("ignores metadata.fetchStartedAt (REL-57): each fetch dates it, and a copy stored before the field has none", () => {
+    const stored = storedBill();
+    const next = refetched();
+    const dated = { ...next, metadata: { ...next.metadata, fetchStartedAt: "2026-11-11T09:37:38.000Z" } };
+    expect(rawBillDifferences(stored, dated)).toEqual([]);
+    expect(
+      rawBillDifferences(
+        { ...stored, metadata: { ...stored.metadata, fetchStartedAt: "2026-11-11T09:22:31.000Z" } },
+        dated,
+      ),
+    ).toEqual([]);
+    expect(
+      decideRefetchUnchanged({
+        messageCorrelationId: POLLER_ID,
+        textRetryAttempt: 0,
+        noTextRetry: false,
+        textRetryScheduled: false,
+        textUnavailable: false,
+        stored: { value: stored, metadata: { "correlation-id": "2026-11-11T09:08:39.684Z:BILLS-119s3923" } },
+        next: dated,
+      }),
+    ).toMatchObject({ unchanged: true, volatileChanged: expect.arrayContaining(["metadata.fetchStartedAt"]) });
   });
 
   it("finds no difference when only the volatile fields moved (the text reused instead of fetched)", () => {

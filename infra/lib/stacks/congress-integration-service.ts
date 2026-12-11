@@ -42,6 +42,8 @@ import { BILLS_DIFFER_QUEUE_BATCH_SIZE,
   FETCH_RAW_BILL_RETRY_NOT_FOUND_RECEIVES,
   FETCH_RAW_BILL_RETRY_OTHER_SECONDS,
   FETCH_RETRY_BACKOFF,
+  FETCH_COALESCE_MODE,
+  FETCH_COALESCE_SECONDS,
   UPDATED_BILLS_QUEUE_BATCH_SIZE,
   UPDATED_BILLS_QUEUE_MAX_RECEIVE_COUNT,
   UPDATED_BILLS_QUEUE_TIMEOUT_SECONDS,
@@ -258,6 +260,11 @@ export class CongressIntegrationServiceStack extends cdk.Stack {
         // REL-56 (2026-11-21): a poller message whose bill answer is older than its listing is sent back to
         // UpdatedBillsQueue (TEXT_RETRY_QUEUE_URL, its send grant below) for a delayed re-check under 'on'.
         OLDER_COPY_RECHECK,
+        // REL-57: a repeat listing covered by a later fetch, or sent back to UpdatedBillsQueue (TEXT_RETRY_QUEUE_URL, its
+        // send grant below) when the bill was fetched less than FETCH_COALESCE_SECONDS ago; 'watch' only logs and counts.
+        // Its read of the stored copy is covered by the bill store grant below.
+        FETCH_COALESCE_MODE,
+        FETCH_COALESCE_SECONDS: FETCH_COALESCE_SECONDS.toString(),
         // REL-58: the retry ladder. FetchRawBill sets a failed record's visibility on the record's own queue (from its
         // eventSourceARN), which the consume grant below covers (sqs:ChangeMessageVisibility). The receive count is
         // the queue's maxReceiveCount, so the final receive is known.
@@ -282,7 +289,8 @@ export class CongressIntegrationServiceStack extends cdk.Stack {
     grantCloudWatchMetricNamespaceWrite(fetchRawBillFn, 'BillBoard/BillIngestion');
     // Receive, delete and, for REL-58's retry ladder, ChangeMessageVisibility.
     updatedBillsQueue.grantConsumeMessages(fetchRawBillFn);
-    // REL-45: the delayed bill text retry (TEXT_RETRY_QUEUE_URL); REL-56: the delayed older-copy re-check.
+    // REL-45: the delayed bill text retry (TEXT_RETRY_QUEUE_URL); REL-56: the delayed older-copy re-check; REL-57: a
+    // listing sent back (FETCH_COALESCE_MODE on).
     updatedBillsQueue.grantSendMessages(fetchRawBillFn);
     this.billDifferQueue.grantSendMessages(fetchRawBillFn);
     this.billVoteEnrichmentQueue.grantSendMessages(fetchRawBillFn);
