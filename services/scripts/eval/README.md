@@ -226,6 +226,34 @@ and reports:
 
 It then checks G11. The results go to `calls.jsonl` and `summary.json`.
 
+### Checking REL-51's activity rule
+
+The activity rule (`src/handlers/billPriorityResolver/activity.ts`) leaves a
+bill out before the call when Congress has not acted on it in
+`PRIORITY_ACTIVE_DAYS` (10), it has not passed or become law within
+`PRIORITY_ENACTED_DAYS` (60), and no headline names it. It is a candidate
+filter only: what the model sees of each candidate it keeps is unchanged
+(`updatedAt` is still sent, and `latestActionDate` is not). So a capture
+logged before the rule replays the old window, and the counterfactual for it
+is the same capture less the candidates the rule would have left out:
+
+1. Export the `priority_request` lines of the runs to check: the runs with a
+   new pick (`filter event = "priority_answer" and newPicks > 0`, then their
+   requests by `awsRequestId`), and the runs of 2026-10-17 that sent
+   H.R. 5334, a law back in the news 29 days after it was signed.
+2. For each candidate, take the date of its latest action as the run saw it:
+   the latest `actionDate` in its processed bill (`processed-bills/`) on or
+   before the day of the candidate's `updatedAt`, as the row's `dateBasis`
+   held it. Judge it with `activityOf` at the run's `now`, keeping a bill whose
+   `explicitHeadlineMatches` is above 0.
+3. Replay the captures and the counterfactual captures on production's model,
+   and compare the bills each activates run by run.
+
+The replay cannot refill the slots the rule frees with bills the old run did
+not send, so it shows what the rule takes away, not what it adds. The rule
+passes when every right pick stays, most picks of an older bill on the same
+subject go, and H.R. 5334 is still activated on 2026-10-17.
+
 ## The bill lists
 
 | File | Bills | What |

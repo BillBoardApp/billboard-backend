@@ -186,6 +186,21 @@ describe("PriorityServiceStack", () => {
     });
   });
 
+  // REL-51, the activity rule: a 7-day window of rows, judged inside it by Congress's latest action (10 days, or 60 for
+  // a bill that passed or became law).
+  test("tells the resolver its window and the activity rule's days", () => {
+    priorityTemplate().hasResourceProperties("AWS::Lambda::Function", {
+      FunctionName: "BillPriorityResolver",
+      Environment: {
+        Variables: Match.objectLike({
+          BILL_LOOKBACK_DAYS: "7",
+          PRIORITY_ACTIVE_DAYS: "10",
+          PRIORITY_ENACTED_DAYS: "60",
+        }),
+      },
+    });
+  });
+
   // APPF-23: candidates collapse by companion group before the model call; the manifest read grant
   // above covers the groups row.
   test("the resolver knows the companion keys", () => {

@@ -24,7 +24,14 @@ export interface PriorityBillCandidateInput {
   /** REL-51: Congress's official title, from the raw bill. */
   officialTitle?: string;
   billStatus?: string;
+  /** When Billboard last wrote the bill's manifest row (its sort key's date). */
   updatedAt?: string;
+  /**
+   * REL-51 (the activity rule): the date (YYYY-MM-DD) of Congress's latest action on the bill, from its manifest row's
+   * dateBasis or its BillPriority record; absent when unknown. The resolver filters and ranks by it; the model is not
+   * sent it.
+   */
+  latestActionDate?: string;
   alreadyPriority?: boolean;
   /** Headlines that name the bill by number or (REL-51) by a short title. */
   explicitHeadlineMatches?: number;

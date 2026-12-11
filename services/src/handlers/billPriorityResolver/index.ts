@@ -2,6 +2,7 @@ import { type AttributeValue, DynamoDBClient, QueryCommand } from "@aws-sdk/clie
 import { GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { ACTIVE_PRIORITY_STATUS, INACTIVE_PRIORITY_STATUS, type BillPriorityRecord } from "../../models/billPriority";
 import type { BillManifestEntry } from "../../models/bill";
+import { MANIFEST_DATE_BASIS_ATTRIBUTE, parseDateBasis } from "../../shared/billVersionChange";
 import { activeCompanionPairs, BillCompanionDao } from "../../adapters/billCompanionDao";
 import { BillPriorityDao } from "../../adapters/billPriorityDao";
 import { isNoSuchKeyError } from "../../adapters/billStorage";
@@ -18,12 +19,14 @@ import { companionIndex, plainBillGuid, type CompanionIndex } from "../../shared
 import { buildPrioritySortKey, isPriorityRecordActive, parseIsoDate } from "../../shared/billPriority";
 import { logger, type LambdaContextLike } from "../../shared/logger";
 import { emitEmbeddedMetric, emitEmbeddedMetrics } from "../../shared/metrics";
+import { activityOf, calendarDay, daysSince, utcDayOf, type Activity } from "./activity";
 import { capTitle, titlesFromRawBill, type BillTitles } from "./billTitles";
 import {
   candidateExclusion,
   candidateTypeOf,
   matchHeadlines,
   newestCongressByNumber,
+  newestCongressByShortTitle,
   normalizeText,
   type CandidateExclusion,
 } from "./headlineMatching";
@@ -59,6 +62,13 @@ const NEWS_FEED_URLS = (process.env.NEWS_FEED_URLS ?? "")
   .map((value) => value.trim())
   .filter(Boolean);
 const BILL_LOOKBACK_DAYS = Number(process.env.BILL_LOOKBACK_DAYS ?? "7");
+// REL-51, the activity rule (activity.ts): inside the window a bill is a candidate when Congress acted on it in the last
+// PRIORITY_ACTIVE_DAYS, when it passed or became law with its latest action in the last PRIORITY_ENACTED_DAYS, or when a
+// headline names it. The defaults are the stack's (infra/lib/config/priority-service-constants.ts), so a deploy of the
+// function alone behaves as the stack's.
+const PRIORITY_ACTIVE_DAYS = Number(process.env.PRIORITY_ACTIVE_DAYS ?? "10");
+const PRIORITY_ENACTED_DAYS = Number(process.env.PRIORITY_ENACTED_DAYS ?? "60");
+const ACTIVITY_WINDOWS = { activeDays: PRIORITY_ACTIVE_DAYS, enactedDays: PRIORITY_ENACTED_DAYS };
 const MAX_CANDIDATE_BILLS = Number(process.env.MAX_CANDIDATE_BILLS ?? "50");
 const MAX_HEADLINES = Number(process.env.MAX_HEADLINES ?? "30");
 const MAX_PRIORITY_RESULTS = Number(process.env.MAX_PRIORITY_RESULTS ?? "8");
@@ -112,10 +122,58 @@ const priorityDao = new BillPriorityDao(ddb, {
 const COMPANION_METRIC_NAMESPACE = "BillBoard/BillsManifest";
 const companionDao = MANIFEST_TABLE_NAME?.trim() ? new BillCompanionDao(ddb) : null;
 
-type CandidateBill = PriorityBillCandidateInput & {
+/** A bill of the run's pool (buildCandidatePool). */
+type PoolBill = PriorityBillCandidateInput & {
+  /**
+   * In the pool only through its active BillPriority record: the bill's manifest row has left the window. Without a
+   * stored latestActionDate the activity rule counts it `inactive` (activity.ts). Never sent to the model.
+   */
+  recordOnly?: true;
+};
+
+type CandidateBill = PoolBill & {
   heuristicScore: number;
   /** Of explicitHeadlineMatches, the headlines that name the bill by a short title only (for the logs). */
   shortTitleMatches?: number;
+  /** How the activity rule sees it (activity.ts). */
+  activity: Activity;
+};
+
+/**
+ * A manifest row as the resolver reads it (loadRecentBills' projection), with the date of Congress's latest action on
+ * the bill from the row's dateBasis.
+ */
+type WindowBill = Pick<
+  BillManifestEntry,
+  "guid" | "billType" | "congress" | "billNumber" | "title" | "billStatus" | "updatedAt"
+> & {
+  /** YYYY-MM-DD; absent when the row has no dateBasis, or one without a dated action. */
+  latestActionDate?: string;
+};
+
+/**
+ * What a run matches headlines with: the headlines, and the pool's newest Congress of each bill number and of each
+ * short-title phrase (REL-46). Before the titles are read no bill has short titles, so the second map is empty.
+ */
+type MatchContext = {
+  headlines: ParsedHeadline[];
+  newestCongress: ReadonlyMap<string, number>;
+  newestShortTitleCongress: ReadonlyMap<string, number>;
+  now: Date;
+};
+
+/** The pool by the activity rule, for priority_candidates (REL-51). */
+type ActivityCounts = {
+  /** Candidates acted on in the last PRIORITY_ACTIVE_DAYS. */
+  active: number;
+  /** Candidates that passed or became law, with their latest action in the last PRIORITY_ENACTED_DAYS. */
+  passed: number;
+  /** Candidates without a latest action date (eligible, as before the rule). */
+  unknown: number;
+  /** Bills left out by the rule (excluded.inactive). */
+  inactiveExcluded: number;
+  /** Bills the rule would leave out, kept because a headline names them. */
+  inactiveNamed: number;
 };
 
 type ParsedHeadline = PriorityHeadlineInput & {
@@ -132,17 +190,9 @@ type ModelAnswer =
   | { answered: true; decisions: BedrockPriorityDecision[] }
   | { answered: false; reason: NoAnswerReason };
 
-const toStringList = (value: AttributeValue | undefined): string[] => {
-  const list = value?.L;
-  if (!Array.isArray(list)) {
-    return [];
-  }
-  return list
-    .map((entry: AttributeValue) => (typeof entry?.S === "string" ? entry.S : ""))
-    .filter((entry: string) => entry.length > 0);
-};
+const VALID_STATUSES: ReadonlySet<string> = new Set(["New", "Updated", "Passed", "Failed", "Finalized"]);
 
-const toManifestEntry = (item: Record<string, AttributeValue> | undefined): BillManifestEntry | null => {
+const toWindowBill = (item: Record<string, AttributeValue> | undefined): WindowBill | null => {
   if (!item) {
     return null;
   }
@@ -154,7 +204,8 @@ const toManifestEntry = (item: Record<string, AttributeValue> | undefined): Bill
   }
 
   const billStatus = item.billStatus?.S ?? undefined;
-  const validStatuses = new Set(["New", "Updated", "Passed", "Failed", "Finalized"]);
+  // REL-51: field 3 of the row's dateBasis (shared/billVersionChange.ts), which no re-date of the row moves.
+  const latestActionDate = calendarDay(parseDateBasis(item[MANIFEST_DATE_BASIS_ATTRIBUTE]?.S)?.latestActionDate);
 
   return {
     guid,
@@ -163,13 +214,8 @@ const toManifestEntry = (item: Record<string, AttributeValue> | undefined): Bill
     billNumber: item.billNumber?.S ?? "",
     updatedAt: item.updatedAt?.S ?? "",
     title: item.title?.S ?? "",
-    subCategories: toStringList(item.subCategories),
-    lifeAreas: toStringList(item.lifeAreas),
-    sponsors: toStringList(item.sponsors),
-    cosponsors: toStringList(item.cosponsors),
-    ...(billStatus && validStatuses.has(billStatus)
-      ? { billStatus: billStatus as BillManifestEntry["billStatus"] }
-      : {}),
+    ...(billStatus && VALID_STATUSES.has(billStatus) ? { billStatus: billStatus as WindowBill["billStatus"] } : {}),
+    ...(latestActionDate ? { latestActionDate } : {}),
   };
 };
 
@@ -192,34 +238,57 @@ const sourceKey = (value: string): string => normalizeText(value).replace(/\s+/g
 
 const headlineKey = (headline: ParsedHeadline): string => `${headline.normalizedTitle}||${headline.sourceKey}`;
 
-const heuristicScoreOf = (candidate: PriorityBillCandidateInput): number => {
-  const updatedAt = parseIsoDate(candidate.updatedAt);
-  const ageHours = updatedAt
-    ? Math.max(0, (Date.now() - updatedAt.getTime()) / (1000 * 60 * 60))
-    : 24 * BILL_LOOKBACK_DAYS;
-  const recencyBoost = Math.max(0, 72 - ageHours);
+/** Overlapping headlines past this many add nothing to the heuristic. */
+const MAX_SCORED_OVERLAPS = 4;
+
+/**
+ * The order of the pool, which decides whose titles are read and which candidates are cut at MAX_CANDIDATE_BILLS (the
+ * model gets them sorted by guid, LLM-08). REL-51, the activity rule: 400 for a bill already in the news while it is
+ * still a candidate (active, passed, unknown or named), 180 for each headline that names it, 50 for each headline that
+ * shares words with one of its titles (at most 4), and 4 for each day its latest action is inside the last
+ * PRIORITY_ACTIVE_DAYS (at most 40, for an action today). So one overlap outranks any recency, and recency is
+ * Congress's: a row Billboard re-dated an hour ago gains nothing. Without a latest action date, the day of the row's
+ * updatedAt stands in for it.
+ */
+const heuristicScoreOf = (candidate: PoolBill & { activity: Activity }, now: Date): number => {
+  const explicit = candidate.explicitHeadlineMatches ?? 0;
+  const days = daysSince(candidate.latestActionDate ?? utcDayOf(candidate.updatedAt), now);
+  const recencyDays = days === null ? 0 : Math.max(0, PRIORITY_ACTIVE_DAYS - days);
+  const stillCandidate = candidate.activity !== "inactive" || explicit > 0;
   return (
-    (candidate.alreadyPriority ? 400 : 0) +
-    (candidate.explicitHeadlineMatches ?? 0) * 180 +
-    (candidate.headlineOverlapCount ?? 0) * 35 +
-    recencyBoost
+    (candidate.alreadyPriority === true && stillCandidate ? 400 : 0) +
+    explicit * 180 +
+    Math.min(candidate.headlineOverlapCount ?? 0, MAX_SCORED_OVERLAPS) * 50 +
+    recencyDays * 4
   );
 };
 
-/** `newestCongress` is the pool's newestCongressByNumber (REL-46). */
-const scoreCandidate = (
-  candidate: PriorityBillCandidateInput,
-  headlines: ParsedHeadline[],
-  newestCongress: ReadonlyMap<string, number>,
-): CandidateBill => {
+const scoreCandidate = (candidate: PoolBill, context: MatchContext): CandidateBill => {
   const { explicitHeadlineMatches, shortTitleMatches, headlineOverlapCount } = matchHeadlines(
     candidate,
-    headlines,
-    newestCongress,
+    context.headlines,
+    context.newestCongress,
+    context.newestShortTitleCongress,
   );
-  const scored = { ...candidate, explicitHeadlineMatches, headlineOverlapCount };
-  return { ...scored, shortTitleMatches, heuristicScore: heuristicScoreOf(scored) };
+  const scored = {
+    ...candidate,
+    explicitHeadlineMatches,
+    headlineOverlapCount,
+    activity: activityOf(candidate, context.now, ACTIVITY_WINDOWS),
+  };
+  return { ...scored, shortTitleMatches, heuristicScore: heuristicScoreOf(scored, context.now) };
 };
+
+/** Later first, by latestActionDate (YYYY-MM-DD, so as strings), a bill without one last. */
+const byLatestActionDesc = (left: PriorityBillCandidateInput, right: PriorityBillCandidateInput): number => {
+  const leftDay = left.latestActionDate ?? "";
+  const rightDay = right.latestActionDate ?? "";
+  return leftDay === rightDay ? 0 : leftDay < rightDay ? 1 : -1;
+};
+
+/** Newer first, by updatedAt (Billboard's write time), a bill without one last. */
+const byUpdatedAtDesc = (left: PriorityBillCandidateInput, right: PriorityBillCandidateInput): number =>
+  (parseIsoDate(right.updatedAt)?.getTime() ?? 0) - (parseIsoDate(left.updatedAt)?.getTime() ?? 0);
 
 // ─── Companion groups (APPF-23) ───────────────────────────────────────────────
 
@@ -245,19 +314,25 @@ const companionGroupKey = (guid: string, index: CompanionIndex): string => {
 };
 
 const isNewerCompanionCandidate = (candidate: CandidateBill, than: CandidateBill, primaryGuid: string): boolean => {
-  const candidateTime = parseIsoDate(candidate.updatedAt)?.getTime() ?? 0;
-  const thanTime = parseIsoDate(than.updatedAt)?.getTime() ?? 0;
-  if (candidateTime !== thanTime) return candidateTime > thanTime;
+  const byAction = byLatestActionDesc(candidate, than);
+  if (byAction !== 0) return byAction < 0;
+  const byUpdated = byUpdatedAtDesc(candidate, than);
+  if (byUpdated !== 0) return byUpdated < 0;
   return plainBillGuid(candidate.guid) === primaryGuid && plainBillGuid(than.guid) !== primaryGuid;
 };
 
 /**
  * One candidate per companion group, so a pair never takes two of the model's slots. The member with
- * the newest updatedAt stands for the group (a tie goes to the primary) and carries the group's
- * strongest signals: already a priority if any member is, and the most headline matches of any
- * member (a headline may name either number). Ungrouped candidates are unchanged.
+ * the latest action in Congress (REL-51), then the newest updatedAt, stands for the group (a tie goes
+ * to the primary) and carries the group's strongest signals: already a priority if any member is, and
+ * the most headline matches of any member (a headline may name either number). Ungrouped candidates
+ * are unchanged.
  */
-const collapseCompanionCandidates = (candidates: CandidateBill[], index: CompanionIndex): CandidateBill[] => {
+const collapseCompanionCandidates = (
+  candidates: CandidateBill[],
+  index: CompanionIndex,
+  now: Date,
+): CandidateBill[] => {
   if (index.size === 0) return candidates;
 
   const byGroup = new Map<string, CandidateBill[]>();
@@ -284,11 +359,11 @@ const collapseCompanionCandidates = (candidates: CandidateBill[], index: Compani
       kept: kept.guid,
       dropped: members.filter((member) => member !== kept).map((member) => member.guid),
     });
-    return { ...merged, heuristicScore: heuristicScoreOf(merged) };
+    return { ...merged, heuristicScore: heuristicScoreOf(merged, now) };
   });
 };
 
-const toCandidateFromManifest = (entry: BillManifestEntry): PriorityBillCandidateInput | null => {
+const toCandidateFromManifest = (entry: WindowBill): PriorityBillCandidateInput | null => {
   if (!entry.guid || !entry.title || !candidateTypeOf(entry.billType)) {
     return null;
   }
@@ -302,7 +377,9 @@ const toCandidateFromManifest = (entry: BillManifestEntry): PriorityBillCandidat
     title: entry.title,
     billStatus: entry.billStatus,
     updatedAt: entry.updatedAt,
-    alreadyPriority: entry.isPriority === true,
+    ...(entry.latestActionDate ? { latestActionDate: entry.latestActionDate } : {}),
+    // The active records say which bills are in the news (buildCandidatePool); the row's isPriority is not stored.
+    alreadyPriority: false,
   };
 };
 
@@ -311,6 +388,9 @@ const toCandidateFromPriorityRecord = (record: BillPriorityRecord): PriorityBill
     return null;
   }
 
+  // REL-51: the latest action when the bill was picked. A record written before the activity rule has none; while its
+  // row is outside the window (buildCandidatePool marks it recordOnly), its bill counts as inactive (activity.ts).
+  const latestActionDate = calendarDay(record.latestActionDate);
   return {
     guid: plainBillGuid(record.guid) ?? record.guid,
     congress: record.congress,
@@ -319,6 +399,7 @@ const toCandidateFromPriorityRecord = (record: BillPriorityRecord): PriorityBill
     title: record.title,
     billStatus: record.billStatus,
     updatedAt: record.updatedAt,
+    ...(latestActionDate ? { latestActionDate } : {}),
     alreadyPriority: record.isPriority === true,
   };
 };
@@ -448,8 +529,13 @@ const loadHeadlines = async (): Promise<ParsedHeadline[]> => {
     .slice(0, MAX_HEADLINES);
 };
 
-const loadRecentBills = async (): Promise<BillManifestEntry[]> => {
-  const bills: BillManifestEntry[] = [];
+/**
+ * The window: the manifest rows Billboard wrote in the last BILL_LOOKBACK_DAYS (what the apps' windowed fetch
+ * delivers), of the candidate types. Only the attributes the resolver uses are read, so a window a backfill or the
+ * poller's catch-up floods with re-dated rows costs fewer bytes to parse.
+ */
+const loadRecentBills = async (): Promise<WindowBill[]> => {
+  const bills: WindowBill[] = [];
   const updatedAfterDate = new Date(Date.now() - BILL_LOOKBACK_DAYS * 24 * 60 * 60 * 1000).toISOString();
   let startKey: Record<string, AttributeValue> | undefined;
 
@@ -458,9 +544,18 @@ const loadRecentBills = async (): Promise<BillManifestEntry[]> => {
       new QueryCommand({
         TableName: MANIFEST_TABLE_NAME,
         KeyConditionExpression: "#pk = :pk AND #sk > :updatedAfter",
+        ProjectionExpression: "#guid, #billType, #congress, #billNumber, #title, #billStatus, #updatedAt, #dateBasis",
         ExpressionAttributeNames: {
           "#pk": MANIFEST_PRIMARY_KEY,
           "#sk": MANIFEST_SORT_KEY,
+          "#guid": "guid",
+          "#billType": "billType",
+          "#congress": "congress",
+          "#billNumber": "billNumber",
+          "#title": "title",
+          "#billStatus": "billStatus",
+          "#updatedAt": "updatedAt",
+          "#dateBasis": MANIFEST_DATE_BASIS_ATTRIBUTE,
         },
         ExpressionAttributeValues: {
           ":pk": { S: MANIFEST_PK_VALUE },
@@ -471,7 +566,7 @@ const loadRecentBills = async (): Promise<BillManifestEntry[]> => {
     );
 
     for (const item of response.Items ?? []) {
-      const entry = toManifestEntry(item);
+      const entry = toWindowBill(item);
       if (entry && candidateTypeOf(entry.billType)) {
         bills.push(entry);
       }
@@ -489,11 +584,8 @@ const loadRecentBills = async (): Promise<BillManifestEntry[]> => {
  * here; whether an H.Res. impeaches, censures or expels, and whether a resolution is ceremonial by its official
  * title, is decided once the titles are read (excludeCandidates).
  */
-const buildCandidatePool = (
-  recentBills: BillManifestEntry[],
-  activePriorityRecords: BillPriorityRecord[],
-): PriorityBillCandidateInput[] => {
-  const byGuid = new Map<string, PriorityBillCandidateInput>();
+const buildCandidatePool = (recentBills: WindowBill[], activePriorityRecords: BillPriorityRecord[]): PoolBill[] => {
+  const byGuid = new Map<string, PoolBill>();
 
   for (const entry of recentBills) {
     const candidate = toCandidateFromManifest(entry);
@@ -519,24 +611,24 @@ const buildCandidatePool = (
         title: existing.title || candidate.title,
         billStatus: existing.billStatus ?? candidate.billStatus,
         updatedAt: existing.updatedAt ?? candidate.updatedAt,
+        ...((existing.latestActionDate ?? candidate.latestActionDate)
+          ? { latestActionDate: existing.latestActionDate ?? candidate.latestActionDate }
+          : {}),
       });
     } else {
-      byGuid.set(candidate.guid, candidate);
+      byGuid.set(candidate.guid, { ...candidate, recordOnly: true });
     }
   }
 
   return Array.from(byGuid.values());
 };
 
-const byHeuristicThenNewest = (left: CandidateBill, right: CandidateBill): number => {
-  if (left.heuristicScore !== right.heuristicScore) {
-    return right.heuristicScore - left.heuristicScore;
-  }
-
-  const leftDate = parseIsoDate(left.updatedAt)?.getTime() ?? 0;
-  const rightDate = parseIsoDate(right.updatedAt)?.getTime() ?? 0;
-  return rightDate - leftDate;
-};
+/** By the heuristic, then the latest action, then Billboard's write time, then guid. */
+const byHeuristicThenNewest = (left: CandidateBill, right: CandidateBill): number =>
+  right.heuristicScore - left.heuristicScore ||
+  byLatestActionDesc(left, right) ||
+  byUpdatedAtDesc(left, right) ||
+  left.guid.localeCompare(right.guid);
 
 // ─── Titles (REL-51) ─────────────────────────────────────────────────────────
 
@@ -624,16 +716,26 @@ const readRawBillTitles = async (
 };
 
 /**
- * Reads the short and official titles of the pool's bills from their raw bills, most likely first (the order of the
- * heuristic without titles: active records, bills named by number, overlaps, then the newest), at most
- * MAX_TITLE_LOOKUPS of them, TITLE_LOOKUP_CONCURRENCY at a time (a large one alone), starting none after
- * TITLE_LOOKUP_BUDGET_MS. A bill whose raw bill cannot be read keeps Billboard's headline only: a lookup never fails
- * the run.
+ * The tier of a bill's title read, scored before any title is read (so explicit means named by number): 0 for a bill
+ * already in the news or named, 1 for one the activity rule keeps (active, passed or unknown), 2 for one it would
+ * leave out, read last only so that a headline naming it by a short title can still keep it.
+ */
+const titleReadTier = (candidate: CandidateBill): number => {
+  if (candidate.alreadyPriority === true || (candidate.explicitHeadlineMatches ?? 0) > 0) return 0;
+  return candidate.activity === "inactive" ? 2 : 1;
+};
+
+/**
+ * Reads the short and official titles of the pool's bills from their raw bills, most likely first: by tier
+ * (titleReadTier), then by the heuristic without titles (an inactive bill's is its overlaps with Billboard's headline),
+ * then the latest action. At most MAX_TITLE_LOOKUPS of them, TITLE_LOOKUP_CONCURRENCY at a time (a large one alone),
+ * starting none after TITLE_LOOKUP_BUDGET_MS. So every bill the activity rule keeps is read before any it would leave
+ * out, however many re-dated rows a backfill or the poller's catch-up puts in the window. A bill whose raw bill cannot
+ * be read keeps Billboard's headline only: a lookup never fails the run.
  */
 const lookUpTitles = async (
-  pool: PriorityBillCandidateInput[],
-  headlines: ParsedHeadline[],
-  newestCongress: ReadonlyMap<string, number>,
+  pool: PoolBill[],
+  context: MatchContext,
 ): Promise<{ titlesByGuid: Map<string, BillTitles>; stats: TitleLookupStats }> => {
   const titlesByGuid = new Map<string, BillTitles>();
   const stats: TitleLookupStats = { found: 0, missing: 0, failed: 0, skipped: 0, tooLarge: 0 };
@@ -643,8 +745,8 @@ const lookUpTitles = async (
   }
 
   const ordered = pool
-    .map((candidate) => scoreCandidate(candidate, headlines, newestCongress))
-    .sort(byHeuristicThenNewest);
+    .map((candidate) => scoreCandidate(candidate, context))
+    .sort((left, right) => titleReadTier(left) - titleReadTier(right) || byHeuristicThenNewest(left, right));
   const toRead = ordered.slice(0, Math.max(0, MAX_TITLE_LOOKUPS));
   stats.skipped = ordered.length - toRead.length;
   const deadline = Date.now() + TITLE_LOOKUP_BUDGET_MS;
@@ -683,46 +785,87 @@ const lookUpTitles = async (
   return { titlesByGuid, stats };
 };
 
+/** The bill with the titles read from its raw bill, if any. */
+const withTitlesOf = (candidate: PoolBill, titlesByGuid: Map<string, BillTitles>): PoolBill => {
+  const titles = titlesByGuid.get(candidate.guid);
+  return titles
+    ? {
+        ...candidate,
+        ...(titles.shortTitles.length > 0 ? { shortTitles: titles.shortTitles } : {}),
+        ...(titles.officialTitle ? { officialTitle: titles.officialTitle } : {}),
+      }
+    : candidate;
+};
+
 /**
- * The pool with each bill's titles, less the bills that are not candidates (headlineMatching.ts candidateExclusion):
- * a ceremonial resolution, an H.Res. that does not impeach, censure or expel, or an H.Res. whose official title was
- * not read. Counts what it left out by reason.
+ * The pool (with its titles), less the bills that are not candidates: first by type and title (headlineMatching.ts
+ * candidateExclusion: a ceremonial resolution, an H.Res. that does not impeach, censure or expel, or an H.Res. whose
+ * official title was not read), then by the activity rule (activity.ts): a bill Congress has not acted on lately
+ * (`inactive`) unless a headline names it. Counts what it left out by reason, and what it kept by activity.
+ *
+ * An H.Res. whose official title is unknown and that the rule leaves out counts as `inactive`, not `noOfficialTitle`:
+ * its title is read last (titleReadTier), so in a full window it is often not read at all, and `noOfficialTitle` keeps
+ * meaning an H.Res. the rule would keep whose title could not be read.
  */
 const excludeCandidates = (
-  pool: PriorityBillCandidateInput[],
-  titlesByGuid: Map<string, BillTitles>,
-): { eligible: PriorityBillCandidateInput[]; excluded: Record<CandidateExclusion, number> } => {
-  const excluded: Record<CandidateExclusion, number> = { type: 0, ceremonial: 0, resolution: 0, noOfficialTitle: 0 };
-  const eligible: PriorityBillCandidateInput[] = [];
+  pool: PoolBill[],
+  context: MatchContext,
+): {
+  eligible: PoolBill[];
+  excluded: Record<CandidateExclusion, number>;
+  activity: ActivityCounts;
+} => {
+  const excluded: Record<CandidateExclusion, number> = {
+    type: 0,
+    ceremonial: 0,
+    resolution: 0,
+    noOfficialTitle: 0,
+    inactive: 0,
+  };
+  const activity: ActivityCounts = { active: 0, passed: 0, unknown: 0, inactiveExcluded: 0, inactiveNamed: 0 };
+  const eligible: PoolBill[] = [];
   for (const candidate of pool) {
-    const titles = titlesByGuid.get(candidate.guid);
-    const withTitles: PriorityBillCandidateInput = titles
-      ? {
-          ...candidate,
-          ...(titles.shortTitles.length > 0 ? { shortTitles: titles.shortTitles } : {}),
-          ...(titles.officialTitle ? { officialTitle: titles.officialTitle } : {}),
-        }
-      : candidate;
-    const exclusion = candidateExclusion(withTitles);
-    if (exclusion) excluded[exclusion] += 1;
-    else eligible.push(withTitles);
+    const exclusion = candidateExclusion(candidate);
+    if (exclusion && exclusion !== "noOfficialTitle") {
+      excluded[exclusion] += 1;
+      continue;
+    }
+    const state = activityOf(candidate, context.now, ACTIVITY_WINDOWS);
+    const named =
+      state === "inactive" &&
+      matchHeadlines(candidate, context.headlines, context.newestCongress, context.newestShortTitleCongress)
+        .explicitHeadlineMatches > 0;
+    if (state === "inactive" && !named) {
+      excluded.inactive += 1;
+      activity.inactiveExcluded += 1;
+      continue;
+    }
+    if (exclusion) {
+      excluded[exclusion] += 1;
+      continue;
+    }
+    if (state === "inactive") activity.inactiveNamed += 1;
+    else activity[state] += 1;
+    eligible.push(candidate);
   }
-  return { eligible, excluded };
+  return { eligible, excluded, activity };
 };
 
 /**
  * At most MAX_CANDIDATE_BILLS candidates for the model, one per companion group: every bill already a priority or
- * named by a headline (by number or short title), then the best of the rest by the heuristic, then the newest.
+ * named by a headline (by number or short title), then the best of the rest by the heuristic, then the latest action.
+ * Every bill here is one the activity rule keeps or a headline names (excludeCandidates), so a bill already in the
+ * news keeps its guaranteed place only while it is still a candidate.
  */
 const selectCandidates = (
-  eligible: PriorityBillCandidateInput[],
-  headlines: ParsedHeadline[],
-  newestCongress: ReadonlyMap<string, number>,
+  eligible: PoolBill[],
+  context: MatchContext,
   companions: CompanionIndex = new Map(),
 ): CandidateBill[] => {
   const scored = collapseCompanionCandidates(
-    eligible.map((candidate) => scoreCandidate(candidate, headlines, newestCongress)),
+    eligible.map((candidate) => scoreCandidate(candidate, context)),
     companions,
+    context.now,
   ).sort(byHeuristicThenNewest);
 
   const guaranteed = scored.filter(
@@ -753,13 +896,25 @@ const logCandidates = (fields: {
   pool: number;
   titleLookups: TitleLookupStats;
   excluded: Record<CandidateExclusion, number>;
+  activity: ActivityCounts;
   candidates: CandidateBill[];
+  now: Date;
 }): void => {
-  const { candidates, ...rest } = fields;
+  const { candidates, now, ...rest } = fields;
   logger.info("priority_candidates", {
     event: "priority_candidates",
     ...rest,
     candidatesSent: candidates.length,
+    // REL-51: how old the latest actions of the bills sent are, in days, so a stale bill that got through (gt60 without
+    // a headline naming it) or a backfill batch reaching In the news shows at a glance.
+    sentLatestActionAge: candidates.reduce(
+      (counts, candidate) => {
+        const days = daysSince(candidate.latestActionDate, now);
+        counts[days === null ? "unknown" : days <= 10 ? "le10" : days <= 60 ? "d11to60" : "gt60"] += 1;
+        return counts;
+      },
+      { le10: 0, d11to60: 0, gt60: 0, unknown: 0 },
+    ),
     // By type, so joint resolutions and impeachment, censure or expulsion resolutions show up.
     candidateTypes: candidates.reduce<Record<string, number>>((counts, candidate) => {
       const type = candidateTypeOf(candidate.billType) ?? "other";
@@ -843,6 +998,9 @@ const askModel = async (
   return { answered: false, reason };
 };
 
+/** The returned bills priority_answer lists, at most (the model is asked for at most MAX_PRIORITY_RESULTS). */
+const LOGGED_RETURNED_MAX = 20;
+
 /** The largest of the values, or null when there are none. */
 const highest = (values: number[]): number | null => (values.length > 0 ? Math.max(...values) : null);
 
@@ -861,6 +1019,9 @@ const highest = (values: number[]): number | null => (values.length > 0 ? Math.m
  *   only reached 70 shows as a near miss; null with no bills. They may come from different bills.
  * - newPicks, newPickGuids (REL-51): the activated bills that were not in the news when the run started, so a pick
  *   that renews an active record (every hour the bill stays in the news) is not counted again.
+ * - returned, returnedTruncated (REL-51): each returned bill's guid, score, confidence, isPriority and whether it
+ *   passed, highest score first, at most LOGGED_RETURNED_MAX of them (returnedTruncated when the answer had more), so
+ *   the bill behind a near miss (a top score of 72) is known and the 75 floor can be judged on per-bill scores.
  *
  * The metrics (BillBoard/Bedrock, no dimensions) are PriorityAnswerBills, PriorityPassingBills, PriorityNewPicks,
  * PriorityTopScore and PriorityTopConfidence. A run without a usable answer logs priority_no_answer instead, and a run
@@ -875,6 +1036,20 @@ const logPriorityAnswer = (
 ): void => {
   const topScore = highest(returned.map((decision) => decision.score));
   const topConfidence = highest(returned.map((decision) => decision.confidence));
+  const passingSet = new Set(passing);
+  const returnedEntries = [...returned]
+    .sort(
+      (left, right) =>
+        right.score - left.score || right.confidence - left.confidence || left.guid.localeCompare(right.guid),
+    )
+    .slice(0, LOGGED_RETURNED_MAX)
+    .map((decision) => ({
+      guid: decision.guid,
+      score: decision.score,
+      confidence: decision.confidence,
+      isPriority: decision.isPriority,
+      passing: passingSet.has(decision),
+    }));
 
   logger.info("priority_answer", {
     event: "priority_answer",
@@ -887,6 +1062,8 @@ const logPriorityAnswer = (
     newPickGuids,
     topScore,
     topConfidence,
+    returned: returnedEntries,
+    returnedTruncated: returned.length > LOGGED_RETURNED_MAX,
     answerEmpty: returned.length === 0,
     minScore: PRIORITY_MIN_SCORE,
     minConfidence: PRIORITY_MIN_CONFIDENCE,
@@ -923,6 +1100,8 @@ const materializeActiveRecord = (
     title: candidate.title,
     billStatus: candidate.billStatus as BillPriorityRecord["billStatus"],
     updatedAt: candidate.updatedAt,
+    // REL-51: judged by it while the bill's row is outside the window (never served).
+    ...(candidate.latestActionDate ? { latestActionDate: candidate.latestActionDate } : {}),
     priorityRank: rank,
     priorityScore: decision.score,
     priorityConfidence: decision.confidence,
@@ -982,12 +1161,37 @@ export async function handler(_event?: unknown, context?: InvocationContext): Pr
   // REL-46: from the whole pool, so a newer bill the run does not rank (a new House's rules resolution) still takes
   // the headlines that name its number from an older bill.
   const newestCongress = newestCongressByNumber(pool);
-  const { titlesByGuid, stats: titleLookups } = await lookUpTitles(pool, headlines, newestCongress);
-  const { eligible, excluded } = excludeCandidates(pool, titlesByGuid);
-  const candidates = selectCandidates(eligible, headlines, newestCongress, companions);
+  const { titlesByGuid, stats: titleLookups } = await lookUpTitles(pool, {
+    headlines,
+    newestCongress,
+    newestShortTitleCongress: new Map(),
+    now,
+  });
+  const poolWithTitles = pool.map((candidate) => withTitlesOf(candidate, titlesByGuid));
+  // REL-46: likewise for short titles, from every bill whose titles were read, so a 119th bill whose short title the
+  // 120th reuses takes no headline (and no guaranteed place) from the 120th's.
+  const matching: MatchContext = {
+    headlines,
+    newestCongress,
+    newestShortTitleCongress: newestCongressByShortTitle(poolWithTitles),
+    now,
+  };
+  const { eligible, excluded, activity } = excludeCandidates(poolWithTitles, matching);
+  const candidates = selectCandidates(eligible, matching, companions);
   const candidateByGuid = new Map(candidates.map((candidate) => [candidate.guid, candidate]));
-  logCandidates({ windowBills: recentBills.length, pool: pool.length, titleLookups, excluded, candidates });
+  logCandidates({
+    windowBills: recentBills.length,
+    pool: pool.length,
+    titleLookups,
+    excluded,
+    activity,
+    candidates,
+    now,
+  });
 
+  // With no candidate (nothing the activity rule keeps, and no headline naming a bill) there is no call: the active
+  // records carry over until they expire and the expired ones retire, as on a run without headlines, and the run
+  // succeeds (Billboard-Heartbeat-BillPriorityResolver counts it).
   const answer = candidates.length > 0 ? await askModel(headlines, candidates, now, remainingMs) : null;
   // No usable answer activates nothing, as an answer of no bills does: the records still active carry over.
   const decisions = answer?.answered ? answer.decisions : [];

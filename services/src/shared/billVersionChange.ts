@@ -4,7 +4,8 @@ import { actionTextWithoutCitations } from "./congressionalRecordCitations";
 
 // Manifest "updated" dates (docs/RUNBOOK.md 4.9). A BillsManifest row's updatedAt, and the sort key built from it,
 // says when something last happened to the bill: the apps' "recently updated" windows and Bills list order, the weekly
-// digest and the priority resolver all select bills by it. Since 2026-10-28 (project decision, feature review S3; it replaces
+// digest and the priority resolver all select bills by it (the resolver then judges each bill by its dateBasis's latest
+// action date, REL-51's activity rule). Since 2026-10-28 (project decision, feature review S3; it replaces
 // the rule of 2026-10-14, under which any detail or visible change moved the row) a newer version moves the row only
 // when it brings news (manifestDateMoves below):
 //

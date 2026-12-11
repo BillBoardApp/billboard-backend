@@ -206,6 +206,8 @@ describe("billPriorityResolver handler", () => {
               billNumber: { S: "500" },
               title: { S: "Border Security Bill" },
               updatedAt: { S: "2026-03-29T10:00:00.000Z" },
+              // REL-51: the bill's latest action, stored when it was picked; its row is outside the window.
+              latestActionDate: { S: new Date().toISOString().slice(0, 10) },
               priorityRank: { N: "1" },
               priorityUpdatedAt: { S: new Date().toISOString() },
               priorityExpiresAt: { S: future },
@@ -810,6 +812,8 @@ describe("billPriorityResolver Bedrock answers (LLM-11)", () => {
     );
   };
 
+  // Records written since REL-51's activity rule: each stores its bill's latest action (today), so a bill whose row is
+  // outside the window stays a candidate.
   const priorityRecord = (guid: string, billNumber: string, rank: number, expiresAt: string) => ({
     guid: { S: guid },
     status: { S: "ACTIVE" },
@@ -819,6 +823,7 @@ describe("billPriorityResolver Bedrock answers (LLM-11)", () => {
     billNumber: { S: billNumber },
     title: { S: `Bill ${billNumber}` },
     updatedAt: { S: "2026-03-28T10:00:00.000Z" },
+    latestActionDate: { S: new Date().toISOString().slice(0, 10) },
     priorityRank: { N: String(rank) },
     priorityUpdatedAt: { S: new Date().toISOString() },
     priorityExpiresAt: { S: expiresAt },
@@ -1238,6 +1243,63 @@ describe("billPriorityResolver Bedrock answers (LLM-11)", () => {
       expect(metricLines("PriorityAnswerBills")).toEqual([expect.objectContaining({ PriorityPassingBills: 2 })]);
     });
 
+    // REL-51 (fix c): each returned bill's numbers, so the bill behind a near miss is known.
+    it("lists each returned bill's guid, score, confidence, isPriority and whether it passed, highest score first", async () => {
+      modelReturns({
+        content: [
+          answerText([
+            decision(CANDIDATE, 72, 0.8),
+            decision(CARRIED, 91, 0.9, { isPriority: false }),
+            decision("BILLS-119hr999", 99, 0.99),
+            decision(CANDIDATE, 88, 0.7),
+          ]),
+        ],
+      });
+
+      await loadHandler()();
+
+      expect(answerLines()).toEqual([
+        expect.objectContaining({
+          billsReturned: 4,
+          billsPassing: 1,
+          returned: [
+            // Never sent, so never passing.
+            { guid: "BILLS-119hr999", score: 99, confidence: 0.99, isPriority: true, passing: false },
+            { guid: CARRIED, score: 91, confidence: 0.9, isPriority: false, passing: false },
+            { guid: CANDIDATE, score: 88, confidence: 0.7, isPriority: true, passing: true },
+            { guid: CANDIDATE, score: 72, confidence: 0.8, isPriority: true, passing: false },
+          ],
+          returnedTruncated: false,
+        }),
+      ]);
+      expect(JSON.stringify(answerLines()[0])).not.toContain("Leading national coverage.");
+    });
+
+    it("lists at most 20 returned bills, and says when it left some out", async () => {
+      modelReturns({
+        content: [
+          answerText(Array.from({ length: 25 }, (_, index) => decision(`BILLS-119hr${700 + index}`, 50 + index, 0.6))),
+        ],
+      });
+
+      await loadHandler()();
+
+      const [line] = answerLines();
+      const returned = line.returned as Array<{ score: number }>;
+      expect(returned).toHaveLength(20);
+      expect(returned[0]).toMatchObject({ score: 74 });
+      expect(returned[19]).toMatchObject({ score: 55 });
+      expect(line).toMatchObject({ billsReturned: 25, returnedTruncated: true });
+    });
+
+    it("lists no returned bill for an answer of no bills", async () => {
+      modelReturns({ content: [answerText([])] });
+
+      await loadHandler()();
+
+      expect(answerLines()).toEqual([expect.objectContaining({ returned: [], returnedTruncated: false })]);
+    });
+
     it("reads PRIORITY_MIN_SCORE and PRIORITY_MIN_CONFIDENCE, and logs them", async () => {
       useEnv({ PRIORITY_MIN_SCORE: "60", PRIORITY_MIN_CONFIDENCE: "0.4" });
       modelReturns({ content: [answerText([decision(CANDIDATE, 65, 0.45)])] });
@@ -1397,5 +1459,373 @@ describe("billPriorityResolver Bedrock answers (LLM-11)", () => {
     useEnv({ [name]: value });
 
     expect(loadHandler).toThrow(message);
+  });
+});
+
+// REL-51, the activity rule: inside the 7-day window a bill is a candidate when Congress acted on it in the last 10
+// days, when it passed or became law with its latest action in the last 60, or when a headline names it. The window
+// rows below were all written by Billboard an hour ago (a refetch, the poller's catch-up or the REL-56 backfill).
+describe("billPriorityResolver activity rule (REL-51)", () => {
+  let restoreEnv: (() => void) | undefined;
+  let logSpy: jest.SpyInstance;
+
+  const HOUR_MS = 60 * 60 * 1000;
+  const daysAgo = (days: number): string => new Date(Date.now() - days * 24 * HOUR_MS).toISOString().slice(0, 10);
+  const dateBasisOf = (status: string, latestActionDate: string): string =>
+    `d2|${status}|${latestActionDate}|0a1b2c3d|0123456789abcdef`;
+
+  const useEnv = (overrides: Record<string, string | undefined> = {}) => {
+    restoreEnv?.();
+    restoreEnv = applyTestEnv(
+      {
+        MANIFEST_TABLE_NAME: "BillsManifest",
+        MANIFEST_PRIMARY_KEY: "pk",
+        MANIFEST_SORT_KEY: "sk",
+        PRIORITY_TABLE_NAME: "BillPriority",
+        PRIORITY_ACTIVE_INDEX_NAME: "PriorityStatusIndex",
+        MODEL_ID: HAIKU_45_PROFILE_ARN,
+        NEWS_FEED_URLS: "https://news.example/feed.xml",
+        MAX_PRIORITY_RESULTS: "5",
+        PRIORITY_MIN_SCORE: "75",
+        PRIORITY_MIN_CONFIDENCE: "0.55",
+        AWS_LAMBDA_LOG_FORMAT: undefined,
+        LOG_LEVEL: undefined,
+        ...overrides,
+      },
+      { replace: true, base: originalEnv },
+    );
+  };
+
+  /** A window row Billboard wrote an hour ago for a bill Congress last acted on `actionDays` ago (none: no dateBasis). */
+  const row = (billNumber: string, title: string, actionDays: number | undefined, status = "New") => {
+    const updatedAt = new Date(Date.now() - HOUR_MS).toISOString();
+    return {
+      pk: { S: "BILL" },
+      sk: { S: `${updatedAt}#BILLS-119hr${billNumber}` },
+      guid: { S: `BILLS-119hr${billNumber}` },
+      billType: { S: "hr" },
+      congress: { S: "119" },
+      billNumber: { S: billNumber },
+      updatedAt: { S: updatedAt },
+      title: { S: title },
+      billStatus: { S: status },
+      ...(actionDays === undefined ? {} : { dateBasis: { S: dateBasisOf(status, daysAgo(actionDays)) } }),
+    };
+  };
+
+  const record = (billNumber: string, options: { expiresInHours: number; latestActionDate?: string }) => ({
+    guid: { S: `BILLS-119hr${billNumber}` },
+    status: { S: "ACTIVE" },
+    isPriority: { BOOL: true },
+    congress: { S: "119" },
+    billType: { S: "hr" },
+    billNumber: { S: billNumber },
+    title: { S: `Bill ${billNumber}` },
+    billStatus: { S: "New" },
+    updatedAt: { S: "2026-04-15T10:00:00.000Z" },
+    ...(options.latestActionDate ? { latestActionDate: { S: options.latestActionDate } } : {}),
+    priorityRank: { N: "1" },
+    priorityScore: { N: "92" },
+    priorityUpdatedAt: { S: new Date(Date.now() - 2 * HOUR_MS).toISOString() },
+    priorityExpiresAt: { S: new Date(Date.now() + options.expiresInHours * HOUR_MS).toISOString() },
+    prioritySortKey: { S: `000001#BILLS-119hr${billNumber}` },
+  });
+
+  const route = (rows: Array<ReturnType<typeof row>>, active: Array<ReturnType<typeof record>> = []) =>
+    mockDynamoSend.mockImplementation(async (command: DynamoCommand) => {
+      const input = command.input ?? {};
+      if (input.IndexName === "PriorityStatusIndex") return { Items: active };
+      if (isCompanionGroupsRead(input)) return {};
+      if (input.TableName === "BillsManifest") return { Items: rows };
+      if (input.TableName === "BillPriority" && input.Item) return {};
+      throw new Error(`Unexpected DynamoDB request: ${JSON.stringify(input)}`);
+    });
+
+  const feedWith = (titles: string[]) => {
+    const published = new Date(Date.now() - HOUR_MS).toUTCString();
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () =>
+        `<rss><channel>${titles
+          .map(
+            (title, index) =>
+              `<item><title>${title}</title><link>https://news.example/${index}</link><source>Wire</source><pubDate>${published}</pubDate></item>`,
+          )
+          .join("")}</channel></rss>`,
+    } as Response);
+  };
+
+  const modelReturns = (guids: string[]) =>
+    mockBedrockSend.mockResolvedValueOnce({
+      body: new TextEncoder().encode(
+        JSON.stringify({
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({
+                bills: guids.map((guid) => ({ guid, isPriority: true, score: 90, confidence: 0.9, reason: "News." })),
+              }),
+            },
+          ],
+          stop_reason: "end_turn",
+        }),
+      ),
+    });
+
+  const loadHandler = () => require("../handlers/billPriorityResolver").handler;
+  const candidatesSent = (): Array<{ guid: string; explicitHeadlineMatches: number }> => {
+    const text: string = JSON.parse(mockBedrockSend.mock.calls[0][0].input.body).messages[0].content[0].text;
+    return JSON.parse(text.slice(text.indexOf("{"))).candidates;
+  };
+  const priorityPuts = () =>
+    mockDynamoSend.mock.calls
+      .map(([command]) => command.input)
+      .filter((input) => input?.TableName === "BillPriority" && input?.Item)
+      .map((input) => input.Item);
+  const candidatesLine = (): LogLine | undefined =>
+    logLines(logSpy).find((line) => line.event === "priority_candidates");
+
+  beforeEach(() => {
+    jest.resetModules();
+    jest.clearAllMocks();
+    mockBedrockSend.mockReset();
+    useEnv();
+    logSpy = jest.spyOn(console, "log").mockImplementation();
+    jest.spyOn(console, "warn").mockImplementation();
+    jest.spyOn(console, "error").mockImplementation();
+    feedWith(["Chip export rules tighten as Nvidia sales slow - Reuters"]);
+  });
+
+  afterEach(() => {
+    restoreEnv?.();
+    restoreEnv = undefined;
+    jest.restoreAllMocks();
+  });
+
+  it("reads the window with the same key condition and a projection of the attributes it uses", async () => {
+    route([row("400", "Funds rural hospitals", 2)]);
+    modelReturns([]);
+
+    await loadHandler()();
+
+    const query = mockDynamoSend.mock.calls
+      .map(([command]) => command.input)
+      .find((input) => input?.TableName === "BillsManifest");
+    expect(query).toMatchObject({
+      KeyConditionExpression: "#pk = :pk AND #sk > :updatedAfter",
+      ProjectionExpression: "#guid, #billType, #congress, #billNumber, #title, #billStatus, #updatedAt, #dateBasis",
+      ExpressionAttributeNames: {
+        "#pk": "pk",
+        "#sk": "sk",
+        "#guid": "guid",
+        "#billType": "billType",
+        "#congress": "congress",
+        "#billNumber": "billNumber",
+        "#title": "title",
+        "#billStatus": "billStatus",
+        "#updatedAt": "updatedAt",
+        "#dateBasis": "dateBasis",
+      },
+    });
+    // Every name the expression declares is used (DynamoDB refuses an unused one).
+    const used = `${query.KeyConditionExpression} ${query.ProjectionExpression}`;
+    for (const name of Object.keys(query.ExpressionAttributeNames)) expect(used).toContain(name);
+  });
+
+  // S. 4281 on 2026-11-11: re-dated by Billboard that morning, last acted on in April, picked on chip-rule coverage.
+  it("does not send a bill Billboard re-dated an hour ago whose latest action is 200 days old", async () => {
+    route([row("4281", "Restricts chip exports to China", 200), row("400", "Funds rural hospitals", 2)]);
+    modelReturns(["BILLS-119hr4281"]);
+
+    await expect(loadHandler()()).resolves.toMatchObject({ candidateBills: 1, activated: 0 });
+
+    expect(candidatesSent().map((candidate) => candidate.guid)).toEqual(["BILLS-119hr400"]);
+    expect(candidatesLine()).toMatchObject({
+      windowBills: 2,
+      excluded: { inactive: 1 },
+      activity: { active: 1, passed: 0, unknown: 0, inactiveExcluded: 1, inactiveNamed: 0 },
+    });
+  });
+
+  it("sends the same bill, in a guaranteed place, when a headline names it by number", async () => {
+    useEnv({ MAX_CANDIDATE_BILLS: "1" });
+    feedWith(["Senate to vote on H.R. 4281 chip export curbs - AP News"]);
+    route([row("4281", "Restricts chip exports to China", 200), row("400", "Funds rural hospitals", 0)]);
+    modelReturns([]);
+
+    await loadHandler()();
+
+    expect(candidatesSent()).toEqual([
+      expect.objectContaining({ guid: "BILLS-119hr4281", explicitHeadlineMatches: 1 }),
+    ]);
+    expect(candidatesLine()).toMatchObject({
+      activity: { active: 1, passed: 0, unknown: 0, inactiveExcluded: 0, inactiveNamed: 1 },
+      sentLatestActionAge: { le10: 0, d11to60: 0, gt60: 1, unknown: 0 },
+    });
+  });
+
+  // H.R. 5334 on 2026-10-17: in the news as the law it became (sanctions waived "under new law"), 29 days after it was
+  // signed.
+  it("sends a bill that became law 29 days ago, and not one merely updated then", async () => {
+    route([row("5334", "Sets sanctions on Russia", 29, "Finalized"), row("5335", "Studies sanctions relief", 29)]);
+    modelReturns(["BILLS-119hr5334"]);
+
+    await expect(loadHandler()()).resolves.toMatchObject({ activated: 1 });
+
+    expect(candidatesSent().map((candidate) => candidate.guid)).toEqual(["BILLS-119hr5334"]);
+    expect(candidatesLine()).toMatchObject({
+      activity: { active: 0, passed: 1, unknown: 0, inactiveExcluded: 1, inactiveNamed: 0 },
+      sentLatestActionAge: { le10: 0, d11to60: 1, gt60: 0, unknown: 0 },
+    });
+    expect(priorityPuts()[0]).toMatchObject({ guid: { S: "BILLS-119hr5334" }, latestActionDate: { S: daysAgo(29) } });
+  });
+
+  it("sends a bill whose row has no dateBasis, as before the rule", async () => {
+    route([row("400", "Funds rural hospitals", undefined)]);
+    modelReturns([]);
+
+    await loadHandler()();
+
+    expect(candidatesSent().map((candidate) => candidate.guid)).toEqual(["BILLS-119hr400"]);
+    expect(candidatesLine()).toMatchObject({
+      activity: { active: 0, passed: 0, unknown: 1, inactiveExcluded: 0, inactiveNamed: 0 },
+      sentLatestActionAge: { le10: 0, d11to60: 0, gt60: 0, unknown: 1 },
+    });
+  });
+
+  // H.Res. 1177 on 2026-11-11 and 11-12: picked on coverage of a newer measure, then renewed every hour.
+  it("does not renew a bill in the news that Congress has not acted on lately: its record carries over and expires", async () => {
+    const active = record("1177", { expiresInHours: 5, latestActionDate: daysAgo(210) });
+    route(
+      [row("1177", "Calls for the impeachment of a cabinet secretary", 210), row("400", "Funds rural hospitals", 1)],
+      [active],
+    );
+    modelReturns(["BILLS-119hr1177", "BILLS-119hr400"]);
+
+    await expect(loadHandler()()).resolves.toMatchObject({ activated: 1, carriedOver: 1 });
+
+    expect(candidatesSent().map((candidate) => candidate.guid)).toEqual(["BILLS-119hr400"]);
+    const carried = priorityPuts().find((item) => item.guid.S === "BILLS-119hr1177");
+    expect(carried).toMatchObject({
+      status: { S: "ACTIVE" },
+      priorityExpiresAt: active.priorityExpiresAt,
+      latestActionDate: { S: daysAgo(210) },
+    });
+  });
+
+  it("judges a record whose row has left the window by its stored latest action, and a record without one as inactive", async () => {
+    route(
+      [row("400", "Funds rural hospitals", 120)],
+      [
+        record("500", { expiresInHours: 5, latestActionDate: daysAgo(4) }),
+        record("600", { expiresInHours: 5, latestActionDate: daysAgo(100) }),
+        record("700", { expiresInHours: 5 }),
+      ],
+    );
+    modelReturns([]);
+
+    await expect(loadHandler()()).resolves.toMatchObject({ candidateBills: 1, activated: 0, carriedOver: 3 });
+
+    expect(candidatesSent().map((candidate) => candidate.guid)).toEqual(["BILLS-119hr500"]);
+    expect(candidatesLine()).toMatchObject({
+      pool: 4,
+      excluded: { inactive: 3 },
+      activity: { active: 1, passed: 0, unknown: 0, inactiveExcluded: 3, inactiveNamed: 0 },
+    });
+  });
+
+  // H.Res. 1177 at the deploy: its record was renewed by the code before the rule (so it has no latestActionDate) and
+  // its row leaves the window on 2026-11-18. Counted unknown, it would keep its guaranteed place, be sent without a
+  // date and be renewed, still without one, every hour the model picked it.
+  it("does not renew a record from before the rule once its row has left the window: it carries over and expires", async () => {
+    feedWith([
+      "House Democrats move to impeach the Defense Secretary - AP News",
+      "Lawmakers weigh a push to impeach the Defense Secretary - Reuters",
+    ]);
+    const legacy = record("1177", { expiresInHours: 5 });
+    route([row("400", "Funds rural hospitals", 1)], [legacy]);
+    modelReturns(["BILLS-119hr1177", "BILLS-119hr400"]);
+
+    await expect(loadHandler()()).resolves.toMatchObject({ candidateBills: 1, activated: 1, carriedOver: 1 });
+
+    expect(candidatesSent().map((candidate) => candidate.guid)).toEqual(["BILLS-119hr400"]);
+    expect(candidatesLine()).toMatchObject({
+      excluded: { inactive: 1 },
+      activity: { active: 1, passed: 0, unknown: 0, inactiveExcluded: 1, inactiveNamed: 0 },
+      sentLatestActionAge: { le10: 1, d11to60: 0, gt60: 0, unknown: 0 },
+    });
+    const carried = priorityPuts().find((item) => item.guid.S === "BILLS-119hr1177");
+    expect(carried).toMatchObject({ status: { S: "ACTIVE" }, priorityExpiresAt: legacy.priorityExpiresAt });
+    expect(carried).not.toHaveProperty("latestActionDate");
+  });
+
+  it("still sends such a record, in a guaranteed place, while a headline names it", async () => {
+    useEnv({ MAX_CANDIDATE_BILLS: "1" });
+    feedWith(["House to vote on H.R. 1177 this week - AP News"]);
+    route([row("400", "Funds rural hospitals", 0)], [record("1177", { expiresInHours: 5 })]);
+    modelReturns(["BILLS-119hr1177"]);
+
+    await expect(loadHandler()()).resolves.toMatchObject({ activated: 1 });
+
+    expect(candidatesSent()).toEqual([
+      expect.objectContaining({ guid: "BILLS-119hr1177", explicitHeadlineMatches: 1 }),
+    ]);
+    expect(candidatesSent()[0]).not.toHaveProperty("latestActionDate");
+    expect(candidatesLine()).toMatchObject({
+      activity: { active: 1, passed: 0, unknown: 0, inactiveExcluded: 0, inactiveNamed: 1 },
+    });
+  });
+
+  it("judges a record from before the rule by its row's latest action while the row is in the window", async () => {
+    route(
+      [row("1177", "Calls for the impeachment of a cabinet secretary", 3)],
+      [record("1177", { expiresInHours: 5 })],
+    );
+    modelReturns(["BILLS-119hr1177"]);
+
+    await expect(loadHandler()()).resolves.toMatchObject({ activated: 1 });
+
+    expect(candidatesSent()).toEqual([expect.objectContaining({ guid: "BILLS-119hr1177" })]);
+    expect(priorityPuts()[0]).toMatchObject({ guid: { S: "BILLS-119hr1177" }, latestActionDate: { S: daysAgo(3) } });
+  });
+
+  it("asks nothing when no bill is a candidate: the records carry over or retire, and the run succeeds", async () => {
+    route(
+      [row("4281", "Restricts chip exports to China", 200), row("1177", "Calls for an impeachment", 210)],
+      [
+        record("500", { expiresInHours: 5, latestActionDate: daysAgo(100) }),
+        record("600", { expiresInHours: -1, latestActionDate: daysAgo(100) }),
+      ],
+    );
+
+    await expect(loadHandler()()).resolves.toEqual({
+      status: "ok",
+      headlinesProcessed: 1,
+      candidateBills: 0,
+      titlesRead: 0,
+      modelAnswer: "not_asked",
+      activated: 0,
+      carriedOver: 1,
+      expired: 1,
+    });
+
+    expect(mockBedrockSend).not.toHaveBeenCalled();
+    expect(priorityPuts().map((item) => [item.guid.S, item.status.S])).toEqual([
+      ["BILLS-119hr500", "ACTIVE"],
+      ["BILLS-119hr600", "INACTIVE"],
+    ]);
+    expect(candidatesLine()).toMatchObject({ candidatesSent: 0, excluded: { inactive: 3 } });
+    expect(logLines(logSpy).filter((line) => line.event === "priority_answer")).toEqual([]);
+  });
+
+  it("reads PRIORITY_ACTIVE_DAYS and PRIORITY_ENACTED_DAYS", async () => {
+    useEnv({ PRIORITY_ACTIVE_DAYS: "3", PRIORITY_ENACTED_DAYS: "20" });
+    route([row("400", "Funds rural hospitals", 4), row("5334", "Sets sanctions on Russia", 21, "Finalized")]);
+
+    await loadHandler()();
+
+    expect(mockBedrockSend).not.toHaveBeenCalled();
+    expect(candidatesLine()).toMatchObject({ excluded: { inactive: 2 } });
   });
 });
