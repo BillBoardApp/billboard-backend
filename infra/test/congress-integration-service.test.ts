@@ -7,6 +7,8 @@ import {
   FETCH_RAW_BILL_RETRY_LADDER_SECONDS,
   FETCH_RAW_BILL_RETRY_NOT_FOUND_RECEIVES,
   FETCH_RAW_BILL_RETRY_OTHER_SECONDS,
+  FETCH_COALESCE_MODE,
+  FETCH_COALESCE_SECONDS,
   FETCH_RETRY_BACKOFF,
   OLDER_COPY_RECHECK,
   REFETCH_UNCHANGED_MODE,
@@ -452,6 +454,30 @@ describe("CongressIntegrationServiceStack", () => {
       .filter((fn) => "OLDER_COPY_RECHECK" in (fn.Properties.Environment?.Variables ?? {}))
       .map((fn) => fn.Properties.FunctionName);
     expect(holders).toEqual(["FetchRawBill"]);
+  });
+
+  // REL-57 (approved 2026-12-11): a repeat listing covered by a later fetch, or sent back once when the bill was fetched
+  // less than 900 s ago. It ships "watch" (logs and counts only); under "on" the delayed send goes to UpdatedBillsQueue
+  // through TEXT_RETRY_QUEUE_URL and the send grant the text retry has, and 900 s is SQS's largest delay.
+  test("FetchRawBill gets FETCH_COALESCE_MODE (watch) and FETCH_COALESCE_SECONDS (900) from their constants, and only FetchRawBill", () => {
+    expect(FETCH_COALESCE_MODE).toBe("watch");
+    expect(FETCH_COALESCE_SECONDS).toBe(900);
+    templates.congressTemplate.hasResourceProperties("AWS::Lambda::Function", {
+      FunctionName: "FetchRawBill",
+      Environment: {
+        Variables: Match.objectLike({
+          FETCH_COALESCE_MODE: "watch",
+          FETCH_COALESCE_SECONDS: "900",
+          TEXT_RETRY_QUEUE_URL: Match.anyValue(),
+        }),
+      },
+    });
+    for (const variable of ["FETCH_COALESCE_MODE", "FETCH_COALESCE_SECONDS"]) {
+      const holders = Object.values(templates.congressTemplate.findResources("AWS::Lambda::Function"))
+        .filter((fn) => variable in (fn.Properties.Environment?.Variables ?? {}))
+        .map((fn) => fn.Properties.FunctionName);
+      expect(holders).toEqual(["FetchRawBill"]);
+    }
   });
 
   // REL-58: FetchRawBill sets a failed record's visibility from a ladder of about 6 hours for congress.gov failures

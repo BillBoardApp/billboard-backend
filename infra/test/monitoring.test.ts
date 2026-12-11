@@ -1352,7 +1352,8 @@ describe("MonitoringStack", () => {
           ".*paired action's too, last 3 days.*purge.*RUNBOOK 11\\.1",
       ],
       // OBS-21: its bills stay unstored or stale until a redrive, and while it holds ALARM a new dead letter is silent.
-      // REL-57: or stored but not yet diffed, which under REFETCH_UNCHANGED_MODE on a later equal listing does not heal.
+      // REL-57: or stored but not yet diffed, which under REFETCH_UNCHANGED_MODE on a later equal listing does not heal,
+      // nor under FETCH_COALESCE_MODE on a later listing that copy covers.
       // REL-58: after about 6 hours of congress.gov failures on FetchRawBill's retry ladder, or about 11 minutes of
       // any other failure (and of a bulk message's).
       [
@@ -1360,7 +1361,8 @@ describe("MonitoringStack", () => {
         "failed its 11 receives in FetchRawBill: about 6 hours of congress.gov timeouts, 5xx or 429s \\(retried after 3, 5, " +
           "10, 20 and 30 minutes, then hourly; RUNBOOK 6\\.5\\), or about 11 minutes of any other error or of a refetch or " +
           "backfill message's.*not stored at all, or is stored but not yet diffed" +
-          ".*under REFETCH_UNCHANGED_MODE on a later listing that changes nothing does not send it on \\(RUNBOOK 6\\.4\\)" +
+          ".*under REFETCH_UNCHANGED_MODE on a later listing that changes nothing does not send it on, nor under " +
+          "FETCH_COALESCE_MODE on a later listing that the stored copy covers \\(RUNBOOK 6\\.4\\)" +
           ".*start-message-move-task \\(RUNBOOK 6\\.2\\).*a new dead letter sends no notification",
       ],
     ])("says how to redrive %s", (queueName, description) => {

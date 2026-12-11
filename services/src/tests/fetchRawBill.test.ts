@@ -3342,7 +3342,7 @@ describe("fetchRawBill unchanged refetches (REL-57, REFETCH_UNCHANGED_MODE)", ()
           event: "refetch_unchanged",
           refetchUnchangedMode: "on",
           reason: "unchanged",
-          volatileChanged: ["storedAt", "metadata.fetchedAt", "content.billXMLFetch"],
+          volatileChanged: ["storedAt", "metadata.fetchedAt", "metadata.fetchStartedAt", "content.billXMLFetch"],
           storedVersionId: before.versionId,
           storedCorrelationId: FIRST_ID,
           storedFetchedAt: "2026-11-11T10:05:10.000Z",

@@ -26,7 +26,8 @@ export const parseRefetchUnchangedMode = (value: string | undefined): RefetchUnc
 
 /**
  * The paths every fetch rewrites whatever congress.gov says: when FetchRawBill stored the copy (storedAt), when it
- * fetched it (metadata.fetchedAt), when the listing it stores was listed (metadata.listedAt, REL-58: each poller run
+ * fetched it (metadata.fetchedAt) and when that fetch started (metadata.fetchStartedAt, coalesce.ts; a copy stored
+ * before that field has none), when the listing it stores was listed (metadata.listedAt, REL-58: each poller run
  * dates its own, and a copy stored under FETCH_RETRY_BACKOFF off has none), and how the text step got the text
  * (content.billXMLFetch: "ok" with GovInfo's status on the fetch that brought a version, "reused" with none on every
  * fetch after it). The text itself (content.billXML) is compared, and nothing reads content.billXMLFetch or
@@ -38,6 +39,7 @@ export const parseRefetchUnchangedMode = (value: string | undefined): RefetchUnc
 export const REFETCH_VOLATILE_PATHS: ReadonlyArray<readonly string[]> = [
   ["storedAt"],
   ["metadata", "fetchedAt"],
+  ["metadata", "fetchStartedAt"],
   ["metadata", "listedAt"],
   ["content", "billXMLFetch"],
 ];

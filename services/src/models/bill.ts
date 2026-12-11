@@ -34,6 +34,11 @@ interface RawBillMetadata {
   legislationUrl?: string;
   fetchedAt: string;
   /**
+   * REL-57: when FetchRawBill started the fetch that stored this copy (ISO), before its first congress.gov request. A
+   * listing made before it is covered by this copy (fetchRawBill/coalesce.ts). Copies stored before the field have none.
+   */
+  fetchStartedAt?: string;
+  /**
    * REL-58: when congress.gov listed the title, description and pubDate stored with it (ISO). Written by FetchRawBill
    * under FETCH_RETRY_BACKOFF on, so a retry that comes back after a later listing keeps the later one.
    */
