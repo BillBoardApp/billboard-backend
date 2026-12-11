@@ -522,7 +522,7 @@ const RECORD_MUST_REJECT = [
 ];
 
 // ── Stats, verification limit, label and App Attest cases (C2 4.2 and C3 4.4) ──
-// Sub-category label rename (LLM-10, decision 1B; names from question Q1): each legacy name and its new name. Both
+// Sub-category label rename (LLM-10; the approach and the names approved 2026-10-07): each legacy name and its new name. Both
 // spellings must validate in processed bills and manifest items until the legacy-name cleanup, which removes the legacy
 // names from the enum and the legacy cases here; near-miss spellings never validate.
 const RENAMED_SUB_CATEGORIES = [

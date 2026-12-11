@@ -392,7 +392,7 @@ describe('the account-integrity switches reach the deployed app as their constan
     });
   });
 
-  // Question Q2 (decision 3A): an IP mismatch is a flag only and the IP lookup stays off, so no function sets
+  // A project decision of 2026-10-07: an IP mismatch is a flag only and the IP lookup stays off, so no function sets
   // IP_LOOKUP_ENABLED and every INT-02 check stays "unknown".
   test('nothing turns on the IP lookup', () => {
     resourcesOfType('AWS::Lambda::Function').forEach((fn) =>

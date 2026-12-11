@@ -96,7 +96,7 @@ export const isBillCategoryName = (value: string): value is BillCategoryName =>
 export const isBillSubCategoryName = (value: string): value is BillSubCategoryName =>
   BILL_SUBCATEGORIES.includes(value as BillSubCategoryName);
 
-// ── Legacy names (LLM-10, decision 1B) ──────────────────────────────────────────────────────────────
+// ── Legacy names (LLM-10, approved 2026-10-07) ──────────────────────────────────────────────────────
 // Former sub-category names and the current name each became. Both renames keep their parent category, so a legacy
 // name maps to exactly one current name. Stored bills, follows and vote snapshots may still carry a legacy name until
 // the relabel script has run, and old app builds may still send one, so both spellings are accepted and mapped to the

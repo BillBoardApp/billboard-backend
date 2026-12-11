@@ -198,10 +198,10 @@ describe("ShareSiteStack", () => {
       ]);
     });
 
-    // WEB-07 (project decision O3): the site's request logs are kept 30 days, the period the privacy policy's website
+    // WEB-07 (a project decision of 2026-11-12): the site's request logs are kept 30 days, the period the privacy policy's website
     // paragraph is to state, so the distribution logs to this one bucket, which expires every log after 30 days and
     // keeps no other rule or version.
-    test("keeps the CloudFront access logs 30 days (WEB-07, decision O3)", () => {
+    test("keeps the CloudFront access logs 30 days (WEB-07, approved 2026-11-12)", () => {
       expect(SHARE_SITE_ACCESS_LOG_RETENTION_DAYS).toBe(30);
       const logBuckets = Object.entries(template.findResources("AWS::S3::Bucket")).filter(([id]) =>
         id.startsWith("ShareSiteAccessLogsBucket"),

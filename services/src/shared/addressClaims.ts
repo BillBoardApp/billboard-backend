@@ -18,7 +18,7 @@ import { logger } from "./logger";
 import { backoffDelayMs, sleep } from "./retry";
 
 /**
- * INT-03 verification limits (decision 3A): at most MAX_VERIFIED_ACCOUNTS_PER_ADDRESS verified accounts per
+ * INT-03 verification limits (approved 2026-10-07): at most MAX_VERIFIED_ACCOUNTS_PER_ADDRESS verified accounts per
  * address (matched address + unit) and at most MAX_ADDRESS_CHANGES_PER_WINDOW changes to a new verified address
  * per account in ADDRESS_CHANGE_WINDOW_MS (the values live in abuseLimits.ts).
  *

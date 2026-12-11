@@ -66,7 +66,7 @@ export const SHARE_PUBLIC_API_QUERY_STRINGS = ["guid", "congress", "type", "bill
 // remediation list and the list from the 5008777 hotfix.
 export const SHARE_SITE_ASSET_EXCLUDES = [".git", ".git/**", ".git*", ".github", ".github/**", "*.md", ".DS_Store", ".nvmrc"];
 
-// WEB-07 (project decision O3, 2026-11-12): the CloudFront access logs (IP address, time, page, referrer, browser) are
+// WEB-07 (a project decision of 2026-11-12): the CloudFront access logs (IP address, time, page, referrer, browser) are
 // kept 30 days, as the API and Lambda logs are; it was 90. The privacy policy's website paragraph is to state this
 // number, so this must be live before a policy that says it is published (docs/RUNBOOK.md 25.1), and a change to it
 // changes that paragraph too. The bucket is not versioned: expiry deletes.

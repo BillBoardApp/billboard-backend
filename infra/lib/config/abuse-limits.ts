@@ -16,7 +16,7 @@
 
 import type { AppAttestMode, MethodThrottle } from './app-attest-constants';
 
-// ── App Attest (INT-04, decision 8A; C3 3.1 with the integration plan's section 6) ───────────────
+// ── App Attest (INT-04, approved 2026-10-07; C3 3.1 with the integration plan's section 6) ───────
 
 // The AppAttest function serves the public POST /app-attest/challenge and /app-attest/attest routes (no
 // authorizer, no API key): sign-up and first-launch attestation happen signed out. A flood is held by the WAF's

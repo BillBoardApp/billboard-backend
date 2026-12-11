@@ -204,7 +204,7 @@ describe("PriorityServiceStack", () => {
     });
   });
 
-  // LLM-09 (decision 2, feed A): no hard-coded topic search. The resolver reads one generic feed of
+  // LLM-09 (a project decision of 2026-10-07): no hard-coded topic search. The resolver reads one generic feed of
   // Congress coverage from AP, Reuters and NPR; the funding, shutdown, debt ceiling and immigration feed is gone.
   describe("news feeds (LLM-09)", () => {
     const TOPIC_WORDS = ["immigration", "shutdown", "debt", "funding", "abortion", "border", "guns", "tax"];

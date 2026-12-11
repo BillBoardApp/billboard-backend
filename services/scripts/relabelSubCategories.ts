@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-// LLM-10 (decision 1B): moves stored data from the two former sub-category names to the current ones,
+// LLM-10 (approved 2026-10-07): moves stored data from the two former sub-category names to the current ones,
 // "Social Justice" -> "Civil Rights and Liberties" and "Identity Politics" -> "Heritage and Identity"
 // (LEGACY_SUB_CATEGORY_ALIASES in src/models/categories.ts). The code already accepts both names, so
 // this only tidies the data; a later cleanup removes the aliases once a dry run plans 0 and 0.

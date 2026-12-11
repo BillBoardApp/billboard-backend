@@ -688,7 +688,7 @@ describe("UserAPIServiceStack", () => {
     templates.userApiTemplate.hasOutput("CognitoUserExportBucketName", { Value: { Ref: bucketId } });
   });
 
-  // UX-36 (WEB-07; project decision O1): the pinned value, and its rollback. 'count' changes only ExportCognitoUsers'
+  // UX-36 (WEB-07; a project decision of 2026-11-12): the pinned value, and its rollback. 'count' changes only ExportCognitoUsers'
   // switch and takes its AdminDeleteUserAttributes away; the user pool and its app clients are untouched either way, so
   // app 1.1 can still save party, gender and birth year (the nightly run deletes them).
   test("RETIRED_PROFILE_ATTRIBUTES_MODE is 'clear', and 'count' changes only ExportCognitoUsers' switch and grant", () => {

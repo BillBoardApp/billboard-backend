@@ -1,5 +1,5 @@
 /**
- * App Attest (INT-04, decision 8A): constants and the environment switches.
+ * App Attest (INT-04, approved 2026-10-07): constants and the environment switches.
  *
  * Every switch is read per call from the environment and parsing never throws, so a module that
  * imports this one loads with no environment at all (C3 3.12). With nothing set, every mode is

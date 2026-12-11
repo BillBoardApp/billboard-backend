@@ -38,7 +38,7 @@ export const BILL_PRIORITY_TITLE_LOOKUP_CONCURRENCY = 6;
 const buildGoogleNewsSearchFeed = (query: string): string =>
   `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=en-US&gl=US&ceid=US:en`;
 
-// LLM-09 (decision 2, feed A): one generic search of general Congress coverage. The second feed, a hard-coded
+// LLM-09 (a project decision of 2026-10-07): one generic search of general Congress coverage. The second feed, a hard-coded
 // search for government funding, shutdown, debt ceiling and immigration, was an editorial choice of topics
 // and is gone; the resolver's prompt and thresholds are unchanged.
 export const BILL_PRIORITY_NEWS_FEED_QUERIES: readonly string[] = [
