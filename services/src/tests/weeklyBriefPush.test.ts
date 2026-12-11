@@ -234,7 +234,7 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
-describe("when it arrives (D3: the first run outside the user's quiet hours)", () => {
+describe("when it arrives (approved 2026-11-23: the first run outside the user's quiet hours)", () => {
   it("sends New York at 10:30 ET and holds Los Angeles (7:30 AM there), then sends Los Angeles at 11:30 ET", async () => {
     addUser("ny", { state: "NY" });
     addUser("la", { state: "CA" });
@@ -409,7 +409,7 @@ describe("once per user per week", () => {
     expect(result.users.already_sent).toBe(1);
   });
 
-  it("never writes the bill-push pace marker or any other table (D6)", async () => {
+  it("never writes the bill-push pace marker or any other table (approved 2026-11-23)", async () => {
     addUser("ny", { state: "NY" });
 
     await runAt(RUN_1030_ET);

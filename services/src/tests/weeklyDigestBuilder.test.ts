@@ -424,7 +424,7 @@ describe("member items name their bills, counted over the whole week (S2)", () =
   });
 });
 
-// UX-41 concept 4 (decision D5 (a)): "Your bills this week", a top-level list app 1.3 shows first. Apps 1.1 and 1.2 never
+// UX-41 concept 4 (approved 2026-11-23): "Your bills this week", a top-level list app 1.3 shows first. Apps 1.1 and 1.2 never
 // read it, so the sections stay exactly as they were and a listed bill can also be in one.
 describe("your bills this week (yourBills)", () => {
   const acted = (day: string, text = "Passed the House.") => processed({ actions: [{ actionDate: day, text }] });

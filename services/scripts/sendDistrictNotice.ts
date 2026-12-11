@@ -9,7 +9,7 @@
 //   npm run send:district-notice -- --clear-markers       counts the markers (reads only)
 //   npm run send:district-notice -- --clear-markers --apply --expect-markers <N> --summary-file <path>
 //
-// The audience is project decision D9, still open. Each group has a switch; the defaults are the plan's recommendation:
+// The audience is a project decision, still open. Each group has a switch; the defaults are the plan's recommendation:
 // - verified: users whose district the geocoder set, in one of the nine states with new House maps (NEW_MAP_STATES):
 //   verified by address (`address_geocode`, resolvedState), or geocoded past the address limit (`address_capped`,
 //   selfAttestedState; not counted as verified, but the district is the geocoder's all the same);
@@ -23,7 +23,7 @@
 //
 // The dry run scans UserPII (no index; it reads only the fields above, never a district or address) and queries each
 // candidate's devices. A user is sendable with at least one device that has an SNS endpoint and notificationsEnabled
-// not false (the master switch only, D13: this push is not a bill type), notificationsOff when every such device has
+// not false (the master switch only, as the plan recommends: this push is not a bill type), notificationsOff when every such device has
 // it false, and noDevice otherwise. It prints counts per group and state, and the wording. It never prints an id, an
 // endpoint ARN, a district or an address, and neither does any other mode.
 //
@@ -64,7 +64,7 @@ import { isInQuietHours, timeZoneForState } from "../src/shared/quietHours";
 /** The states with new House maps from the 120th Congress (the Census Bureau's list, checked 2026-11-05). */
 export const NEW_MAP_STATES: readonly string[] = Object.freeze(["AL", "CA", "FL", "LA", "NC", "OH", "TN", "TX", "UT"]);
 export const MISSOURI = "MO";
-/** D9's recommended cutoff: DistrictVerification's logs (kept one month) cannot date the geocoder's switch. */
+/** The plan's recommended cutoff: DistrictVerification's logs (kept one month) cannot date the geocoder's switch. */
 export const DEFAULT_MISSOURI_SINCE = "2026-04-01";
 export const MARKER_ATTRIBUTE = "districtNotice2027At";
 /** Noon Eastern on Jan 3: the 120th Congress starts. */
@@ -74,7 +74,7 @@ export const SEND_WINDOW_START_HOUR_UTC = 16;
 /** About 5 users a second. */
 export const USER_PACE_MS = 200;
 
-/** D10, still open: true for every group (Missouri's map did not change, the nine states' did). */
+/** The wording, a decision still open: true for every group (Missouri's map did not change, the nine states' did). */
 export const NOTICE_TITLE = "Your district may have changed";
 export const NOTICE_BODY =
   "The new Congress began Jan 3, with new House maps in some states. Open Profile and check where you vote.";
@@ -346,7 +346,7 @@ export type Reach = "sendable" | "noDevice" | "notificationsOff";
 const hasEndpoint = (device: UserDeviceRecord): device is UserDeviceRecord & { endpointArn: string } =>
   typeof device.endpointArn === "string" && device.endpointArn.includes(SNS_ENDPOINT_ARN_SEGMENT);
 
-/** The devices the push goes to: an SNS endpoint, and the master switch not off (D13). */
+/** The devices the push goes to: an SNS endpoint, and the master switch not off (as the plan recommends). */
 export const sendableDevices = (devices: readonly UserDeviceRecord[]): (UserDeviceRecord & { endpointArn: string })[] =>
   devices.filter(hasEndpoint).filter((device) => device.notificationsEnabled !== false);
 

@@ -651,8 +651,8 @@ export interface CongressMemberRecordV1 {
    * and each later Congress counted apart (REL-46), newest Congress first, then by updatedAt, newest first. Only bills
    * the bills manifest lists (a bill still waiting for its text is left out), except when the manifest could not be
    * read, when every counted bill is sent and some lack a title. At most 250 (sponsoredBillCount is the whole number).
-   * Sent on the first page only (no cursor, no billGuids). Label them by each bill's congress (D78): from 2027-01-03
-   * they span more than one Congress.
+   * Sent on the first page only (no cursor, no billGuids). Label them by each bill's congress (approved 2026-11-23):
+   * from 2027-01-03 they span more than one Congress.
    */
   sponsoredBills?: CongressMemberRecordBillV1[];
   /**

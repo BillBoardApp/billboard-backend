@@ -135,7 +135,7 @@ describe("fetchCongressMembersManifest handler", () => {
     const body = JSON.parse(res.body);
     expect(body.count).toBe(1);
     expect(body.members[0].updatedAt).toBe("2026-02-01T00:00:00.000Z");
-    // No stats row: no tracked counts (REL-46, D8).
+    // No stats row: no tracked counts (REL-46, approved 2026-11-12).
     expect(body.members[0]).not.toHaveProperty("currentCongressBillsSupportedCount");
     expect(body.members[0]).not.toHaveProperty("trackedSponsoredCount");
     expect(body.members[0]).not.toHaveProperty("trackedSupportedCount");
@@ -159,7 +159,7 @@ describe("fetchCongressMembersManifest handler", () => {
     billsSupported: { N: supported },
   });
 
-  // REL-46, project decision D8: no stats row means no tracked 119th bill (every member new in the 120th Congress), so the
+  // REL-46, a project decision of 2026-11-12: no stats row means no tracked 119th bill (every member new in the 120th Congress), so the
   // member gets none of the three counts and apps 1.1 and 1.2 hide "Tracked by Billboard". A row keeps its counts.
   it("omits the counts of a member with no stats row and keeps a row's counts, zeros included", async () => {
     const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
@@ -240,7 +240,7 @@ describe("fetchCongressMembersManifest handler", () => {
         trackedSponsoredCount: 2,
         currentCongressCounts: { congress: 119, sponsored: 2, supported: 6 },
       });
-      // D8 holds for a member new in the 120th: no 119th counts, though the member has a row.
+      // The 2026-11-12 decision holds for a member new in the 120th: no 119th counts, though the member has a row.
       expect(members[2].bioguideId).toBe("C3");
       for (const field of COUNT_FIELDS) expect(members[2]).not.toHaveProperty(field);
       expect(members[2].currentCongressCounts).toEqual({ congress: 120, sponsored: 0, supported: 2 });

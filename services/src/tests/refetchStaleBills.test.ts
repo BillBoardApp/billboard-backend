@@ -1817,7 +1817,7 @@ describe("--snapshot-file (REL-56 backfill)", () => {
     expect(world.sends.map((send) => send.correlationId)).toEqual(
       SELECTED.map((guid) => `rel56:2026-10-20T12:00:00.000Z:${guid}`),
     );
-    // CreateBillsManifest takes these as the backfill's (RUNBOOK 4.9, D2).
+    // CreateBillsManifest takes these as the backfill's (RUNBOOK 4.9, approved 2026-11-09).
     expect(world.sends.every((send) => isRel56BackfillCorrelationId(send.correlationId))).toBe(true);
     // The never-stored bill: the poller's message for its row. A stored one: its stored dates, and its list row's
     // title (congress.gov retitled it) and latest action, as the poller sends them (FetchRawBill stores the message's
@@ -1998,7 +1998,7 @@ describe("--snapshot-file (REL-56 backfill)", () => {
       "Referred to the Committee.",
       "Stored description",
     ]);
-    // FetchRawBill stores the message's title: only the retitled bill gets a new text hash (a re-summary, D5).
+    // FetchRawBill stores the message's title: only the retitled bill gets a new text hash (a re-summary, approved 2026-11-12).
     const hashChanged = [...sent.entries()].map(([guid, body]) => {
       const before = stored.get(`${guid}`)!;
       const after = { ...before, metadata: { ...before.metadata, title: body.title } } as RawBill;
@@ -2206,7 +2206,7 @@ describe("--snapshot-file (REL-56 backfill)", () => {
     expect(world.sends.every((send) => send.at < Date.parse("2026-12-28T00:00:00.000Z"))).toBe(true);
   });
 
-  describe("the summary cap (decision D3)", () => {
+  describe("the summary cap", () => {
     /**
      * n never-stored bills then m stored stale ones; each send makes one BillDiffer pass that the logs show. A
      * never-stored bill's pass is a first summary (reason no_processed); a stored bill's is `storedReason`.
@@ -2604,11 +2604,11 @@ describe("--snapshot-file (REL-56 backfill)", () => {
       expect(world.sends[0].at).toBe(START + 2 * BACKLOG_WAIT_MS + 3 * LOGS_QUERY_POLL_MS);
     });
 
-    it("caps re-summaries at the run's resummaries_likely + 5 (D5), or at --max-summaries when given", async () => {
+    it("caps re-summaries at the run's resummaries_likely + 5 (approved 2026-11-12), or at --max-summaries when given", async () => {
       const world = newWorld(OUTSIDE_WINDOW);
       seedSnapshot(world);
       const auto = await run(world, unattendedOptions({ apply: true, limit: 2 }));
-      // The run's 2 bills: the never-stored one (a first summary, D3) and one stale one likely re-summarized.
+      // The run's 2 bills: the never-stored one (a first summary) and one stale one likely re-summarized.
       expect(auto.text).toContain("--max-summaries 6: this run's resummaries_likely 1 + 5 (RUNBOOK 16.1, D5).");
       expect(auto.result.maxSummaries).toBe(6);
 
@@ -2666,7 +2666,7 @@ describe("--snapshot-file (REL-56 backfill)", () => {
       return world;
     };
 
-    it("holds the D5 cap to the bills sent so far: an anomaly the forecast cannot see stops within a few checks", async () => {
+    it("holds the cap to the bills sent so far: an anomaly the forecast cannot see stops within a few checks", async () => {
       // 10 unflagged stale bills first, then 30 flagged: the run's cap is 30 + 5. A misread anchor re-summarizes every
       // bill, the unflagged ones too.
       const world = resummaryWorld(
@@ -2695,7 +2695,7 @@ describe("--snapshot-file (REL-56 backfill)", () => {
     });
 
     it("lets the re-summaries the forecast flags through as their bills go out, an earlier run's tail as well", async () => {
-      // Every bill flagged, every other one re-summarized (the forecast errs high, D5), an earlier run's last 4
+      // Every bill flagged, every other one re-summarized (the forecast errs high), an earlier run's last 4
       // re-summaries landing after this run's start, and 40 passes of the poller's own, so the logs are read at
       // every check.
       const world = resummaryWorld(
@@ -2735,7 +2735,7 @@ describe("--snapshot-file (REL-56 backfill)", () => {
       );
     });
 
-    it("counts only the backfill's re-summaries: not the poller's passes, and not first summaries (D3)", async () => {
+    it("counts only the backfill's re-summaries: not the poller's passes, and not first summaries", async () => {
       expect(BACKFILL_RESUMMARIES_QUERY).toBe(
         'filter message = "Diffed raw bill" and outcome = "enqueued" and correlationId like /^rel56:/\n' +
           '| filter isblank(reason) or reason != "no_processed"\n' +

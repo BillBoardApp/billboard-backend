@@ -17,7 +17,7 @@ import {
  *
  *   civicScore = voteScore + streakBonus + honorBonus
  *   voteScore   = 10 x the votes the record holds: each new vote adds one, and a vote that leaves the count keeps it
- *   streakBonus = the day-streak bonus, frozen (D85 (a), below): 5 x the best streak (days) at the freeze
+ *   streakBonus = the day-streak bonus, frozen (approved 2026-11-23, below): 5 x the best streak (days) at the freeze
  *   honorBonus  = the bonuses of every honor ever earned, kept when its condition stops holding
  *
  * Each part only rises or stays, so the score and the rank (a function of the score) never drop. What has to be
@@ -27,18 +27,18 @@ import {
  *   civicVoteRows     (N)  the most vote rows seen: rows that hold a vote or held one (heldVoteRows);
  *   civicCountedVotes (N)  the votes counted at the last write (totalVotes then);
  *   civicBestStreak   (N)  the best streak, the floor of longestStreak;
- *   civicStreakBonus  (N)  the frozen day-streak bonus, in points: written once, never changed (D85 (a));
+ *   civicStreakBonus  (N)  the frozen day-streak bonus, in points: written once, never changed (approved 2026-11-23);
  *   civicHonors       (SS) the ids of the honors earned;
  *   civicUpdatedAt    (S)  when the record last changed.
  * Account deletion removes it with the row (the tombstone replaces the row whole; CleanupOrphanedUsers deletes it).
  *
- * The frozen day-streak bonus (UX-41 concept 3, project decision 2026-11-23, D85 (a)). App 1.3 counts weeks, not
+ * The frozen day-streak bonus (UX-41 concept 3, project decision 2026-11-23). App 1.3 counts weeks, not
  * days, and shows "Best streak +N" as a bonus that no longer grows; weeks earn no points. The bonus stops growing at
  * the freeze (STREAK_BONUS_FROZEN_AT), for every user, old and new, and its value does not depend on when the app
  * reads the score:
  *   - A record without civicStreakBonus freezes it at its first read by this code, at 5 x the larger of two streaks:
  *     the stored civicBestStreak, and the longest run of days with a bill first voted on before the freeze. Only the
- *     code before D85 writes a record without civicStreakBonus (writeCivicRecord always sets it), so the stored best
+ *     code before the freeze writes a record without civicStreakBonus (writeCivicRecord always sets it), so the stored best
  *     streak is the one the score last showed, and no score drops across the deploy.
  *   - A read with no stored record (a seed, below) takes the legacy streak of the votes last written before the
  *     freeze in place of the stored best streak. So a user who first votes after the freeze has no day before it, and
@@ -48,7 +48,7 @@ import {
  * longestStreak (civicBestStreak) and currentStreak still follow the days, because apps 1.1 and 1.2 show them, so
  * streakBonus can be below 5 x longestStreak. The streak honors (Steady, Steady Hand) are earned as before. Only two
  * things can still change the value a record freezes at, and only before its first read by this code: the code before
- * D85 raising civicBestStreak (before the deploy, during the deploy's canary shift, or after a rollback), and a vote
+ * the freeze raising civicBestStreak (before the deploy, during the deploy's canary shift, or after a rollback), and a vote
  * cast before the freeze leaving the count (a dismissal written over it, a companion pair published over it).
  *
  * Why three vote counters (feature review follow-up F1). The votes counted can fall: a companion pair published over
@@ -99,13 +99,13 @@ export const RECENT_VOTE_DAYS = 30;
  * changed vote never moves its week), Yea, Nay and Abstain alike. A companion pair counts once, in the week of the
  * vote the score keeps for it (the primary's, else the first: fetchCivicScore), which also gives its day. One vote
  * fills a week, so more votes earn nothing, and a missed week is never a "broken" anything. Weeks earn no points
- * (project decision 2026-11-23, D85 (a), which also freezes the day-streak bonus: module comment).
+ * (project decision 2026-11-23, which also freezes the day-streak bonus: module comment).
  */
 export const RECENT_VOTE_WEEKS = 8;
 
 /**
- * D85 (a): the freeze, the instant the day-streak bonus stops growing (module comment). Monday 2026-11-23, 00:00 in
- * America/New_York, the start of the day the project decided D85. It is earlier than any deploy of this code (a test
+ * Approved 2026-11-23: the freeze, the instant the day-streak bonus stops growing (module comment). Monday 2026-11-23, 00:00 in
+ * America/New_York, the start of the day the project decided the freeze. It is earlier than any deploy of this code (a test
  * checks that it has passed), so every read by this code comes after it, and only the days before it can count toward
  * a bonus that is not stored yet.
  */
@@ -133,7 +133,7 @@ export interface CivicRecord {
   /** The best streak, in days. */
   bestStreak: number;
   /**
-   * The frozen day-streak bonus, in points (D85 (a)); null in a record that has none yet (the next write freezes it).
+   * The frozen day-streak bonus, in points (approved 2026-11-23); null in a record that has none yet (the next write freezes it).
    */
   streakBonus: number | null;
   /** The ids of the honors earned. */
@@ -244,11 +244,11 @@ function legacyCivicProfileUnlocked(votes: readonly CountedVote[]): boolean {
 }
 
 /**
- * D85 (a): the best streak a record without a frozen day-streak bonus freezes it at (module comment): the larger of the
+ * Approved 2026-11-23: the best streak a record without a frozen day-streak bonus freezes it at (module comment): the larger of the
  * stored best streak and the longest run of `daysBeforeFreeze`, the user's days with a bill first voted on before the
  * freeze. With no stored record (a seed) the legacy streak of the votes last written before the freeze stands in for
  * the stored one. A vote from the freeze on adds nothing here, so every read after the freeze gives the same result
- * (the stored best streak, which only the code before D85 wrote, may include later days: module comment).
+ * (the stored best streak, which only the code before the freeze wrote, may include later days: module comment).
  */
 function bestStreakAtFreeze(
   votes: readonly CountedVote[],
@@ -338,7 +338,7 @@ export function civicStanding(
   const honorIds = [...new Set([...(stored?.honorIds ?? []), ...honors.map((honor) => honor.id)])];
 
   const voteScore = keptVotes * VOTE_POINTS;
-  // D85 (a): the bonus the record froze; a record without one takes its value at the freeze, whenever this read is.
+  // Approved 2026-11-23: the bonus the record froze; a record without one takes its value at the freeze, whenever this read is.
   const streakBonus =
     stored?.streakBonus ?? STREAK_DAY_POINTS * bestStreakAtFreeze(votes, stored, daysBeforeFreeze, today, nowMs);
   const honorBonus = sumHonorBonus(honors);
@@ -373,7 +373,7 @@ export function civicStanding(
 
 /**
  * Whether `next` differs from `stored` so that it must be written: it holds more, the votes counted moved (a fall
- * must be stored, or the next new vote would only make up for it), or it freezes the day-streak bonus (D85 (a)). A
+ * must be stored, or the next new vote would only make up for it), or it freezes the day-streak bonus (approved 2026-11-23). A
  * new record is worth storing once it holds anything.
  */
 export function recordChanged(stored: CivicRecord | null, next: StoredCivicRecord): boolean {

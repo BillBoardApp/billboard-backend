@@ -8,7 +8,7 @@ import {
 } from "../shared/pendingNotifications";
 
 /**
- * Project decision D1 (2026-10-07): pending pushes live 24 hours. The three lifetimes written in one
+ * A project decision of 2026-10-07: pending pushes live 24 hours. The three lifetimes written in one
  * transaction must stay in order, or a delivery outage loses pushes (marker gone before its rows: the
  * dispatcher never looks at the user again) or duplicates them (dedupe gone before the row: a redelivered
  * write adds a second pending row).
@@ -29,7 +29,7 @@ const store: PendingNotificationStoreConfig = {
   dedupePartitionValue: "__dedupe__",
 };
 
-describe("pending notification lifetimes (D1)", () => {
+describe("pending notification lifetimes (approved 2026-10-07)", () => {
   test("a pending row lives 24 hours, its dispatch marker 26, its dedupe marker 3 days", () => {
     expect(PENDING_ROW_TTL_SECONDS).toBe(24 * HOUR);
     expect(DISPATCH_MARKER_TTL_SECONDS).toBe(26 * HOUR);

@@ -91,8 +91,8 @@ import {
  * touches no attestation state. Both delegate to shared/appAttest/evaluate.ts, which verifies, counts,
  * emits the BillBoard/AppAttest metrics and never throws; enforce rejects with the bare code
  * (DEVICE_ACCOUNT_LIMIT, APP_UPDATE_REQUIRED, ...), which Cognito returns as "PreSignUp failed with error
- * <CODE>." (X11). Their modes come from APP_ATTEST_MODE and DEVICE_CHECK_MODE, where unset means off (C3
- * D5): no read, no write, no metric. App Attest gets at most 1.2 s; each DeviceCheck call gets
+ * <CODE>." (X11). Their modes come from APP_ATTEST_MODE and DEVICE_CHECK_MODE, where unset means off (C3,
+ * a design decision of 2026-10-07): no read, no write, no metric. App Attest gets at most 1.2 s; each DeviceCheck call gets
  * min(1.0 s, time left - 0.2 s) (X4).
  *
  * Environment (all optional: the module loads without any, and a check whose configuration is missing

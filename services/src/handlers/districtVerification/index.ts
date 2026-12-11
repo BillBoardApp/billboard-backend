@@ -1119,7 +1119,7 @@ async function verifyAddressWithLimits(
     const changesTo = (stamp: VerificationStamp) => !sameStamp(input.caller.stamp, stamp);
 
     // Step 3: the unit the account already holds. Refresh as before; no claim change, not counted.
-    // REL-46 (D14): when only the district changed, on lines newer than the 119th, the lines moved,
+    // REL-46 (approved 2026-11-12): when only the district changed, on lines newer than the 119th, the lines moved,
     // not the voter. No re-stamp, so past votes keep the district they were cast in; new votes get the new one.
     if (held?.unitKey === keys.unitKey) {
       const districtOnly = onlyDistrictDiffers(input.caller.stamp, verifiedStamp) && onLinesAfter119th(input.geocode);

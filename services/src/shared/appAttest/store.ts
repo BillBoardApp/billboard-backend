@@ -324,7 +324,7 @@ export class AppAttestStore {
 
   /**
    * C3 3.4 step 10 for an account with no binding: Puts the binding and ADDs 1 to the key's
-   * accountCount in one transaction, so the per-install count is atomic (C3 D1) and no binding ever
+   * accountCount in one transaction, so the per-install count is atomic (C3, a design decision of 2026-10-07) and no binding ever
    * exists without its count. With `limit` (enforce), only while accountCount < limit, so parallel
    * first votes from new accounts cannot pass the limit. A cancellation caused only by a conflicting
    * transaction or throttling is retried twice (jittered); any other error is thrown.

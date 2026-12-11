@@ -646,8 +646,8 @@ describe("UX-41 concept 3: weeks you voted, Sunday to Saturday in America/New_Yo
   });
 });
 
-describe("D85 (a): the day-streak bonus is frozen", () => {
-  /** A record as the code before D85 stored it (no civicStreakBonus), with Eastern days since Oct 1. */
+describe("the day-streak bonus is frozen (approved 2026-11-23)", () => {
+  /** A record as the code before the freeze stored it (no civicStreakBonus), with Eastern days since Oct 1. */
   const recordBeforeD85 = (bestStreak: number, votesHeld: number, honors: string[]): Item => ({
     civicEasternFrom: { S: "2026-10-01T04:00:00.000Z" },
     civicVotes: { N: String(votesHeld) },
@@ -672,7 +672,7 @@ describe("D85 (a): the day-streak bonus is frozen", () => {
     expect(easternDayKey(frozenAtMs - 1)).toBe("2026-11-22");
   });
 
-  it("freezes a record stored before D85 at its stored best streak; a longer day streak adds nothing", async () => {
+  it("freezes a record stored by the pre-freeze code at its stored best streak; a longer day streak adds nothing", async () => {
     seedPii(recordBeforeD85(5, 3, ["first-voice", "steady"]));
     const rows = [
       timedVote("bill-1", "Yea", "2026-11-22T15:00:00.000Z"),
@@ -683,7 +683,7 @@ describe("D85 (a): the day-streak bonus is frozen", () => {
 
     // Tuesday Nov 24, 3 PM EST: a 3-day streak, and a best streak of 5 on the record (an earlier one).
     const first = await scoreAt("2026-11-24T20:00:00.000Z");
-    // What the rule before D85 answered from this record: 3 votes, 5 x the best streak, First Voice and Steady.
+    // What the rule before the freeze answered from this record: 3 votes, 5 x the best streak, First Voice and Steady.
     expect(first.civicScore).toBe(30 + 5 * 5 + 50);
     expect([first.streakBonus, first.longestStreak, first.currentStreak]).toEqual([25, 5, 3]);
     expect(recordOf()).toMatchObject({ civicStreakBonus: { N: "25" }, civicBestStreak: { N: "5" } });
@@ -720,7 +720,7 @@ describe("D85 (a): the day-streak bonus is frozen", () => {
   it("counts a vote at 11:59 PM Sunday Eastern toward the bonus, and none from Monday 00:00 on", async () => {
     const friday = timedVote("bill-1", "Yea", "2026-11-20T15:00:00.000Z");
     const saturday = timedVote("bill-2", "Nay", "2026-11-21T15:00:00.000Z");
-    // Records last stored on Friday, with a best streak of 1, by the code before D85.
+    // Records last stored on Friday, with a best streak of 1, by the code before the freeze.
     seedPii(recordBeforeD85(1, 1, ["first-voice"]), "user-sunday");
     seedPii(recordBeforeD85(1, 1, ["first-voice"]), "user-monday");
     // Sunday Nov 22, 11:59 PM EST: the last minute before the freeze, still the day Nov 22.
@@ -828,8 +828,8 @@ describe("D85 (a): the day-streak bonus is frozen", () => {
     for (const userId of users) expect(recordOf(userId)?.civicStreakBonus).toEqual({ N: "0" });
   });
 
-  it("freezes a record the code before D85 stored after the freeze at its stored best streak, so its score holds", async () => {
-    // Before the deploy (or during its canary shift, or after a rollback), the code before D85 stored a 6-day streak,
+  it("freezes a record the pre-freeze code stored after the freeze at its stored best streak, so its score holds", async () => {
+    // Before the deploy (or during its canary shift, or after a rollback), the pre-freeze code stored a 6-day streak,
     // Tuesday Nov 24 to Sunday Nov 29, all after the freeze, and answered 60 + 5 x 6 + First Voice and Steady.
     seedPii(recordBeforeD85(6, 6, ["first-voice", "steady"]));
     const rows = daily("2026-11-24T15:00:00.000Z", 6).map((time, index) => timedVote(`bill-${index}`, "Yea", time));
@@ -865,7 +865,7 @@ describe("D85 (a): the day-streak bonus is frozen", () => {
   });
 
   it("keeps a bonus frozen at 0 at 0: a stored 0 is a frozen bonus, not a missing one", async () => {
-    // A record before D85 that holds one vote stored before votes were timed: no day, so no streak.
+    // A pre-freeze record that holds one vote stored before votes were timed: no day, so no streak.
     seedPii(recordBeforeD85(0, 1, ["first-voice"]));
     const rows = [row("bill-1", "Yea", "2026-11-20T15:00:00.000Z", { firstVotedAt: { NULL: true } })];
     setVotes(rows);
@@ -915,7 +915,7 @@ describe("D85 (a): the day-streak bonus is frozen", () => {
     });
   });
 
-  // Random histories from Nov 1 to Dec 7, from a record before D85 or none, each read on two schedules after the
+  // Random histories from Nov 1 to Dec 7, from a pre-freeze record or none, each read on two schedules after the
   // freeze: 12 reads at random times, and a single read at the end. On both, every read answers the same bonus, 5 x the
   // larger of the stored best streak and the longest run of days with a bill first voted on before the freeze, and no
   // read answers less than the one before it.
@@ -933,7 +933,7 @@ describe("D85 (a): the day-streak bonus is frozen", () => {
       });
       const storedBest = Math.floor(next() * 7);
       const fromRecord = next() < 0.5;
-      // A record before D85 has Eastern days. A seed's days stay UTC days until the Eastern midnight after its first
+      // A pre-freeze record has Eastern days. A seed's days stay UTC days until the Eastern midnight after its first
       // read, which comes after the freeze.
       const dayOf = fromRecord ? easternDayKey : utcDayKey;
       const daysBeforeFreeze = history
@@ -999,7 +999,7 @@ describe("UX-31: the score, the rank, the best streak and the honors never drop"
       civicVoteRows: { N: "11" },
       civicCountedVotes: { N: "11" },
       civicBestStreak: { N: "7" },
-      // D85 (a): this read is in March, before the freeze, so every day of the seed counts toward the bonus it stores.
+      // Bonus freeze (approved 2026-11-23): this read is in March, before the freeze, so every day of the seed counts toward the bonus it stores.
       civicStreakBonus: { N: "35" },
       civicHonors: { SS: ["first-voice", "steady", "steady-hand"] },
       civicUpdatedAt: { S: "2026-03-03T12:00:00.000Z" },
@@ -1246,7 +1246,7 @@ describe("UX-31: the record on the UserPII row", () => {
       if (op !== "UpdateItemCommand" || raced) return;
       raced = true;
       // Another read stored a higher best streak in between (and an honor this read cannot see), and froze the
-      // day-streak bonus at it (D85 (a); in March, before the freeze, every day counts).
+      // day-streak bonus at it (approved 2026-11-23; in March, before the freeze, every day counts).
       piiRows.set(USER, {
         ...piiRows.get(USER)!,
         civicVotes: { N: "2" },

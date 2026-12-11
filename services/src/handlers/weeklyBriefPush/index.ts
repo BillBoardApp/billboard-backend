@@ -20,11 +20,11 @@ import { latestPublishedWindow, WEEKLY_DIGEST_TIME_ZONE } from "../../shared/wee
  *
  * - Who: users not being deleted, who attested they are 18 or older, with this week's brief. Only their devices with an
  *   endpoint, notifications not turned off and notifyWeeklyBrief exactly true get it: only app 1.3 writes that flag, so
- *   1.1 and 1.2 devices, which show their own local banner, never do (decision D2).
+ *   1.1 and 1.2 devices, which show their own local banner, never do (a project decision of 2026-11-23).
  * - Once: before publishing, a conditional UpdateItem sets pushClaimedAt on the user's snapshot only when it has none,
  *   so a user gets the push at most once a week whatever runs or retries overlap. A publish that fails after the claim
  *   is counted, never retried.
- * - Not held by the 3-hour bill-push pace and never counted in it (decision D6): it writes no pace marker.
+ * - Not held by the 3-hour bill-push pace and never counted in it (a project decision of 2026-11-23): it writes no pace marker.
  * - The payload is userNotifier's message shape, read by 1.3 as a brief (domain weekly_digest, a digestId, no billIds).
  * - Metrics (EMF, BillBoard/WeeklyDigest): WeeklyBriefPushesSent (pushes SNS accepted, one per device) and
  *   WeeklyBriefPushFailed (failed publishes, and users whose reads or claim failed) every run, zero included, and from
@@ -272,7 +272,7 @@ async function pushToUser(
   counts: WeeklyBriefPushSummary,
 ): Promise<UserOutcome> {
   const { userId } = recipient;
-  // Devices first: until app 1.3 is widely installed almost no user has a device that takes the brief (D2), and a
+  // Devices first: until app 1.3 is widely installed almost no user has a device that takes the brief (approved 2026-11-23), and a
   // device Query is far cheaper than reading the snapshot, whose payload every run would otherwise read for every user.
   const devices = devicesTakingTheBrief(await deviceDao.getDevicesForUser(userId));
   if (devices.length === 0) return "no_device";

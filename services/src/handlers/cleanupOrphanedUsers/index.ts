@@ -43,7 +43,7 @@ import {
 // whose only row is a tombstone is not cleaned up at all; a tombstoned user with
 // leftover rows in the other tables loses those rows but keeps the tombstone.
 //
-// Stalled deletions (D3, C1.10). An "in_progress" claim is left only by an
+// Stalled deletions (C1.10, approved 2026-10-07). An "in_progress" claim is left only by an
 // AccountData run that timed out or crashed (a thrown error writes "failed"), and
 // every such row is a user who asked to be deleted. A claim older than
 // RESUME_MIN_STALE_HOURS (or with no request time) is a resume candidate: it is

@@ -535,7 +535,7 @@ describe("the dry run", () => {
   });
 
   it("plans a headline that designates a day, week or month, with its guard, and names the held ones", async () => {
-    // Answer 4 (2026-10-29): BILLS-119hres449 and hres613 are tagged by the clause; hres551 is kept by its
+    // Decided 2026-10-29: BILLS-119hres449 and hres613 are tagged by the clause; hres551 is kept by its
     // guard ("Stop" is its day's name); hconres53 (access to contraception) and hres756 (it encourages Congress to pass
     // voting rights bills) are held for review, and so is sres854, whose official title would tag it.
     const cases = [

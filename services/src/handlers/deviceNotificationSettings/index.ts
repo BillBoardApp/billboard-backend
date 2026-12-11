@@ -15,7 +15,7 @@ const NOTIFY_PASSED_ATTRIBUTE = process.env.NOTIFY_PASSED_ATTRIBUTE ?? "notifyPa
 const NOTIFY_FAILED_ATTRIBUTE = process.env.NOTIFY_FAILED_ATTRIBUTE ?? "notifyFailed";
 /**
  * UX-28: the Sunday Weekly Brief push. Unlike the five bill types it has no default: it is stored only once an app
- * (1.3 or later) writes it, and the push goes only to a device whose row says true (decision D2). GET returns it only
+ * (1.3 or later) writes it, and the push goes only to a device whose row says true (a project decision of 2026-11-23). GET returns it only
  * when stored, and a PUT keeps a stored value, so a 1.1 or 1.2 PUT (which never sends it) neither creates nor drops it.
  */
 const NOTIFY_WEEKLY_BRIEF_ATTRIBUTE = process.env.NOTIFY_WEEKLY_BRIEF_ATTRIBUTE ?? "notifyWeeklyBrief";

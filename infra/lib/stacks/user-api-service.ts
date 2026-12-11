@@ -1346,11 +1346,11 @@ export class UserAPIServiceStack extends cdk.Stack {
       environment: {
         USER_POOL_ID: userPool.userPoolId,
         ...accountDataEnvironment,
-        // Log-only while 'true'. Set it to 'false' only once one run's summary has been checked (D3 step 2), in
+        // Log-only while 'true'. Set it to 'false' only once one run's summary has been checked (C1.10 step 2, approved 2026-10-07), in
         // the same change as the write grants on the three account-integrity tables below (X23).
         DRY_RUN: 'true',
         MAX_DELETIONS_PER_RUN: '50',
-        // C1.10 (D3 step 1). The abort threshold is max(ORPHAN_ABORT_MIN_COUNT, 2% of users): with a small
+        // C1.10 (step 1, approved 2026-10-07). The abort threshold is max(ORPHAN_ABORT_MIN_COUNT, 2% of users): with a small
         // pool, three or more orphans without a deletion tombstone abort the run (a replaced pool orphans
         // everyone).
         ORPHAN_ABORT_MIN_COUNT: '2',
@@ -1396,7 +1396,7 @@ export class UserAPIServiceStack extends cdk.Stack {
     // (DeleteItem USER#<username>, and EMAIL#<emailKey> on condition that it still names the account, as its userName
     // or one of its holders, then the USER# items of its other holders) and then the Cognito user. IAM cannot narrow
     // AdminDeleteUser to unconfirmed users: the handler re-reads each one (AdminGetUser) right before. The orphan path
-    // never deletes a Cognito user. The D3 resume path does once DRY_RUN is 'false', and with this grant DRY_RUN is
+    // never deletes a Cognito user. The deletion safety net's resume path does once DRY_RUN is 'false', and with this grant DRY_RUN is
     // the only thing that stops it (docs/RUNBOOK.md 8.1).
     if (UNCONFIRMED_SIGNUP_CLEANUP_MODE === 'delete') {
       cleanupOrphanedUsers.fn.addToRolePolicy(
@@ -1412,7 +1412,7 @@ export class UserAPIServiceStack extends cdk.Stack {
       });
     }
     // A safety abort throws; retrying would only repeat the five-table scan. The next daily run retries.
-    // C1.1 and D3: with no retries its Errors alarm (2 of 3 windows) can never fire, so the abort is
+    // C1.1 and the deletion safety net (approved 2026-10-07): with no retries its Errors alarm (2 of 3 windows) can never fire, so the abort is
     // recorded in ScheduledJobFailures instead, which alarms. Read the reason in the log before any rerun.
     cleanupOrphanedUsers.alias.configureAsyncInvoke({
       retryAttempts: CLEANUP_ORPHANED_USERS_ASYNC_RETRY_ATTEMPTS,
@@ -1576,7 +1576,7 @@ export class UserAPIServiceStack extends cdk.Stack {
     );
     grantScheduledJobFailuresSend(weeklyBriefPushSchedulerRole);
 
-    // UX-28, decision D3 (a): hourly on Sunday from 10:30 to 18:30 New York, so each user gets the brief at the first
+    // UX-28, approved 2026-11-23: hourly on Sunday from 10:30 to 18:30 New York, so each user gets the brief at the first
     // run outside their quiet hours. A run that cannot be delivered goes to ScheduledJobFailures.
     new scheduler.CfnSchedule(this, 'WeeklyBriefPushSchedule', {
       description: 'Sunday Weekly Brief push, hourly 10:30 AM to 6:30 PM America/New_York (UX-28).',

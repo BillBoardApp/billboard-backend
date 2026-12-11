@@ -105,7 +105,7 @@ describe("fetchLatestWeeklyDigest handler", () => {
     });
   });
 
-  // UX-28, decision D7 (a): the brief fetch app 1.3 makes after a tap on the Sunday push carries ?trigger=push, and
+  // UX-28, approved 2026-11-23: the brief fetch app 1.3 makes after a tap on the Sunday push carries ?trigger=push, and
   // only that fetch adds 1 to WeeklyBriefOpenedFromPush. The metric line holds no user id; the response is the same.
   describe("the push-open count (?trigger=push)", () => {
     const opens = () => logLines(console.log).filter((line) => line._aws && "WeeklyBriefOpenedFromPush" in line);

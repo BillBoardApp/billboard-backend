@@ -20,7 +20,7 @@ export const WEEKLY_DIGEST_METRIC_NAMESPACE = 'BillBoard/WeeklyDigest';
 // to 6:30 PM in WEEKLY_DIGEST_CANONICAL_PUBLISH_TIMEZONE, after GenerateWeeklyDigests (10:00), and each user gets it at
 // the first run outside their quiet hours (UX-27). The function reads the last run's hour to emit
 // WeeklyBriefPushesUnsent, so both come from these numbers.
-// The last run is 6:30 PM so Guam and the Northern Mariana Islands get it all year (D3: Monday morning there). While
+// The last run is 6:30 PM so Guam and the Northern Mariana Islands get it all year (approved 2026-11-23: Monday morning there). While
 // New York keeps daylight time, 5:30 PM is 7:30 AM Monday in Guam, still quiet hours, and 6:30 PM is 8:30 AM; in
 // standard time they get it at 5:30 PM. 6:30 PM is before Eastern quiet hours and 8.5 hours after the release.
 export const WEEKLY_BRIEF_PUSH_RUN_MINUTE = 30;

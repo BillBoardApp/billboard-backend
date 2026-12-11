@@ -300,7 +300,7 @@ const writes = () =>
   events.filter((event) => event.type === "claim" || event.type === "clear" || event.type === "publish");
 
 describe("parseArgs", () => {
-  test("defaults to a dry run with the plan's audience (D9 recommendation)", () => {
+  test("defaults to a dry run with the plan's recommended audience", () => {
     expect(parseArgs([])).toEqual({
       help: false,
       mode: "dry-run",

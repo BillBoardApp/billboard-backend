@@ -363,7 +363,7 @@ const findIntroduction = (actions) => {
   );
 };
 
-// ---------- Ended note (REL-46 D16; website review 5.4) ----------
+// ---------- Ended note (REL-46; website review 5.4) ----------
 
 // A Congress's two years end at noon Eastern on January 3 of the odd year after them (20th Amendment,
 // from the 74th Congress on): the 119th ends on 2027-01-03 at 12:00 EST, which is 17:00 UTC.

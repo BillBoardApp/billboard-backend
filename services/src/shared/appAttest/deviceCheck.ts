@@ -1,5 +1,5 @@
 /**
- * Apple DeviceCheck two-bit counter (C3 3.5, D2): the only call from the server to Apple, on
+ * Apple DeviceCheck two-bit counter (C3 3.5, a design decision of 2026-10-07): the only call from the server to Apple, on
  * sign-up only, time-boxed and failing open.
  *
  * The secret (DEVICE_CHECK_SECRET_NAME, `Billboard/AppleDeviceCheckKey`) holds

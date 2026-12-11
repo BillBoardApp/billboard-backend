@@ -3,7 +3,7 @@
  *
  * Every switch is read per call from the environment and parsing never throws, so a module that
  * imports this one loads with no environment at all (C3 3.12). With nothing set, every mode is
- * `off`: no reads, no writes, no metric and no vote-row attribute (C3 3.1, D5).
+ * `off`: no reads, no writes, no metric and no vote-row attribute (C3 3.1, a design decision of 2026-10-07).
  *
  * The defaults and the key lifetimes are anti-abuse values: they live in ../abuseLimits.ts.
  */

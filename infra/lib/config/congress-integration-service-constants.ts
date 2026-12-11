@@ -151,7 +151,7 @@ export const POLL_CONGRESS = 119;
 // REL-46: the Congresses BillsApiPoller polls, each from its own SSM state parameter ("<congress>=<parameter>").
 // It wins over POLL_CONGRESS. A Congress is not polled before its start (17:00Z on January 3), so the 120th turns on
 // by itself at noon ET on 2027-01-03 and the 119th becomes trailing: polled after it, outcomes only. The 119th
-// stays here through 2027-03-31 (project decision D2), then goes in its own PR with Billboard-Ingestion-BillPollerLag119.
+// stays here through 2027-03-31 (a project decision of 2026-11-05), then goes in its own PR with Billboard-Ingestion-BillPollerLag119.
 // The first parameter is the original BillsApiPollerStateParameter, which no deploy may change (RUNBOOK 6).
 export const POLL_TARGETS =
   '119=/billboard/congress/bills-poller-state,120=/billboard/congress/bills-poller-state-120';

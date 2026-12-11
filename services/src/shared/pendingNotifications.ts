@@ -43,7 +43,7 @@ export const NOTIFICATION_TYPES: readonly NotificationType[] = ["new", "updated"
 
 const HOUR_SECONDS = 3600;
 /**
- * Project decision D1 (2026-10-07): a push is still worth sending up to 24 hours late. While a pending
+ * A project decision of 2026-10-07: a push is still worth sending up to 24 hours late. While a pending
  * row and its user's dispatch marker exist, notificationDispatcher hands the user to userNotifier
  * again every 15 minutes, so a delivery outage shorter than this heals on its own and the pushes
  * arrive late instead of being lost (it was 1 hour, less than the hour a failing userNotifierQueue
@@ -63,7 +63,7 @@ export const DISPATCH_MARKER_TTL_SECONDS = 26 * HOUR_SECONDS;
 export const DEDUPE_TTL_SECONDS = 3 * 24 * HOUR_SECONDS;
 
 /**
- * C1.3 (decision D1): whether a pending row is past its lifetime at `nowSeconds`. The row's own `ttl`
+ * C1.3 (a project decision of 2026-10-07): whether a pending row is past its lifetime at `nowSeconds`. The row's own `ttl`
  * decides (expired once `ttl <= nowSeconds`); a row without a usable `ttl` falls back to
  * `createdAt + PENDING_ROW_TTL_SECONDS`; a row with neither is never expired. All three are epoch
  * seconds, as writePendingNotification writes the row. A row value in milliseconds reads as far in the

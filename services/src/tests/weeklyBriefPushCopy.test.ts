@@ -8,7 +8,7 @@ import {
 import { formatWeeklyDigestShortRange, latestPublishedWindow } from "../shared/weeklyDigestSchedule";
 
 /*
- * UX-28, decision D4 (a): the Sunday push names the brief's week and its bills. The title is the front page's docket
+ * UX-28, approved 2026-11-23: the Sunday push names the brief's week and its bills. The title is the front page's docket
  * range ("Weekly Brief · Nov 15–21"); the body lists the brief's bills in page order and never counts sections.
  */
 
