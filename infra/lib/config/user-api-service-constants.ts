@@ -15,7 +15,7 @@ export const CANARY_SIGN_IN_FAILED_METRIC_NAME = 'CanarySmokeSignInFailed';
 // ExportCognitoUsers writes one object per UTC day under this prefix; it must match EXPORT_PREFIX in
 // services/src/handlers/exportCognitoUsers/index.ts.
 export const COGNITO_USER_EXPORT_PREFIX = 'cognito-users/';
-// UX-36 (WEB-07; project decision O1, 2026-11-12: clear the stored party values and stop new writes). With 'clear', the
+// UX-36 (WEB-07; a project decision of 2026-11-12: clear the stored party values and stop new writes). With 'clear', the
 // nightly ExportCognitoUsers run deletes custom:politicalParty, gender and birthdate from every user who holds one,
 // after writing the export, and only then is it granted cognito-idp:AdminDeleteUserAttributes. 'count' keeps the
 // counts in its summary and metrics and deletes nothing (rollback: 'count' and deploy). Apps 1.1 and earlier write

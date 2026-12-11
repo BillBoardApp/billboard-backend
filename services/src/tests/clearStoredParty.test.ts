@@ -8,7 +8,7 @@ import {
 } from "../../scripts/clearStoredParty";
 
 /*
- * `npm run clear:stored-party` (UX-36; project decision O1, 2026-11-12; RUNBOOK 25.2): the dry run lists the pool and
+ * `npm run clear:stored-party` (UX-36; a project decision of 2026-11-12; RUNBOOK 25.2): the dry run lists the pool and
  * writes nothing; --apply refuses unless the holders are exactly --expect, deletes per user exactly the retired names
  * that user holds, and lists the pool again. Nothing it prints names a user, an email address or a value.
  */

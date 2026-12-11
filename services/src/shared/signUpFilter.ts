@@ -17,7 +17,7 @@ import { PENDING_CLAIM_WINDOW_MS, UNCONFIRMED_CLAIM_LIFETIME_MS } from "./abuseL
  * handlers/preSignUp/emailPolicy.ts re-exports everything the filter used to define there.
  */
 
-// ─── Rejections (C2 3.5; copy per integration plan X11 and decision 5A) ───────
+// ─── Rejections (C2 3.5; copy per integration plan X11, approved 2026-10-07) ───────
 
 export const DISPOSABLE_DOMAIN_REASON = "disposable_domain";
 export const EMAIL_VARIANT_REASON = "email_variant_exists";

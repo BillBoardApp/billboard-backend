@@ -15,7 +15,7 @@
 /** Vote writes per account per UTC day. */
 export const VOTE_DAILY_LIMIT = 200;
 
-// ─── INT-03: verification limits (decision 3A) ───────────────────────────────
+// ─── INT-03: verification limits (approved 2026-10-07) ───────────────────────
 
 /** Verified accounts per address (matched address and unit). */
 export const MAX_VERIFIED_ACCOUNTS_PER_ADDRESS = 4;

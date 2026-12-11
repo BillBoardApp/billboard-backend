@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 // Deletes the political party, gender and birth date that apps 1.1 and earlier stored in the user pool (UX-36;
-// project decision O1 of 2026-11-12, WEB-07: clear the stored party values). One-off: from the deploy that sets
+// a project decision of 2026-11-12, WEB-07: clear the stored party values). One-off: from the deploy that sets
 // RETIRED_PROFILE_ATTRIBUTES_MODE to 'clear', the nightly ExportCognitoUsers run deletes any value a 1.1 save writes
 // later (src/shared/retiredProfileAttributes.ts; ../docs/RUNBOOK.md 25.2).
 //

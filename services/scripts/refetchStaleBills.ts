@@ -164,7 +164,7 @@ export const UNATTENDED_MAX_PER_HOUR = 400;
 /** --unattended: the bills one run sends when --limit is not given, about 10 hours at 300 an hour. */
 export const UNATTENDED_DEFAULT_LIMIT = 3_000;
 /** Approved 2026-11-12: a run's --max-summaries, when not given, is its resummaries_likely plus this. */
-export const D5_MARGIN = 5;
+export const RESUMMARY_MARGIN = 5;
 /** --unattended: a check that cannot run is tried this many times, CHECK_RETRY_WAIT_MS apart, before the run stops. */
 export const UNATTENDED_CHECK_ATTEMPTS = 3;
 export const CHECK_RETRY_WAIT_MS = 30_000;
@@ -313,7 +313,7 @@ export interface CliOptions {
   snapshotFile: string | null;
   /** REL-56 (--unattended, with --snapshot-file): send without a quiet window; set only when given. */
   unattended?: boolean;
-  /** --unattended without --max-summaries: the cap is the run's resummaries_likely + D5_MARGIN (approved 2026-11-12). */
+  /** --unattended without --max-summaries: the cap is the run's resummaries_likely + RESUMMARY_MARGIN (approved 2026-11-12). */
   maxSummariesFromForecast?: boolean;
 }
 
@@ -470,14 +470,14 @@ const USAGE = [
   "                          --apply also needs the snapshot's congress to be the poller's and the primary one, and",
   "                          refuses from 2026-12-28T00:00Z (RUNBOOK 24.1). First summaries (no processed copy) of",
   "                          bills the backfill sent, this run or listed in the progress file, are not counted",
-  "                          against --max-summaries (D3); re-summaries are. Use its own --progress-file",
+  "                          against --max-summaries; re-summaries are. Use its own --progress-file",
   "  --unattended            REL-56, with --snapshot-file: send without a quiet window. --apply needs",
   "                          NotificationType:prod at BACKFILL_PUSH_MODE=skip and no window open (every poller rule",
   "                          ENABLED, every NotificationTypeQueue mapping Enabled).",
   `                          --per-hour ${UNATTENDED_DEFAULT_PER_HOUR} by default (at most ${UNATTENDED_MAX_PER_HOUR}), --limit ${UNATTENDED_DEFAULT_LIMIT} a run, no --window-minutes;`,
   "                          pauses on UpdatedBillsQueue or BillSummarizerQueue at --max-backlog and",
   "                          on Sundays 09:30 to 11:00 New York time; --max-summaries defaults to the run's",
-  "                          resummaries_likely + 5 (D5), held at each check to the bills sent so far that it flags",
+  "                          resummaries_likely + 5, held at each check to the bills sent so far that it flags",
   "                          + 5. Also stops when NotificationType stops skipping, a backfill change reaches",
   "                          UserMatcher, the carry is not on or a window opens; skips a bill stored since the",
   "                          snapshot. Ctrl-C stops after the send in hand (npm's copy of the signal is ignored);",
@@ -1372,7 +1372,7 @@ export const countBackfillResummaries = (passes: number, diffs: readonly Enqueue
 };
 
 const expectedNote = (summaries: SummaryCount): string =>
-  summaries.expected ? `, not counting ${summaries.expected} first summaries of bills the backfill sent (D3)` : "";
+  summaries.expected ? `, not counting ${summaries.expected} first summaries of bills the backfill sent` : "";
 
 /** The metric reads' time range: from the start floored to the minute, to the minute after the next. */
 const metricRange = (since: Date, now: Date): { startTime: Date; endTime: Date } => ({
@@ -1856,7 +1856,7 @@ export class AwsChecks {
               `${summaries.bills} bills the backfill sent were re-summarized since the start ` +
                 `(limit ${maxSummaries}${limitNote ? `: ${limitNote}` : ""}): ` +
                 `the distinct keys of BillDiffer's "Diffed raw bill" lines with outcome enqueued, a rel56: correlation id ` +
-                `and a reason other than ${FIRST_SUMMARY_REASON} (first summaries do not count, D3; the poller's passes ` +
+                `and a reason other than ${FIRST_SUMMARY_REASON} (first summaries do not count; the poller's passes ` +
                 `are not the backfill's). BillDifferEnqueued=${summaries.passes} counts every pass`,
             ),
             summaries,
@@ -2034,7 +2034,7 @@ export const resummaryForecast = (
 
 const forecastLine = (forecast: ReturnType<typeof resummaryForecast>, total: number, maxSummaries: number): string =>
   `Re-summaries likely: ${forecast.likelyBatch} in the next batch of ${forecast.batch} (${forecast.likelyAll} of the ` +
-  `${total} bills to send); a forecast that errs high, against --max-summaries ${maxSummaries} (RUNBOOK 16.1, D5).`;
+  `${total} bills to send); a forecast that errs high, against --max-summaries ${maxSummaries} (RUNBOOK 16.1).`;
 
 /** REL-56: what a --snapshot-file run selected, skipped and has left to send. */
 const printSnapshotReport = (
@@ -2076,7 +2076,7 @@ const printSnapshotReport = (
   log(
     `  titles_differ=${eligible.filter((bill) => bill.titleDiffers).length}: stored bills whose list title differs ` +
       "(a retitle, or the list's title against an older copy's detail title), sent with their list row's title, as " +
-      "the poller sends it (a re-summary when the bill has text; RUNBOOK 16.1, D5)",
+      "the poller sends it (a re-summary when the bill has text; RUNBOOK 16.1)",
   );
   log(
     `  titles_govinfo=${eligible.filter((bill) => bill.titleGovInfo).length}: stored titles in GovInfo's form ` +
@@ -2246,7 +2246,7 @@ const UNATTENDED_RESUME_ADVICE: Partial<Record<RunOutcome, string>> = {
   stopped_congress_key_errors:
     "wait for the project's maintainers: an hour after a 429, once Billboard-Ingestion-CongressApi429 is OK.",
   stopped_text_unavailable: "wait for the project's maintainers: bill text could not be fetched (RUNBOOK 4.10).",
-  stopped_too_many_summaries: "wait for the project's maintainers (D5): the re-summaries went above the cap.",
+  stopped_too_many_summaries: "wait for the project's maintainers: the re-summaries went above the cap.",
   stopped_push_mode_changed:
     "do not resume: NotificationType no longer skips the backfill's pushes; the project's maintainers look first.",
   stopped_backfill_push_sent:
@@ -2424,7 +2424,7 @@ export const runRefetch = async ({
   );
   /** Approved 2026-11-12: --unattended without --max-summaries caps a run at its resummaries_likely + 5. */
   const capFor = (likelyBatch: number): number =>
-    unattended && options.maxSummariesFromForecast ? likelyBatch + D5_MARGIN : options.maxSummaries;
+    unattended && options.maxSummariesFromForecast ? likelyBatch + RESUMMARY_MARGIN : options.maxSummaries;
   const readFailed = scan.unreadable.length > 0;
 
   if (!options.apply) {
@@ -2501,20 +2501,20 @@ export const runRefetch = async ({
       result.maxSummaries = maxSummaries;
       log(
         options.maxSummariesFromForecast
-          ? `--max-summaries ${maxSummaries}: this run's resummaries_likely ${forecast.likelyBatch} + ${D5_MARGIN} (RUNBOOK 16.1, D5).`
-          : `--max-summaries ${maxSummaries} (given); this run's resummaries_likely is ${forecast.likelyBatch} (RUNBOOK 16.1, D5).`,
+          ? `--max-summaries ${maxSummaries}: this run's resummaries_likely ${forecast.likelyBatch} + ${RESUMMARY_MARGIN} (RUNBOOK 16.1).`
+          : `--max-summaries ${maxSummaries} (given); this run's resummaries_likely is ${forecast.likelyBatch} (RUNBOOK 16.1).`,
       );
       if (options.maxSummariesFromForecast) {
         log(
-          "The cap is held as the run goes (D5 b for the bills sent so far): at each check, at most the bills sent so " +
-            `far that resummaries_likely flags, plus ${D5_MARGIN}; ${maxSummaries} once every bill is sent.`,
+          "The cap is held as the run goes (for the bills sent so far): at each check, at most the bills sent so " +
+            `far that resummaries_likely flags, plus ${RESUMMARY_MARGIN}; ${maxSummaries} once every bill is sent.`,
         );
       }
     }
     if (forecast.likelyBatch > maxSummaries) {
       log(
         `The batch's resummaries_likely=${forecast.likelyBatch} is above --max-summaries ${maxSummaries}: ` +
-          "the run may stop with too_many_summaries (RUNBOOK 16.1, D5).",
+          "the run may stop with too_many_summaries (RUNBOOK 16.1).",
       );
     }
   }
@@ -2541,7 +2541,7 @@ export const runRefetch = async ({
   // cap rises before the count. maxSummaries is where it ends; a given --max-summaries is held as given.
   const heldByForecast = unattended && options.maxSummariesFromForecast === true;
   let likelySent = 0;
-  const heldCap = (): number => (heldByForecast ? likelySent + D5_MARGIN : maxSummaries);
+  const heldCap = (): number => (heldByForecast ? likelySent + RESUMMARY_MARGIN : maxSummaries);
 
   const stopOutcome = (stop: NonNullable<CheckResult["stop"]>): RunOutcome => {
     result.stop = stop;
@@ -2556,7 +2556,7 @@ export const runRefetch = async ({
     const note = checked.summaries.backfillOnly
       ? `BillDifferEnqueued=${passes} is above --max-summaries ${heldCap()}, but it counts every pass, the ` +
         `poller's too: the backfill re-summarized ${bills} bills (BillDiffer's logs, rel56: ids, first summaries not ` +
-        "counted, D3), within the limit."
+        "counted), within the limit."
       : `BillDifferEnqueued=${passes} is above --max-summaries ${options.maxSummaries}, but it counts passes: ` +
         `${bills} bills were sent to BillSummarizer (${inLogs} in BillDiffer's logs` +
         `${unseen > 0 ? `, ${unseen} passes not in them yet` : ""}${expectedNote(checked.summaries)}), within the limit.`;
@@ -2571,7 +2571,7 @@ export const runRefetch = async ({
         startedAt,
         heldCap(),
         heldByForecast
-          ? `the ${likelySent} bills sent so far that resummaries_likely flags, plus ${D5_MARGIN}, D5 b`
+          ? `the ${likelySent} bills sent so far that resummaries_likely flags, plus ${RESUMMARY_MARGIN}`
           : undefined,
       );
       if (checked.stop?.reason !== "check_failed" || attempt >= UNATTENDED_CHECK_ATTEMPTS) return checked;

@@ -2062,12 +2062,12 @@ describe("--snapshot-file (REL-56 backfill)", () => {
     expect(dry.text).toContain("titles_differ=0 titles_govinfo=0 resummaries_likely=2 ");
     expect(dry.text).toContain(
       "Re-summaries likely: 2 in the next batch of 4 (3 of the 6 bills to send); a forecast that errs high, against " +
-        "--max-summaries 50 (RUNBOOK 16.1, D5).",
+        "--max-summaries 50 (RUNBOOK 16.1).",
     );
     const apply = await run(world, { snapshotFile: SNAPSHOT, apply: true, limit: 4, maxSummaries: 1 });
     expect(apply.text).toContain(
       "The batch's resummaries_likely=2 is above --max-summaries 1: the run may stop with too_many_summaries " +
-        "(RUNBOOK 16.1, D5).",
+        "(RUNBOOK 16.1).",
     );
   });
 
@@ -2253,7 +2253,7 @@ describe("--snapshot-file (REL-56 backfill)", () => {
       expect(notes.length).toBeGreaterThan(0);
       expect(notes[notes.length - 1]).toBe(
         "BillDifferEnqueued=73 is above --max-summaries 50, but it counts passes: 3 bills were sent to BillSummarizer " +
-          "(3 in BillDiffer's logs, not counting 70 first summaries of bills the backfill sent (D3)), within the limit.",
+          "(3 in BillDiffer's logs, not counting 70 first summaries of bills the backfill sent), within the limit.",
       );
     });
 
@@ -2266,7 +2266,7 @@ describe("--snapshot-file (REL-56 backfill)", () => {
       expect(counted).toBeGreaterThan(50);
       expect(result.stop!.detail).toBe(
         `${counted} bills sent to BillSummarizer since the start (limit 50): ${counted} in BillDiffer's "Diffed raw bill" ` +
-          `lines with outcome enqueued, not counting 10 first summaries of bills the backfill sent (D3); ` +
+          `lines with outcome enqueued, not counting 10 first summaries of bills the backfill sent; ` +
           `BillDifferEnqueued=${counted + 10}`,
       );
     });
@@ -2280,7 +2280,7 @@ describe("--snapshot-file (REL-56 backfill)", () => {
       expect(world.sends).toHaveLength(60);
       expect(lines.filter((line) => line.startsWith("BillDifferEnqueued=")).pop()).toBe(
         "BillDifferEnqueued=60 is above --max-summaries 50, but it counts passes: 0 bills were sent to BillSummarizer " +
-          "(0 in BillDiffer's logs, not counting 60 first summaries of bills the backfill sent (D3)), within the limit.",
+          "(0 in BillDiffer's logs, not counting 60 first summaries of bills the backfill sent), within the limit.",
       );
     });
 
@@ -2609,7 +2609,7 @@ describe("--snapshot-file (REL-56 backfill)", () => {
       seedSnapshot(world);
       const auto = await run(world, unattendedOptions({ apply: true, limit: 2 }));
       // The run's 2 bills: the never-stored one (a first summary) and one stale one likely re-summarized.
-      expect(auto.text).toContain("--max-summaries 6: this run's resummaries_likely 1 + 5 (RUNBOOK 16.1, D5).");
+      expect(auto.text).toContain("--max-summaries 6: this run's resummaries_likely 1 + 5 (RUNBOOK 16.1).");
       expect(auto.result.maxSummaries).toBe(6);
 
       mockS3 = new FakeVersionedS3();
@@ -2617,9 +2617,7 @@ describe("--snapshot-file (REL-56 backfill)", () => {
       seedSnapshot(other);
       const given = await run(other, unattendedOptions({ apply: true }, ["--max-summaries", "40"]));
       expect(given.result.maxSummaries).toBe(40);
-      expect(given.text).toContain(
-        "--max-summaries 40 (given); this run's resummaries_likely is 2 (RUNBOOK 16.1, D5).",
-      );
+      expect(given.text).toContain("--max-summaries 40 (given); this run's resummaries_likely is 2 (RUNBOOK 16.1).");
       expect(given.text).not.toContain("held as the run goes");
     });
 
@@ -2675,14 +2673,14 @@ describe("--snapshot-file (REL-56 backfill)", () => {
         () => true,
       );
       const { result, text } = await run(world, unattendedOptions({ apply: true }));
-      expect(text).toContain("--max-summaries 35: this run's resummaries_likely 30 + 5 (RUNBOOK 16.1, D5).");
+      expect(text).toContain("--max-summaries 35: this run's resummaries_likely 30 + 5 (RUNBOOK 16.1).");
       expect(text).toContain(
-        "The cap is held as the run goes (D5 b for the bills sent so far): at each check, at most the bills sent so " +
+        "The cap is held as the run goes (for the bills sent so far): at each check, at most the bills sent so " +
           "far that resummaries_likely flags, plus 5; 35 once every bill is sent.",
       );
       expect(result).toMatchObject({ exitCode: 2, outcome: "stopped_too_many_summaries", maxSummaries: 35 });
       expect(result.stop!.detail).toMatch(
-        /^10 bills the backfill sent were re-summarized since the start \(limit 5: the 0 bills sent so far that resummaries_likely flags, plus 5, D5 b\): /,
+        /^10 bills the backfill sent were re-summarized since the start \(limit 5: the 0 bills sent so far that resummaries_likely flags, plus 5\): /,
       );
       // Checks a minute apart, 5 sends a minute: 5 re-summaries at the second check (not above 5), 10 at the third.
       // A run-wide cap of 35 would have let 36 go through first.
@@ -2726,12 +2724,12 @@ describe("--snapshot-file (REL-56 backfill)", () => {
       // Before the first send: the tail's 4 against 0 + 5.
       expect(lines).toContain(
         "BillDifferEnqueued=44 is above --max-summaries 5, but it counts every pass, the poller's too: the backfill " +
-          "re-summarized 4 bills (BillDiffer's logs, rel56: ids, first summaries not counted, D3), within the limit.",
+          "re-summarized 4 bills (BillDiffer's logs, rel56: ids, first summaries not counted), within the limit.",
       );
       // The last look after the final send: 4 + 10 re-summaries against 20 + 5.
       expect(lines).toContain(
         "BillDifferEnqueued=54 is above --max-summaries 25, but it counts every pass, the poller's too: the backfill " +
-          "re-summarized 14 bills (BillDiffer's logs, rel56: ids, first summaries not counted, D3), within the limit.",
+          "re-summarized 14 bills (BillDiffer's logs, rel56: ids, first summaries not counted), within the limit.",
       );
     });
 
@@ -2787,13 +2785,13 @@ describe("--snapshot-file (REL-56 backfill)", () => {
       expect(result.stop!.detail).toBe(
         "12 bills the backfill sent were re-summarized since the start (limit 10): the distinct keys of BillDiffer's " +
           '"Diffed raw bill" lines with outcome enqueued, a rel56: correlation id and a reason other than no_processed ' +
-          "(first summaries do not count, D3; the poller's passes are not the backfill's). BillDifferEnqueued=55 counts " +
+          "(first summaries do not count; the poller's passes are not the backfill's). BillDifferEnqueued=55 counts " +
           "every pass",
       );
       expect(world.sends).toHaveLength(15);
       expect(lines).toContain(
         "BillDifferEnqueued=50 is above --max-summaries 10, but it counts every pass, the poller's too: the backfill " +
-          "re-summarized 10 bills (BillDiffer's logs, rel56: ids, first summaries not counted, D3), within the limit.",
+          "re-summarized 10 bills (BillDiffer's logs, rel56: ids, first summaries not counted), within the limit.",
       );
       expect(world.logsQueries.filter((query) => query.group === "/aws/lambda/BillDiffer")[0].query).toBe(
         BACKFILL_RESUMMARIES_QUERY,

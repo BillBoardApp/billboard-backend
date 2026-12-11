@@ -1,4 +1,4 @@
-// App Attest (INT-04, decision 8A; C3 3.1 with the integration plan's section 6): the table, secret and function
+// App Attest (INT-04, approved 2026-10-07; C3 3.1 with the integration plan's section 6): the table, secret and function
 // names, and the types of the values SetFeedback, PreSignUpCheck and AppAttest read for it (AccountData and
 // CleanupOrphanedUsers read only the table name). The values themselves (modes, limits, throttles, the exempt group)
 // are anti-abuse values and live in abuse-limits.ts.

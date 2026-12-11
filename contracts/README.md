@@ -286,7 +286,7 @@ All additive; builds 1.0 and R1 keep decoding every response.
   only in enforce mode. `DistrictVerification.limitReason` (optional, enum `address_limit`; GET and POST) and the
   `method` value `address_capped` (200, `verified: false`, `status: self_attested`). `limitReason` implies
   `verified: false`.
-- **Labels (LLM-10, decision 1B, question Q1).** "Social Justice" became "Civil Rights and Liberties" (Social Policy)
+- **Labels (LLM-10, approved 2026-10-07).** "Social Justice" became "Civil Rights and Liberties" (Social Policy)
   and "Identity Politics" became "Heritage and Identity" (Cultural and Ethical Issues). The processed-bill
   `$defs/subCategory` enum (title `BillSubCategoryV1`, so the bills manifest follows) lists the current names and keeps
   the two legacy names at the end until the legacy-name cleanup; `PUT /preferences` accepts either spelling for Category

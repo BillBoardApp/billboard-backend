@@ -1974,7 +1974,7 @@ describe("userMatcher companion groups (APPF-23)", () => {
   });
 });
 
-describe("userMatcher renamed labels (LLM-10, decision 1B)", () => {
+describe("userMatcher renamed labels (LLM-10, approved 2026-10-07)", () => {
   const GUID = "BILLS-119hr950is";
   const document = (subCategories: string[]) => ({
     schemaVersion: 1,

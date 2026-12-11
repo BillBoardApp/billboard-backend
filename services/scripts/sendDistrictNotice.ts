@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-// The one-time "Your district may have changed" push of the 120th Congress (REL-46, decision 4; ../docs/RUNBOOK.md
+// The one-time "Your district may have changed" push of the 120th Congress (REL-46, a project decision of 2026-10-28; ../docs/RUNBOOK.md
 // 24.5). Nothing else can send it: userNotifier sends pending bill rows only.
 //
 //   npm run send:district-notice                          dry run (the default; reads only)
@@ -126,9 +126,9 @@ const USAGE = `Usage: npm run send:district-notice [-- <flags>]
   --clear-markers --apply --expect-markers <N> --summary-file <path>
                              Remove every marker (project approval only)
   --summary-file <path>      Write the counts there (a new file, created first); needed with --apply
-  --no-missouri              Leave out the Missouri group (D9)
+  --no-missouri              Leave out the Missouri group
   --missouri-since <date>    The Missouri group's first verification day, YYYY-MM-DD (default ${DEFAULT_MISSOURI_SINCE})
-  --no-self-attested         Leave out the users who picked their district themselves (D9)
+  --no-self-attested         Leave out the users who picked their district themselves
   --help                     Show this text
 
 Environment: AWS_REGION (us-east-1), PII_TABLE_NAME (UserPII), DEVICE_TABLE_NAME (UserDevices), NOTICE_CANARY_SUB.`;
