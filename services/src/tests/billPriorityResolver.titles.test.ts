@@ -1115,7 +1115,7 @@ describe("billPriorityResolver with titles and new candidate types (REL-51)", ()
         titleLookups: { found: 8, missing: 0, failed: 0, skipped: 0, tooLarge: 0 },
         excluded: { type: 0, ceremonial: 1, resolution: 1, noOfficialTitle: 0, inactive: 0 },
         activity: { active: 6, passed: 0, unknown: 0, inactiveExcluded: 0, inactiveNamed: 0 },
-        sentLatestActionAge: { le10: 6, d11to60: 0, gt60: 0, unknown: 0 },
+        sentLatestActionAge: { withinActiveDays: 6, withinEnactedDays: 0, older: 0, unknown: 0 },
         candidatesSent: 6,
         candidateTypes: { hjres: 1, hr: 1, hres: 2, s: 1, sjres: 1 },
         withShortTitle: 3,
@@ -1481,7 +1481,7 @@ describe("billPriorityResolver with titles and new candidate types (REL-51)", ()
           titleLookups: { found: 0, missing: 4, failed: 0, skipped: 1, tooLarge: 0 },
           excluded: { type: 0, ceremonial: 0, resolution: 0, noOfficialTitle: 0, inactive: 2 },
           activity: { active: 1, passed: 0, unknown: 1, inactiveExcluded: 2, inactiveNamed: 1 },
-          sentLatestActionAge: { le10: 1, d11to60: 0, gt60: 1, unknown: 1 },
+          sentLatestActionAge: { withinActiveDays: 1, withinEnactedDays: 0, older: 1, unknown: 1 },
           candidatesSent: 3,
         }),
       );
@@ -1503,7 +1503,7 @@ describe("billPriorityResolver with titles and new candidate types (REL-51)", ()
       expect(sent("BILLS-119s1582")).toMatchObject({ explicitHeadlineMatches: 1 });
       expect(eventLine("priority_candidates")).toMatchObject({
         activity: { active: 0, passed: 0, unknown: 0, inactiveExcluded: 0, inactiveNamed: 2 },
-        sentLatestActionAge: { le10: 0, d11to60: 0, gt60: 2, unknown: 0 },
+        sentLatestActionAge: { withinActiveDays: 0, withinEnactedDays: 0, older: 2, unknown: 0 },
       });
       // The record keeps the latest action, so the bill is still judged by it once its row leaves the window.
       const put = mockDynamoSend.mock.calls
@@ -1559,7 +1559,7 @@ describe("billPriorityResolver with titles and new candidate types (REL-51)", ()
           titleLookups: { found: 8, missing: 192, failed: 0, skipped: 2808, tooLarge: 0 },
           excluded: { type: 0, ceremonial: 1, resolution: 1, noOfficialTitle: 0, inactive: 3000 },
           activity: { active: 6, passed: 0, unknown: 0, inactiveExcluded: 3000, inactiveNamed: 0 },
-          sentLatestActionAge: { le10: 6, d11to60: 0, gt60: 0, unknown: 0 },
+          sentLatestActionAge: { withinActiveDays: 6, withinEnactedDays: 0, older: 0, unknown: 0 },
         }),
       );
     });
