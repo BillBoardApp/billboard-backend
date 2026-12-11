@@ -19,6 +19,10 @@ import { normalizeBillTypeCode, plainBillGuid, type BillTypeCode } from "./billC
  *   "A resolution" or "A concurrent resolution", which official titles also use for a day, a month or an anniversary.
  * - A title that also condemns, censures, impeaches, disapproves, calls on or urges anyone, or expresses
  *   "the sense of" a chamber, is not ceremonial and is never tagged, even when it opens with "Recognizing".
+ * - Since 2026-12-11 (a review that read every tagged resolution), neither is a title that takes a policy position
+ *   in a few anchored wordings (POLICY_POSITION_RE): it recognizes that a claim holds, or a need; recognizes something
+ *   as a threat, crisis, problem or priority, or a genocide; encourages Congress or the Government to pass or fund
+ *   something; states the duty of the Federal Government; or expresses concern.
  * - A headline that decides (there is no official title) is a paraphrase: "Recognize Overdose Awareness Day
  *   and fight the opioid crisis", "Celebrate Jimmy Lai and Free Hong Kong Activists". One that also asks to
  *   free, fight, stop or defend, or adds "and support ...", is not ceremonial either: an official title
@@ -47,7 +51,7 @@ import { normalizeBillTypeCode, plainBillGuid, type BillTypeCode } from "./billC
  */
 
 /**
- * Curated overrides of 2026-10-29 on borderline resolutions (RUNBOOK 4.12), keyed by plain guid: true is
+ * Curated overrides of 2026-10-29 and 2026-12-11 on borderline resolutions (RUNBOOK 4.12), keyed by plain guid: true is
  * ceremonial. They hold whichever title decides: the headline now, and Congress's official title once the bill is
  * summarized again (billSummarizer stores it, from the bill text or else Congress's title), which a new version may do
  * at its next write. The first five are the headline-decided rows the relabel's review read as borderline. No title
@@ -68,10 +72,12 @@ import { normalizeBillTypeCode, plainBillGuid, type BillTypeCode } from "./billC
  * - BILLS-119hres1304, "Honoring DC military members denied voting rights", is not; officially "Recognizing on Memorial
  *   Day, May 25, 2026, the denial of voting representation in Congress and full local self-government through
  *   statehood for ..." the District's servicemembers and veterans.
- * A wording rule ("Recognize X as a serious ...", a headline naming statehood, voting rights or a priority) would
- * decide hres1365 and hres1304 only, and would also untag resolutions nobody reviewed. The rest are the second review
- * round of 2026-10-29, on the look-alikes the pull request asked about, each against what its titles decide.
- * Add a guid only after such a review, with its date and reason.
+ * On 2026-10-29 a wording rule ("Recognize X as a serious ...", a headline naming statehood, voting rights or a
+ * priority) would have decided hres1365 and hres1304 only, and untagged resolutions nobody had reviewed. The rest are
+ * the second review round of 2026-10-29, on the look-alikes the pull request asked about, each against what its titles
+ * decide. On 2026-12-11, after a review that read every tagged resolution, the anchored wordings of POLICY_POSITION_RE
+ * were added (they now also untag hres1365's, hconres112's and hres1528's titles), and the bills they do not catch were
+ * listed below by guid. Add a guid only after such a review, with its date and reason.
  */
 const CURATED_OVERRIDES: ReadonlyMap<string, boolean> = new Map([
   // 2026-10-29, first round: the five rows the relabel's review read as borderline.
@@ -97,6 +103,63 @@ const CURATED_OVERRIDES: ReadonlyMap<string, boolean> = new Map([
   // Ceremonial, like hres48, though the headline fights or stops hate and the official title calls on or condemns.
   ["BILLS-119sres738", true], // "Celebrate Jewish American Heritage Month and fight hate"
   ["BILLS-119hres819", true], // "Honoring Indian Americans and stopping racism against them"
+  // 2026-12-11, the review that read every tagged resolution: not ceremonial, by the maintainers' decision. Each takes
+  // a policy or political position in its text that the guards (NOT_CEREMONIAL_RE, POLICY_POSITION_RE, below) do not
+  // catch by its title, today or after a re-summary. The deciding title:
+  ["BILLS-119hres475", false], // "Supporting the designation of Family Month."
+  ["BILLS-119hres1338", false], // "Supporting the designation of June as Family Month."
+  ["BILLS-119hres333", false], // "Recognizing the enduring cultural and historical significance of emancipation in..."
+  ["BILLS-119hres1180", false], // "Recognizing the enduring cultural and historical significance of emancipation in..."
+  ["BILLS-119hres1087", false], // "Recognizing community water fluoridation as a safe, effective public health inte..."
+  ["BILLS-119hres1168", false], // "Recognizing U.S. Immigration and Customs Enforcement for their work in protectin..."
+  ["BILLS-119hres1208", false], // "Expressing support for honoring Earth Day, and for other purposes."
+  ["BILLS-119hres1245", false], // "Recognizing the importance of the Greenhouse Gas Reporting Program to protect th..."
+  ["BILLS-119hres1290", false], // "Recognizing the significant and often overlooked behavioral health needs experie..."
+  ["BILLS-119hres1382", false], // "Celebrating the historic anniversary of the June 24, 2022, decision of the Supre..."
+  ["BILLS-119hres1383", false], // "Commemorating the one-year anniversary of the enactment of the Working Families..."
+  ["BILLS-119hres1497", false], // "Commemorating the 13 United States servicemembers killed at Abbey Gate during an..."
+  ["BILLS-119hres1569", false], // "Recognizing the importance of protecting continuous Medicaid coverage for indivi..."
+  ["BILLS-119hres1584", false], // "Honoring 50 years of the Hyde Amendment"
+  ["BILLS-119hres1672", false], // "Recognizing violence against women in politics as a global phenomenon and suppor..."
+  ["BILLS-119hres206", false], // "Recognizing the importance of stepped-up basis under section 1014 of the Internal..."
+  ["BILLS-119hres37", false], // "Recognizing the 4th anniversary of the Trump administration’s Secretary of the Air..."
+  ["BILLS-119hres57", false], // "Recognizing the benefits of natural gas to the United States economy and environme..."
+  ["BILLS-119hres586", false], // "Recognizing and applauding President Trump for brokering a peace agreement betwee..."
+  ["BILLS-119hres7", false], // "Recognizing the importance of access to comprehensive, high-quality, life-affirming..."
+  ["BILLS-119hres754", false], // "Recognizing the psychological impact of immigration enforcement overreach on indi..."
+  ["BILLS-119hres764", false], // "Recognizing the continuing disparities in Black youth mental health access and tr..."
+  ["BILLS-119hres880", false], // "Recognizing the strategic value of the historical partnership between the United..."
+  ["BILLS-119sconres28", false], // "Expressing support for the recognition of March 10, 2026, as Abortion Provider..."
+  ["BILLS-119sres112", false], // "Recognizing the partnership between the United States and Ukraine."
+  ["BILLS-119sres23", false], // "Recognizing the 4th anniversary of the Trump administration’s Secretary of the Air..."
+  ["BILLS-119sres30", false], // "Honoring Mississippi's Gestational Age Act."
+  ["BILLS-119sres343", false], // "Recognizing the important work of the United States Preventive Services Task Force."
+  ["BILLS-119sres445", false], // "Congratulating President Donald J. Trump for achieving peace in the Middle East."
+  ["BILLS-119sres652", false], // "Recognizing the importance of the United States-Japan Alliance and welcoming the..."
+  ["BILLS-119sres787", false], // "Celebrating the Dobbs abortion decision anniversary"
+  ["BILLS-119sres912", false], // "Honoring the Hyde Amendment's 50-year history"
+  ["BILLS-119hres1093", false], // "Recognize Bhutanese refugee suffering and push for peace"
+  ["BILLS-119hres1289", false], // "Recognizing Palestinian Nakba and refugee rights"
+  ["BILLS-119hres409", false], // "Recognizing Palestinian Nakba and refugee rights"
+  ["BILLS-119hres629", false], // "Honor Dr. Farmer, commit to global health care for poor countries"
+  ["BILLS-119sres796", false], // "Celebrating America's 250th birthday and immigrant rights"
+  ["BILLS-119hres1147", false], // "Recognizing the United States legacy of dismissed pain and denied autonomy in wo..."
+  ["BILLS-119hres1404", false], // "Recognizing the 250th Anniversary of the United States and reaffirming the impor..."
+  ["BILLS-119hres1409", false], // "Recognizing the upcoming 250th anniversary of the United States of America and r..."
+  ["BILLS-119hres1418", false], // "Honoring the life and legacy of Father Stan, a prominent human rights activist w..."
+  ["BILLS-119hres154", false], // "Commemorating the heroic sacrifices of the people of Ukraine 3 years after Russia..."
+  ["BILLS-119hres158", false], // "Recognizing three years of Ukraine defending its sovereign territory against the..."
+  ["BILLS-119hres431", false], // "Recognizing the importance of the Arctic Council and reaffirming the commitment o..."
+  ["BILLS-119hres561", false], // "Honoring the life and legacy of Father Stan, a prominent human rights activist wh..."
+  ["BILLS-119hres841", false], // "Expressing support for the recognition and commemoration of the Sikh Genocide of..."
+  ["BILLS-119sres167", false], // "Recognizing the importance of the Arctic Council and reaffirming the commitment o..."
+  ["BILLS-119sres291", false], // "Celebrating the June 2025 North Atlantic Treaty Organization Summit in the Hague..."
+  ["BILLS-119sres310", false], // "Recognizing Tunisia’s leadership in the Arab Spring and expressing support for up..."
+  ["BILLS-119sres350", false], // "Recognizing widespread decades-long human rights abuses in Eritrea, including ind..."
+  ["BILLS-119sres462", false], // "Recognizing Nobel Prize winner María Corina Machado and reaffirming support for d..."
+  ["BILLS-119sres657", false], // "Commending Taiwan on the 30th anniversary of its first direct presidential electi..."
+  ["BILLS-119sres814", false], // "Recognizing the importance of independent living and economic self-sufficiency fo..."
+  ["BILLS-119sres835", false], // "Celebrating the July 2026 North Atlantic Treaty Organization Summit in Ankara, Tü..."
 ]);
 
 /**
@@ -120,13 +183,15 @@ const CURATED_OVERRIDE_COMPANIONS: ReadonlyMap<string, string> = new Map([
 
 /**
  * Bills held for review (RUNBOOK 4.12, "Held for review"), keyed by plain guid: not tagged, whatever their titles,
- * until they are reviewed (then a guid in CURATED_OVERRIDES). Each would be tagged by a title rule
- * (most by the day, week and month clause) while its text takes a policy position the rule's guard does not catch, the
- * kind the curated overrides record as not ceremonial (hconres107, hres1365, hres1304, hres955, hconres112, hres440,
- * hres1528).
- * Held, each stays as it is in production today, or as it was before this pull request planned it: its topics and life
- * areas on its row, from GET /processed-bill and in push matching. The quotes are from the bill text (govinfo, read
- * 2026-10-29) unless said otherwise.
+ * until they are reviewed (then a guid in CURATED_OVERRIDES). The holds of 2026-10-29 are bills a title rule tagged
+ * (most by the day, week and month clause) while their text takes a policy position the guard does not catch, the kind
+ * the curated overrides record as not ceremonial (hconres107, hres1365, hres1304, hres955, hconres112, hres440,
+ * hres1528); they stayed as they were in production. The holds of 2026-12-11 untag bills that were tagged until then:
+ * twins of held or overridden bills, borderline rows (judged from their stored summaries, not the bill text), two rows
+ * POLICY_POSITION_RE untags today, held so that a later title cannot tag them, and one row pending a question. Held, a
+ * bill keeps its topics and life areas on its row, from GET /processed-bill and in push matching. A reason's quote is
+ * from the bill text (govinfo, read 2026-10-29) unless marked as a summary's; a "Borderline" reason quotes the deciding
+ * title.
  */
 const HELD_FOR_REVIEW: ReadonlyMap<string, string> = new Map([
   // The review of 2026-10-29 (second round).
@@ -155,7 +220,7 @@ const HELD_FOR_REVIEW: ReadonlyMap<string, string> = new Map([
   ["BILLS-119hres523", "ASK Day 2025: secure storage of guns; professionals to discuss gun ownership with patients"],
   ["BILLS-119hres1373", "ASK Day 2026: secure storage of guns; professionals to discuss gun ownership with patients"],
   ["BILLS-119hres1514", "988 Day: 'Recognizing suicide as a serious public health problem' (hres1528's framing)"],
-  ["BILLS-119sres853", "988 Day, the Senate's: hres1514's twin, untagged now, which its official title would tag"],
+  ["BILLS-119sres853", "988 Day, the Senate's: hres1514's twin, held with it"],
   [
     "BILLS-119hres1024",
     "Human Trafficking Prevention Month: 'urges ... secure borders, effective immigration enforcement'",
@@ -171,6 +236,442 @@ const HELD_FOR_REVIEW: ReadonlyMap<string, string> = new Map([
     "BILLS-119sres643",
     "Detransition Awareness Day: 'commits to fostering the biological reality of young men and women'",
   ],
+  // 2026-12-11, the review that read every tagged resolution: tagged until then, untagged while held. Twins of the
+  // bills above and of the ones overridden on 2026-10-29; borderline rows (the review read their stored summaries,
+  // not the bill text); hres329, pending a question to the maintainers.
+  [
+    "BILLS-119hres1542",
+    "Voting Rights Month 2026 (House): sres854's title word for word; encourages Congress to pass voting rights legislation (summary)",
+  ],
+  [
+    "BILLS-119sres390",
+    "Voting Rights Month 2025 (Senate): encourages Congress to pass voting rights legislation (summary), as hres756",
+  ],
+  [
+    "BILLS-119sres249",
+    "Mental Health Awareness Month 2025: 'declares mental health a national priority' (summary), as hres441",
+  ],
+  [
+    "BILLS-119hres1329",
+    "Mental Health Awareness Month 2026: 'declares mental health a national priority' (summary), as hres441",
+  ],
+  [
+    "BILLS-119sres251",
+    "Children's Mental Health Week 2025: sres743's 2025 twin (bill text to check for the priority clause)",
+  ],
+  [
+    "BILLS-119hres407",
+    "AANHPI Mental Health Day 2025: encourages agencies 'to adopt laws, policies, and guidance' (summary), as hres1260",
+  ],
+  ["BILLS-119sres208", "AANHPI Mental Health Day 2025, the Senate's: sres714's 2025 twin"],
+  ["BILLS-119hres1673", "Rural Health Day 2026: 'commits to advancing policies' (summary), as hres891"],
+  [
+    "BILLS-119sres507",
+    "Rural Health Day 2025, the Senate's: commitment to improving access and affordability, as hres891",
+  ],
+  [
+    "BILLS-119sres966",
+    "Rural Health Day 2026, the Senate's: commitment to improving access and affordability, as hres891",
+  ],
+  ["BILLS-119hres1491", "Black Breastfeeding Week 2026: calls on Congress to support policies, as hres662"],
+  [
+    "BILLS-119sres472",
+    "Day of Political Prisoners (Senate): urges the Government to hold regimes accountable, as hres843",
+  ],
+  ["BILLS-119hres224", "Detransition Awareness Day (House): malpractice and HHS guideline asks, sres643's subject"],
+  [
+    "BILLS-119hres1020",
+    "Borderline (review of 2026-12-11, stored summary): 'Honor Trump for Greenland military control agreement'",
+  ],
+  [
+    "BILLS-119hres1188",
+    "Borderline (review of 2026-12-11, stored summary): 'Recognize lifeguards as first responders'",
+  ],
+  ["BILLS-119hres1478", "Borderline (review of 2026-12-11, stored summary): 'Recognize the Simele Massacre of 1933'"],
+  [
+    "BILLS-119hres799",
+    "Borderline (review of 2026-12-11, stored summary): 'Recognizing President Donald J. Trump’s Role as a Transformational Peace...'",
+  ],
+  [
+    "BILLS-119sres281",
+    "Borderline (review of 2026-12-11, stored summary): 'Commemorating the 95th anniversary of the enactment of the Tariff Act of...'",
+  ],
+  [
+    "BILLS-119sres326",
+    "Borderline (review of 2026-12-11, stored summary): 'Remembering the 33rd anniversary of the bombing of the Embassy of Israel...'",
+  ],
+  [
+    "BILLS-119sres890",
+    "Borderline (review of 2026-12-11, stored summary): 'Remembering, on the 105th anniversary of the Chinese Communist Party, th...'",
+  ],
+  [
+    "BILLS-119hres1120",
+    "Borderline (review of 2026-12-11, stored summary): 'Supporting the recognition of March 14, 2026, as Black Midwives Day and...'",
+  ],
+  [
+    "BILLS-119hres1183",
+    "Borderline (review of 2026-12-11, stored summary): 'Supporting the designation of the week of April 11 through April 17, 202...'",
+  ],
+  [
+    "BILLS-119hres1190",
+    "Borderline (review of 2026-12-11, stored summary): 'Supporting the designation of April 19 through April 25, 2026, as Nation...'",
+  ],
+  [
+    "BILLS-119hres1222",
+    "Borderline (review of 2026-12-11, stored summary): 'Recognizing the designation of the week of April 24 through April 30 as...'",
+  ],
+  [
+    "BILLS-119hres1273",
+    "Borderline (review of 2026-12-11, stored summary): 'Honoring mothers, and recognizing the significance of motherhood and the...'",
+  ],
+  [
+    "BILLS-119hres129",
+    "Borderline (review of 2026-12-11, stored summary): 'Expressing support for the designation of February 9, 2025, as the first...'",
+  ],
+  [
+    "BILLS-119hres1358",
+    "Borderline (review of 2026-12-11, stored summary): 'Honoring the victims and survivors of the December 13, 2025, mass shooti...'",
+  ],
+  [
+    "BILLS-119hres1364",
+    "Borderline (review of 2026-12-11, stored summary): 'Commemorating 10 years since the Pulse nightclub shooting in Orlando, Fl...'",
+  ],
+  [
+    "BILLS-119hres1425",
+    "Borderline (review of 2026-12-11, stored summary): 'Honoring Transportation Security Officers for their sacrifice and dedica...'",
+  ],
+  [
+    "BILLS-119hres1583",
+    "Borderline (review of 2026-12-11, stored summary): 'Expressing support for the designation of October as National Promotoras...'",
+  ],
+  [
+    "BILLS-119hres1587",
+    "Borderline (review of 2026-12-11, stored summary): 'Expressing support for the designation of September 2026 as National Kin...'",
+  ],
+  [
+    "BILLS-119hres1602",
+    "Borderline (review of 2026-12-11, stored summary): 'Recognizing the importance of access to pre-exposure prophylaxis (PrEP)...'",
+  ],
+  [
+    "BILLS-119hres1634",
+    "Borderline (review of 2026-12-11, stored summary): 'Expressing support for the recognition of October 26, 2026, as Intersex...'",
+  ],
+  [
+    "BILLS-119hres1643",
+    "Borderline (review of 2026-12-11, stored summary): 'Recognizing the contributions of Hispanic and Latino servicemembers in t...'",
+  ],
+  [
+    "BILLS-119hres1659",
+    "Borderline (review of 2026-12-11, stored summary): 'Honoring the life and legacy of Kylie Kupperman and supporting the desig...'",
+  ],
+  [
+    "BILLS-119hres1681",
+    "Borderline (review of 2026-12-11, stored summary): 'Commemorating and supporting the goals of World AIDS Day.'",
+  ],
+  [
+    "BILLS-119hres169",
+    "Borderline (review of 2026-12-11, stored summary): 'Recognizing the Dominican community’s presence and contributions to Wash...'",
+  ],
+  [
+    "BILLS-119hres175",
+    "Borderline (review of 2026-12-11, stored summary): 'Recognizing the seriousness of polycystic ovary syndrome (PCOS) and expr...'",
+  ],
+  [
+    "BILLS-119hres210",
+    "Borderline (review of 2026-12-11, stored summary): 'Supporting the goals and ideals of National Women and Girls HIV/AIDS Awa...'",
+  ],
+  [
+    "BILLS-119hres231",
+    "Borderline (review of 2026-12-11, stored summary): 'Recognizing the longstanding and invaluable contributions of Black midwi...'",
+  ],
+  [
+    "BILLS-119hres298",
+    "Borderline (review of 2026-12-11, stored summary): 'Expressing support for the designation of April 7, 2025, as World Health...'",
+  ],
+  [
+    "BILLS-119hres331",
+    "Borderline (review of 2026-12-11, stored summary): 'Supporting the goals and ideals of National Youth HIV/AIDS Awareness Day.'",
+  ],
+  [
+    "BILLS-119hres332",
+    "Borderline (review of 2026-12-11, stored summary): 'Supporting the designation of the week of April 11 through April 17, 202...'",
+  ],
+  [
+    "BILLS-119hres402",
+    "Borderline (review of 2026-12-11, stored summary): 'Honoring mothers, and recognizing the significance of motherhood and the...'",
+  ],
+  [
+    "BILLS-119hres445",
+    "Borderline (review of 2026-12-11, stored summary): 'Supporting the goals and ideals of the month of May as Sex Ed For All Mo...'",
+  ],
+  [
+    "BILLS-119hres453",
+    "Borderline (review of 2026-12-11, stored summary): 'Designating a day in May 2025, as Disability Reproductive Equity Day.'",
+  ],
+  [
+    "BILLS-119hres461",
+    "Borderline (review of 2026-12-11, stored summary): 'Recognizing the contributions of independent workers and contractors to...'",
+  ],
+  [
+    "BILLS-119hres482",
+    "Borderline (review of 2026-12-11, stored summary): 'Recognizing World Oceans Day and the need to protect, conserve, maintain...'",
+  ],
+  [
+    "BILLS-119hres512",
+    "Borderline (review of 2026-12-11, stored summary): 'Expressing support for the designation of Sunday, June 15, 2025, as Fath...'",
+  ],
+  [
+    "BILLS-119hres514",
+    "Borderline (review of 2026-12-11, stored summary): 'Commemorating 9 years since the Pulse nightclub shooting in Orlando, Flo...'",
+  ],
+  [
+    "BILLS-119hres515",
+    "Borderline (review of 2026-12-11, stored summary): 'Commemorating the 90th birthday of His Holiness the Dalai Lama on July 6...'",
+  ],
+  [
+    "BILLS-119hres536",
+    "Borderline (review of 2026-12-11, stored summary): 'Supporting the designation of the week including June 23, 2025, as Natio...'",
+  ],
+  [
+    "BILLS-119hres549",
+    "Borderline (review of 2026-12-11, stored summary): 'Expressing support for the designation of June 26 as LGBTQI+ Equality Day.'",
+  ],
+  [
+    "BILLS-119hres619",
+    "Borderline (review of 2026-12-11, stored summary): 'Supporting the goals and ideals of Minority Mental Health Awareness Mont...'",
+  ],
+  [
+    "BILLS-119hres620",
+    "Borderline (review of 2026-12-11, stored summary): 'Celebrating the 60th anniversary of Medicaid.'",
+  ],
+  [
+    "BILLS-119hres628",
+    "Borderline (review of 2026-12-11, stored summary): 'Recognizing the 20th anniversary of the Renewable Fuel Standard and its...'",
+  ],
+  [
+    "BILLS-119hres686",
+    "Borderline (review of 2026-12-11, stored summary): 'Supporting the designation of the week of September 14, 2025, through Se...'",
+  ],
+  [
+    "BILLS-119hres698",
+    "Borderline (review of 2026-12-11, stored summary): 'Recognizing the victims, survivors, and thousands of other Americans imp...'",
+  ],
+  [
+    "BILLS-119hres717",
+    "Borderline (review of 2026-12-11, stored summary): 'Honoring Juan López, a Honduran Catholic leader and human rights advocat...'",
+  ],
+  [
+    "BILLS-119hres724",
+    "Borderline (review of 2026-12-11, stored summary): 'Recognizing the eighth anniversary of Hurricane Maria’s destruction of P...'",
+  ],
+  [
+    "BILLS-119hres771",
+    "Borderline (review of 2026-12-11, stored summary): 'Expressing support for the designation of September 2025 as National Kin...'",
+  ],
+  [
+    "BILLS-119hres790",
+    "Borderline (review of 2026-12-11, stored summary): 'Designating October 10, 2025, as American Girls in Sports Day.'",
+  ],
+  [
+    "BILLS-119hres804",
+    "Borderline (review of 2026-12-11, stored summary): 'Recognizing the importance of Spanish-language media in the United States.'",
+  ],
+  [
+    "BILLS-119hres809",
+    "Borderline (review of 2026-12-11, stored summary): 'Expressing support for the designation of the second Monday in October 2...'",
+  ],
+  [
+    "BILLS-119hres81",
+    "Borderline (review of 2026-12-11, stored summary): 'Commending efforts to eradicate the wild poliovirus.'",
+  ],
+  [
+    "BILLS-119hres838",
+    "Borderline (review of 2026-12-11, stored summary): 'Commemorating the annual celebration of Día de los Muertos in the United...'",
+  ],
+  [
+    "BILLS-119hres898",
+    "Borderline (review of 2026-12-11, stored summary): 'Recognizing November 2025 as National Family Caregivers Month.'",
+  ],
+  [
+    "BILLS-119hres921",
+    "Borderline (review of 2026-12-11, stored summary): 'Recognizing the 30th anniversary of the Dayton Peace Accords.'",
+  ],
+  [
+    "BILLS-119hres961",
+    "Borderline (review of 2026-12-11, stored summary): 'Recognizing the schools selected as National Blue Ribbon Schools for 202...'",
+  ],
+  [
+    "BILLS-119sconres24",
+    "Borderline (review of 2026-12-11, stored summary): 'Recognizing the 30th anniversary of the Dayton Peace Accords.'",
+  ],
+  [
+    "BILLS-119sconres9",
+    "Borderline (review of 2026-12-11, stored summary): 'Recognize abortion providers on March 10'",
+  ],
+  [
+    "BILLS-119sres128",
+    "Borderline (review of 2026-12-11, stored summary): 'Recognizing March 14, 2025, as Black Midwives Day and the longstanding a...'",
+  ],
+  [
+    "BILLS-119sres171",
+    "Borderline (review of 2026-12-11, stored summary): 'Supporting the goals and ideals of National Youth HIV/AIDS Awareness Day.'",
+  ],
+  [
+    "BILLS-119sres172",
+    "Borderline (review of 2026-12-11, stored summary): 'Supporting the designation of the week of April 11 through April 17, 202...'",
+  ],
+  [
+    "BILLS-119sres21",
+    "Borderline (review of 2026-12-11, stored summary): 'Designating October 10, 2025, as American Girls in Sports Day.'",
+  ],
+  [
+    "BILLS-119sres273",
+    "Borderline (review of 2026-12-11, stored summary): 'Recognizing the contributions of Black people to the musical heritage of...'",
+  ],
+  [
+    "BILLS-119sres283",
+    "Borderline (review of 2026-12-11, stored summary): 'Commemorating the 90th birthday of His Holiness the 14th Dalai Lama on J...'",
+  ],
+  [
+    "BILLS-119sres295",
+    "Borderline (review of 2026-12-11, stored summary): 'Supporting the designation of the week of June 23 through June 29, 2025...'",
+  ],
+  [
+    "BILLS-119sres306",
+    "Borderline (review of 2026-12-11, stored summary): 'Expressing support for the designation of June 26 as LGBTQI+ Equality Day.'",
+  ],
+  [
+    "BILLS-119sres358",
+    "Borderline (review of 2026-12-11, stored summary): 'Honor Dr. Paul Farmer's work on global health'",
+  ],
+  [
+    "BILLS-119sres364",
+    "Borderline (review of 2026-12-11, stored summary): 'Recognizing the 20th anniversary of the Renewable Fuel Standard and its...'",
+  ],
+  [
+    "BILLS-119sres426",
+    "Borderline (review of 2026-12-11, stored summary): 'Designating the week of October 5, 2025, through October 11, 2025, as Re...'",
+  ],
+  [
+    "BILLS-119sres450",
+    "Borderline (review of 2026-12-11, stored summary): 'Expressing support for the designation of the second Monday in October 2...'",
+  ],
+  [
+    "BILLS-119sres459",
+    "Borderline (review of 2026-12-11, stored summary): 'Honoring the strategic importance of the C5+1 diplomatic platform and re...'",
+  ],
+  [
+    "BILLS-119sres460",
+    "Borderline (review of 2026-12-11, stored summary): 'Recognizing the accomplishments of President Donald J. Trump and recomme...'",
+  ],
+  [
+    "BILLS-119sres505",
+    "Borderline (review of 2026-12-11, stored summary): 'Recognizing the success of the Memphis Safe Task Force.'",
+  ],
+  [
+    "BILLS-119sres522",
+    "Borderline (review of 2026-12-11, stored summary): 'Commemorating and supporting the goals of World AIDS Day.'",
+  ],
+  [
+    "BILLS-119sres646",
+    "Borderline (review of 2026-12-11, stored summary): 'Recognizing March 14, 2026, as Black Midwives Day and the longstanding a...'",
+  ],
+  [
+    "BILLS-119sres650",
+    "Borderline (review of 2026-12-11, stored summary): 'Recognizing the heritage, culture, and contributions of American Indian...'",
+  ],
+  [
+    "BILLS-119sres700",
+    "Borderline (review of 2026-12-11, stored summary): 'Expressing support for the designation of April 1, 2026, through April 3...'",
+  ],
+  [
+    "BILLS-119sres710",
+    "Borderline (review of 2026-12-11, stored summary): 'Recognizing Maternal Mental Health Day to raise awareness about maternal...'",
+  ],
+  [
+    "BILLS-119sres841",
+    "Borderline (review of 2026-12-11, stored summary): 'Celebrating Ukraine's 35 years of independence'",
+  ],
+  [
+    "BILLS-119sres891",
+    "Borderline (review of 2026-12-11, stored summary): 'Designating the week of September 27, 2026, through October 3, 2026, as...'",
+  ],
+  [
+    "BILLS-119sres900",
+    "Borderline (review of 2026-12-11, stored summary): 'Expressing support for the designation of the second Monday in October 2...'",
+  ],
+  [
+    "BILLS-119sres934",
+    "Borderline (review of 2026-12-11, stored summary): 'Designating October 10, 2026, as American Girls in Sports Day.'",
+  ],
+  [
+    "BILLS-119sres937",
+    "Borderline (review of 2026-12-11, stored summary): 'Recognizing the seriousness of polycystic ovary syndrome (PCOS) and expr...'",
+  ],
+  [
+    "BILLS-119sres947",
+    "Borderline (review of 2026-12-11, stored summary): 'Designating September 2026 as National Childhood Cancer Awareness Month.'",
+  ],
+  [
+    "BILLS-119sres978",
+    "Borderline (review of 2026-12-11, stored summary): 'Commemorating and supporting the goals of World AIDS Day.'",
+  ],
+  [
+    "BILLS-119sres985",
+    "Borderline (review of 2026-12-11, stored summary): 'Recognizing the importance of Promise Neighborhoods in strengthening com...'",
+  ],
+  ["BILLS-119sres422", "PCOS Awareness Month 2025: the twin of hres175 and sres937, held on 2026-12-11"],
+  ["BILLS-119hres919", "World AIDS Day 2025: the same title as hres1681 and sres522, held on 2026-12-11"],
+  ["BILLS-119hres1109", "Women and Girls HIV/AIDS Awareness Day: the same title as hres210, held on 2026-12-11"],
+  ["BILLS-119sres189", "Fair Chance Jobs Month 2025: the 2025 twin of sres700, held on 2026-12-11"],
+  [
+    "BILLS-119hres697",
+    "Borderline (review of 2026-12-11, stored summary): 'Recognize suicide prevention as important public health issue'",
+  ],
+  ["BILLS-119hres915", "Borderline (review of 2026-12-11, stored summary): 'Recognize Ukrainian famine as genocide'"],
+  [
+    "BILLS-119sres737",
+    "Borderline (review of 2026-12-11, stored summary): 'Recognize Foster Care Month and Help Kids in Care'",
+  ],
+  [
+    "BILLS-119hres1215",
+    "Borderline (review of 2026-12-11, stored summary): 'Commending the Holy See for its enduring diplomatic relationship with Ta...'",
+  ],
+  [
+    "BILLS-119hres1366",
+    "Borderline (review of 2026-12-11, stored summary): 'Commending Taiwan on the 30th anniversary of its first direct presidenti...'",
+  ],
+  [
+    "BILLS-119hres1616",
+    "Borderline (review of 2026-12-11, stored summary): 'Recognizing the importance of biodiversity conservation, welcoming the R...'",
+  ],
+  [
+    "BILLS-119hres329",
+    "Louisville shootings anniversary: reaffirms a commitment to support all victims of gun violence (hconres107's subject)",
+  ],
+  [
+    "BILLS-119hres361",
+    "Borderline (review of 2026-12-11, stored summary): 'Supporting the recognition of April 4, 2025, as the International Day fo...'",
+  ],
+  [
+    "BILLS-119hres777",
+    "Borderline (review of 2026-12-11, stored summary): 'Commending the Council of Europe for its efforts in seeking justice for...'",
+  ],
+  [
+    "BILLS-119sconres20",
+    "Borderline (review of 2026-12-11, stored summary): 'Recognizing the 50th anniversary of the Helsinki Final Act and reaffirmi...'",
+  ],
+  [
+    "BILLS-119sres188",
+    "Borderline (review of 2026-12-11, stored summary): 'Recognizing April 4, 2025, as the International Day for Mine Awareness a...'",
+  ],
+  [
+    "BILLS-119sres304",
+    "Borderline (review of 2026-12-11, stored summary): 'Commemorating the 75th anniversary of the outbreak of the Korean War and...'",
+  ],
+  ["BILLS-119sres502", "Family Caregivers Month 2025 (Senate): the same title as hres898, held on 2026-12-11"],
+  ["BILLS-119sres142", "Native women's heritage (Senate, 2025): the same title as sres650, held on 2026-12-11"],
+  ["BILLS-119hres827", "Intersex Awareness Day 2025: the 2025 twin of hres1634, held on 2026-12-11"],
 ]);
 
 const CEREMONIAL_TYPES: ReadonlySet<BillTypeCode> = new Set(["hres", "sres", "hconres", "sconres"]);
@@ -233,6 +734,40 @@ const CEREMONIAL_OPENING_RE = new RegExp(
 const NOT_CEREMONIAL_RE =
   /\b(?:condemn\w*|censur\w*|impeach\w*|disapprov\w*|reprimand\w*|expel\w*|call(?:s|ing)? (?:on|for|upon)|urg(?:e|es|ing)|demand\w*|oppos\w*|reject\w*|denounc\w*|sense of (?:the )?(?:house|senate|congress))\b/i;
 
+// A title that takes a policy position the verbs above do not catch (the review of 2026-12-11, which read every tagged
+// resolution; tested like NOT_CEREMONIAL_RE, on the official title and on a deciding headline). Each alternative is
+// anchored to a recognizing, encouraging, affirming or stating phrase, so a word alone (an "invasion" or a "sovereign" nation in an
+// anniversary, a "civic duty" to vote) never decides. It recognizes "that" a claim holds (not "that day"), or the need
+// for something (or affirms it); it recognizes something as a threat, crisis, problem, emergency, priority, disease, disorder, issue or
+// epidemic, a human right, a terrorist organization, or a genocide, unless a designated day, week, month or year is
+// named right after it (PERIOD_NAMED_NEXT); it encourages Congress, the Senate, the States or the Government to pass,
+// fund, reauthorize, ratify, protect or end something; it states the duty, obligation or responsibility of the Federal
+// Government, the United States or Congress to do something (not a trust or treaty responsibility, which heritage
+// months reaffirm); it expresses concern or alarm (not "concern for" victims); or it supports the passage of a law,
+// affirms a right or its support for something, or commits or pledges to protect, pass or fund something. A title that
+// commends or celebrates a policy without these words is left to the review: bills these do not catch are decided by
+// guid (CURATED_OVERRIDES, HELD_FOR_REVIEW).
+// A designated day, week, month or year named right after a keyword: up to four words, none of them a counting or
+// joining word ("each year", "every day", "that kills"), then the period ("Crisis Clinician Week", "Lyme Disease
+// Prevention Month", "Genocide Awareness and Prevention Month").
+const PERIOD_NAMED_NEXT = String.raw`(?!(?:\s+(?!(?:each|every|a|an|the|that|which|this|per|who|to|of|in|for|by|on)\b)[\w’'-]+){0,4}?\s+(?:day|week|month|year)\b)`;
+const POLICY_POSITION_RE = new RegExp(
+  [
+    String.raw`\brecogniz(?:e|es|ing)(?:,[^.;]{0,120}?,)? that\b(?! (?:day|week|month|year|date|anniversary)\b)`,
+    String.raw`\b(?:recogniz|affirm|reaffirm)\w* (?:the )?(?:[\w-]+ ){0,3}need\b`,
+    String.raw`\brecogniz\w*\b[^.;]{0,120}?\bas (?:an? |the )?(?:[\w’'-]+ ){0,5}?(?:threat|crisis|problem|emergency|priority|disease|disorder|issue|epidemic|genocide|human rights?|terrorist organizations?)\b(?!-)` +
+      PERIOD_NAMED_NEXT,
+    String.raw`\brecogniz\w*\b[^.;]{0,120}?\bas (?:[\w’'-]+ ){0,2}?genocide\b` + PERIOD_NAMED_NEXT,
+    String.raw`\brecogni(?:z\w*|tion)\b(?:(?!remembrance|awareness|commemorat)[^.;]){0,60}?\bgenocide\b` +
+      PERIOD_NAMED_NEXT,
+    String.raw`\bencourag(?:e|es|ing) (?:the )?(?:congress|senate|house|federal|united states|states|state and local|administration|president|government|agencies|policymakers|lawmakers)\b[^.;]{0,60}? to (?:implement|pursue|pass|enact|adopt|invest|fund|protect|restore|reinstate|end|reauthorize|increase|expand|establish|provide|ratify|strengthen|prioritize)\b`,
+    String.raw`(?<!trust |treaty |trust and treaty |special )\b(?:duty|obligation|responsibility) of (?:the )?(?:federal government|united states(?: government)?|congress) to\b`,
+    String.raw`\bexpressing (?:grave |deep |serious )?(?:concern|disappointment|alarm|outrage)\b(?! for\b)`,
+    String.raw`\bsupport(?:s|ing)? (?:the )?(?:passage|enactment) of\b|\b(?:re)?affirm(?:s|ing)? (?:the |its )?(?:right (?:to|of)|support for)\b|\b(?:commit(?:s|ting)?|pledg(?:e|es|ing)) to (?:protect|pass|enact|fund|restore|end|expand|defend)\b`,
+  ].join("|"),
+  "i",
+);
+
 // What a generated headline adds when the resolution also asks for something (see the module comment). Only a
 // headline that decides is held to it: an official title says "fighting" or "free" of what it honors ("the
 // firefighters who died fighting the fire"), and asks through the verbs above. "fighter" is not "fight".
@@ -292,6 +827,16 @@ export function heldForReview(guid: unknown): boolean {
   return plain !== null && HELD_FOR_REVIEW.has(plain);
 }
 
+/** The guids with a curated override of their own (CURATED_OVERRIDES), so tests can pin the whole list. */
+export function curatedOverrideGuids(): string[] {
+  return [...CURATED_OVERRIDES.keys()];
+}
+
+/** The guids held for review (HELD_FOR_REVIEW), so tests can pin the whole list. */
+export function heldForReviewGuids(): string[] {
+  return [...HELD_FOR_REVIEW.keys()];
+}
+
 /** True when the measure is a ceremonial simple or concurrent resolution (see the module comment). */
 export function isCommemorativeResolution(input: CommemorativeInput): boolean {
   const decided = curatedCommemorativeOverride(input.guid);
@@ -300,9 +845,20 @@ export function isCommemorativeResolution(input: CommemorativeInput): boolean {
   const billType = normalizeBillTypeCode(input.billType);
   if (!billType || !CEREMONIAL_TYPES.has(billType)) return false;
   const official = typeof input.officialTitle === "string" ? input.officialTitle.trim() : "";
-  if (official) return CEREMONIAL_OPENING_RE.test(official) && !NOT_CEREMONIAL_RE.test(official);
+  if (official) {
+    return (
+      CEREMONIAL_OPENING_RE.test(official) && !NOT_CEREMONIAL_RE.test(official) && !POLICY_POSITION_RE.test(official)
+    );
+  }
   const headline = typeof input.title === "string" ? input.title.trim() : "";
-  if (!headline || NOT_CEREMONIAL_RE.test(headline) || NOT_CEREMONIAL_HEADLINE_RE.test(headline)) return false;
+  if (
+    !headline ||
+    NOT_CEREMONIAL_RE.test(headline) ||
+    POLICY_POSITION_RE.test(headline) ||
+    NOT_CEREMONIAL_HEADLINE_RE.test(headline)
+  ) {
+    return false;
+  }
   if (CEREMONIAL_OPENING_RE.test(headline)) return true;
   return CEREMONIAL_HEADLINE_RE.test(headline);
 }
