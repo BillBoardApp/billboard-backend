@@ -214,15 +214,17 @@ export const OLDER_COPY_RECHECK: 'off' | 'watch' | 'on' = 'on';
 // few bills every 15 minutes for hours, and the poller's overlap lists almost every stamp twice: 14,629 sends for 1,122
 // bills over 2026-12-04 to 12-10, each a full fetch of about 8 congress.gov calls. Before a plain poller message is
 // fetched, FetchRawBill reads the stored copy once more (one S3 GET, covered by the bill store grant): a listing whose
-// stored poller copy was fetched after it (metadata.fetchStartedAt) and is not older than its window is covered, and
-// one that follows a poller fetch less than FETCH_COALESCE_SECONDS ago is sent back once to UpdatedBillsQueue for the
-// rest of that time (TEXT_RETRY_QUEUE_URL and its send grant, as the text retry). 'on' acts on both
-// (RawBillListingCovered, RawBillListingDeferred); 'watch' only logs and counts them (RawBillListingWouldCover,
-// RawBillListingWouldDefer) and fetches every message as before; 'off' reads and decides nothing. Text retries,
-// older-copy re-checks and bulk messages always fetch, and a rel56: or refetch: copy never covers. 900 s is SQS's
-// largest delay, so one deferral: a repeat listing waits at most until 900 s after the stored copy's fetch started (10
-// minutes at most in a replay of the 2026-12-04 to 12-10 listings), a bill's first listing never. 'watch' and 'off' are
-// the rollback (docs/RUNBOOK.md 6.4).
+// stored poller copy was fetched after it (metadata.fetchStartedAt), is not older than its window and keeps its list
+// row (or a later one's) is covered, and one that follows a poller fetch less than FETCH_COALESCE_SECONDS ago is sent
+// back once to UpdatedBillsQueue for the rest of that time (TEXT_RETRY_QUEUE_URL and its send grant, as the text
+// retry). 'on' acts on both (RawBillListingCovered, RawBillListingDeferred); 'watch' only logs and counts them
+// (RawBillListingWouldCover, RawBillListingWouldDefer, each also by StoredAnswer: whether the stored bill answer was
+// older than the listing's window, and a listing deferred over an older answer mostly comes back to a full fetch) and
+// fetches every message as before; 'off' reads and decides nothing. Text retries, older-copy re-checks and bulk
+// messages always fetch, and a rel56: or refetch: copy never covers. 900 s is SQS's largest delay, so one deferral: a
+// repeat listing waits at most until 900 s after the stored copy's fetch started, which is up to about 15 minutes after
+// the listing when that fetch started just before it (the replay of the 2026-12-04 to 12-10 listings, evenly spaced,
+// showed 10), a bill's first listing never. 'watch' and 'off' are the rollback (docs/RUNBOOK.md 6.4).
 export const FETCH_COALESCE_MODE: 'off' | 'watch' | 'on' = 'watch';
 export const FETCH_COALESCE_SECONDS = 900;
 

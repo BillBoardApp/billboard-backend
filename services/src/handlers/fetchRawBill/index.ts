@@ -239,10 +239,14 @@ const OLDER_COPY_LISTING_WINDOW_SECONDS = positiveIntegerEnv("OLDER_COPY_LISTING
  *   the stored copy needs it, as REFETCH_UNCHANGED_MODE "on" does), and counts RawBillListingCovered; a deferred one is
  *   sent back to UpdatedBillsQueue (TEXT_RETRY_QUEUE_URL, as the text retry and the older-copy re-check) with its
  *   coalesced marker, its correlation id and the delay decideCoalesce gives, and counts RawBillListingDeferred.
- * FETCH_COALESCE_SECONDS (900 as shipped, at most 900, SQS's largest delay; 0 never defers) is how long after a poller
- * copy's fetch a listing is deferred. Under "watch" and "on" each "Successfully processed bill" line of a poller
- * message has listingCoalesce, the reason. Ships as "watch" (infra, FetchRawBill env FETCH_COALESCE_MODE); "off" is
- * the rollback, and "watch" too: a deferred message that comes back then is fetched.
+ * Each of the four metrics is counted once alone and once with StoredAnswer (older_than_listing, as_new_as_listing):
+ * whether the stored copy's bill answer was older than the listing's window. A deferral whose answer was older comes
+ * back, on the bills this targets, mostly to a full fetch (coalesce.ts), so only covers and the other deferrals show
+ * what "on" would save. FETCH_COALESCE_SECONDS (900 as shipped, at most 900, SQS's largest delay; 0 never defers) is
+ * how long after a poller copy's fetch a listing is deferred: up to about 15 minutes after the listing. Under "watch"
+ * and "on" each "Successfully processed bill" line of a poller message has listingCoalesce, the reason. Ships as
+ * "watch" (infra, FetchRawBill env FETCH_COALESCE_MODE); "off" is the rollback, and "watch" too: a deferred message
+ * that comes back then is fetched.
  */
 const FETCH_COALESCE_MODE: FetchCoalesceMode = parseFetchCoalesceMode(process.env.FETCH_COALESCE_MODE);
 const FETCH_COALESCE_SECONDS = positiveIntegerEnv("FETCH_COALESCE_SECONDS", 900, MAX_COALESCE_SECONDS);
@@ -1530,8 +1534,10 @@ const coalesceFields = (
   listedAt: isoOf(listedAtMs),
   ...windowFields(window),
   storedFetchStartedAt: isoOf(decision.storedFetchStartMs ?? null),
-  ...(decision.storedFetchStartSource ? { storedFetchStartSource: decision.storedFetchStartSource } : {}),
   storedUpdatedAt: isoOf(decision.storedUpdateMs ?? null),
+  ...(decision.storedAnswer ? { storedAnswer: decision.storedAnswer } : {}),
+  storedListedAt: isoOf(decision.storedListedAtMs ?? null),
+  ...(decision.changedListingFields ? { changedListingFields: decision.changedListingFields } : {}),
   ...(decision.storedAgeSeconds === undefined ? {} : { storedAgeSeconds: decision.storedAgeSeconds }),
   ...(decision.delaySeconds === undefined ? {} : { delaySeconds: decision.delaySeconds }),
   storedVersionId: stored?.versionId,
@@ -1546,6 +1552,16 @@ interface CoalesceStep {
   /** Under "watch" and "on": the decision, whose reason the "Successfully processed bill" line carries. */
   decision?: CoalesceDecision;
 }
+
+/**
+ * Counts a covered or deferred listing: the metric once alone and once by StoredAnswer, whether the stored copy's bill
+ * answer was older than the listing's window (a deferral whose answer was older mostly comes back to a full fetch).
+ */
+const putCoalesceMetrics = (name: string, decision: CoalesceDecision): Promise<void> =>
+  putMetrics(METRIC_NAMESPACE, [
+    { name, value: 1 },
+    ...(decision.storedAnswer ? [{ name, value: 1, dimensions: { StoredAnswer: decision.storedAnswer } }] : []),
+  ]);
 
 /**
  * REL-57: decides whether a message is fetched now (coalesce.ts), and under "on" acts on a covered or deferred
@@ -1578,6 +1594,7 @@ const coalesceListing = async (message: {
   const stored = await readCoalesceCopy(guid);
   const decision = decideCoalesce({
     ...facts,
+    listingFields: { title: feedItem.title, description: feedItem.description, pubDate: feedItem.pubDate },
     deferred: marker !== null,
     windowStartMs: window.startMs,
     stored,
@@ -1595,7 +1612,7 @@ const coalesceListing = async (message: {
         : "The bill was fetched recently; the listing would be sent back (watch)",
       fields,
     );
-    await putMetric(METRIC_NAMESPACE, covered ? "RawBillListingWouldCover" : "RawBillListingWouldDefer", 1);
+    await putCoalesceMetrics(covered ? "RawBillListingWouldCover" : "RawBillListingWouldDefer", decision);
     return { decision };
   }
 
@@ -1603,7 +1620,7 @@ const coalesceListing = async (message: {
   if (covered && stored?.value) {
     const storedBill = stored.value;
     logger.info("Listing is covered by a later fetch of the bill; not fetched", fields);
-    await putMetric(METRIC_NAMESPACE, "RawBillListingCovered", 1);
+    await putCoalesceMetrics("RawBillListingCovered", decision);
     return {
       decision,
       done: {
@@ -1621,7 +1638,7 @@ const coalesceListing = async (message: {
   }
   await sendCoalescedListing(feedItem, decision.delaySeconds, correlationId);
   logger.info("The bill was fetched recently; the listing is sent back to be covered or fetched later", fields);
-  await putMetric(METRIC_NAMESPACE, "RawBillListingDeferred", 1);
+  await putCoalesceMetrics("RawBillListingDeferred", decision);
   return { decision, done: { ...done, needsVoteEnrichment: false, completeness: "none", coalesce: "deferred" } };
 };
 
@@ -1820,8 +1837,11 @@ const processRecord = async (record: SQSRecord, remainingMs?: () => number): Pro
             ...(refetch.changedPaths ? { refetchChangedPaths: refetch.changedPaths } : {}),
           }
         : {}),
-      // REL-57, FETCH_COALESCE_MODE "watch" and "on": why this listing was fetched (or, under "watch", would not be).
+      // REL-57, FETCH_COALESCE_MODE "watch" and "on": why this listing was fetched (or, under "watch", would not be),
+      // and over a poller copy why that copy did not cover it and whether its bill answer was older than the listing.
       ...(coalesce.decision ? { listingCoalesce: coalesce.decision.reason } : {}),
+      ...(coalesce.decision?.notCovered ? { listingNotCovered: coalesce.decision.notCovered } : {}),
+      ...(coalesce.decision?.storedAnswer ? { listingStoredAnswer: coalesce.decision.storedAnswer } : {}),
     });
 
     return {

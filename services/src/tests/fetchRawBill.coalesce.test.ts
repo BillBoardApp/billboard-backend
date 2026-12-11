@@ -9,7 +9,7 @@ import {
   MAX_COALESCE_SECONDS,
   messageFetchReason,
   parseFetchCoalesceMode,
-  storedFetchStart,
+  storedFetchStartMs,
   storedFetchTimeMs,
   type CoalesceInput,
 } from "../handlers/fetchRawBill/coalesce";
@@ -66,17 +66,18 @@ describe("coalesce: the rule", () => {
     }
   });
 
-  it("dates a stored copy's fetch by fetchStartedAt, else by its listing, and its age by fetchStartedAt, else fetchedAt", () => {
+  it("dates a stored copy's fetch by fetchStartedAt only (never its listing), and its age by fetchStartedAt, else fetchedAt", () => {
     const both = {
       metadata: { fetchStartedAt: "2026-12-10T13:10:46.000Z", listedAt: RUN_0, fetchedAt: "2026-12-10T13:10:54.000Z" },
     };
-    expect(storedFetchStart(both)).toEqual({ atMs: ms("2026-12-10T13:10:46.000Z"), source: "fetchStartedAt" });
+    expect(storedFetchStartMs(both)).toBe(ms("2026-12-10T13:10:46.000Z"));
     expect(storedFetchTimeMs(both)).toBe(ms("2026-12-10T13:10:46.000Z"));
+    // Stored before the field: its listedAt can be a later listing's than its fetch (REL-58 keeps the newer one).
     const before = { metadata: { listedAt: RUN_0, fetchedAt: "2026-12-10T13:10:54.000Z" } };
-    expect(storedFetchStart(before)).toEqual({ atMs: ms(RUN_0), source: "listedAt" });
+    expect(storedFetchStartMs(before)).toBeNull();
     expect(storedFetchTimeMs(before)).toBe(ms("2026-12-10T13:10:54.000Z"));
     for (const rawBill of [{ metadata: { fetchedAt: "2026-12-10" } }, { metadata: {} }, {}, null, undefined, "x"]) {
-      expect(storedFetchStart(rawBill)).toBeNull();
+      expect(storedFetchStartMs(rawBill)).toBeNull();
       expect(storedFetchTimeMs(rawBill)).toBeNull();
     }
   });
@@ -109,9 +110,11 @@ describe("decideCoalesce: the decision table", () => {
   const LISTED = ms(RUN_1);
   const NOW = ms("2026-12-10T13:15:46.000Z");
 
-  /** A stored raw bill with these metadata times and this bill answer update. */
+  /** The list row's fields of RUN_1's message, and of the stored copies unless a test says otherwise. */
+  const ROW = { title: "H.R. 77", description: "Passed the House.", pubDate: "2026-12-10T00:00:00.000Z" };
+  /** A stored raw bill with these metadata times (and row fields) and this bill answer update. */
   const copy = (metadata: Record<string, string>, updateDate: string | null = "2026-12-10T13:14:02Z") => ({
-    metadata: { guid: GUID, title: "H.R. 77", ...metadata },
+    metadata: { guid: GUID, ...ROW, ...metadata },
     content: {
       bill: { bill: updateDate === null ? { number: "77" } : { updateDate, updateDateIncludingText: updateDate } },
     },
@@ -132,6 +135,7 @@ describe("decideCoalesce: the decision table", () => {
     textRetryAttempt: 0,
     olderCopyRecheck: false,
     listedAtMs: LISTED,
+    listingFields: ROW,
     deferred: false,
     windowStartMs: ms(WINDOW_1),
     stored: pollerCopy({ fetchStartedAt: startedAt, fetchedAt: iso(ms(startedAt) + 8_000) }, updateDate),
@@ -145,8 +149,10 @@ describe("decideCoalesce: the decision table", () => {
       action: "covered",
       reason: "covered",
       storedFetchStartMs: ms("2026-12-10T13:15:16.702Z"),
-      storedFetchStartSource: "fetchStartedAt",
       storedUpdateMs: ms("2026-12-10T13:14:02Z"),
+      storedAnswer: "as_new_as_listing",
+      // RUN_0's message stored it (no listedAt): dated by its correlation id; its row is the same as RUN_1's.
+      storedListedAtMs: ms(RUN_0),
     });
     // Equal: the fetch may have read congress.gov before the row's time, so it is no cover. It is recent: deferred.
     expect(decideCoalesce(over(RUN_1))).toMatchObject({
@@ -195,6 +201,7 @@ describe("decideCoalesce: the decision table", () => {
       action: "defer",
       notCovered: "stored_copy_older_than_listing",
       storedUpdateMs: ms("2026-12-10T13:06:24Z"),
+      storedAnswer: "older_than_listing",
     });
     // On the window's edge it is not older.
     expect(decideCoalesce(over("2026-12-10T13:15:30.000Z", {}, "2026-12-10T13:08:16Z")).action).toBe("covered");
@@ -203,6 +210,18 @@ describe("decideCoalesce: the decision table", () => {
       action: "defer",
       notCovered: "stored_copy_older_than_listing",
       storedUpdateMs: null,
+      storedAnswer: "older_than_listing",
+    });
+    // A copy fetched before the listing says the same of its answer, for the watch metrics' StoredAnswer.
+    expect(decideCoalesce(over("2026-12-10T13:10:46.000Z", {}, "2026-12-10T13:06:24Z"))).toMatchObject({
+      action: "defer",
+      notCovered: "not_fetched_after_listing",
+      storedAnswer: "older_than_listing",
+    });
+    expect(decideCoalesce(over("2026-12-10T13:10:46.000Z"))).toMatchObject({
+      action: "defer",
+      notCovered: "not_fetched_after_listing",
+      storedAnswer: "as_new_as_listing",
     });
   });
 
@@ -212,8 +231,9 @@ describe("decideCoalesce: the decision table", () => {
       reason: "already_deferred",
       notCovered: "not_fetched_after_listing",
       storedFetchStartMs: ms("2026-12-10T13:10:46.000Z"),
-      storedFetchStartSource: "fetchStartedAt",
       storedUpdateMs: ms("2026-12-10T13:14:02Z"),
+      storedAnswer: "as_new_as_listing",
+      storedListedAtMs: ms(RUN_0),
       storedAgeSeconds: 300,
     });
     expect(
@@ -239,7 +259,7 @@ describe("decideCoalesce: the decision table", () => {
     expect(decideCoalesce(stored({ listedAt: RUN_0, fetchedAt: "2026-12-10T13:10:54.000Z" }))).toMatchObject({
       action: "defer",
       notCovered: "not_fetched_after_listing",
-      storedFetchStartSource: "listedAt",
+      storedFetchStartMs: null,
       storedAgeSeconds: 292,
       delaySeconds: 608,
     });
@@ -249,26 +269,85 @@ describe("decideCoalesce: the decision table", () => {
       notCovered: "not_fetched_after_listing",
       storedFetchStartMs: null,
       storedUpdateMs: ms("2026-12-10T13:14:02Z"),
+      storedAnswer: "as_new_as_listing",
+      storedListedAtMs: ms(RUN_0),
     });
   });
 
-  it("covers by metadata.listedAt only on a copy stored before fetchStartedAt, and only when strictly later", () => {
+  it("never covers by a copy stored before fetchStartedAt, whatever listing it keeps: it only defers", () => {
+    // An older message's fetch that started at 13:15:00, before RUN_1's listing, kept RUN_2's stored listing (REL-58):
+    // its listedAt is later than RUN_1, but what it read was not.
     const stored = (metadata: Record<string, string>) => ({
       ...over(RUN_0),
       stored: pollerCopy({ fetchedAt: "2026-12-10T13:20:54.000Z", ...metadata }),
       nowMs: ms("2026-12-10T13:21:00.000Z"),
     });
     expect(decideCoalesce(stored({ listedAt: RUN_2 }))).toMatchObject({
-      action: "covered",
-      storedFetchStartMs: ms(RUN_2),
-      storedFetchStartSource: "listedAt",
+      action: "defer",
+      notCovered: "not_fetched_after_listing",
+      storedFetchStartMs: null,
+      storedListedAtMs: ms(RUN_2),
+      delaySeconds: 894,
     });
-    expect(decideCoalesce(stored({ listedAt: RUN_1 }))).toMatchObject({ action: "defer" });
-    // The copy's own fetch time decides when it has one: it started before the listing, whatever listing it keeps.
     expect(decideCoalesce(stored({ listedAt: RUN_2, fetchStartedAt: "2026-12-10T13:15:00.000Z" }))).toMatchObject({
       action: "defer",
       notCovered: "not_fetched_after_listing",
-      storedFetchStartSource: "fetchStartedAt",
+      storedFetchStartMs: ms("2026-12-10T13:15:00.000Z"),
+    });
+    expect(decideCoalesce(stored({ listedAt: RUN_2, fetchStartedAt: "2026-12-10T13:20:46.000Z" })).action).toBe(
+      "covered",
+    );
+  });
+
+  describe("the list row's fields: a covered listing's own are never dropped", () => {
+    // A copy RUN_0's message stored from a fetch after RUN_1's listing (13:25:46, its answer as new as RUN_1's window),
+    // keeping `listedAt`'s row (its own, or a later stored one, REL-58); null: no listedAt.
+    const keeping = (listedAt: string | null, row: Record<string, string>) => ({
+      ...over("2026-12-10T13:25:46.000Z", { nowMs: ms("2026-12-10T13:25:56.000Z") }),
+      stored: {
+        value: copy({ ...row, ...(listedAt ? { listedAt } : {}), fetchStartedAt: "2026-12-10T13:25:46.000Z" }),
+        metadata: { "correlation-id": pollerId(RUN_0) },
+      },
+    });
+
+    it("an earlier listing's copy with another description does not cover: the listing is fetched, or deferred", () => {
+      // RUN_0's message came back with RUN_1's and was fetched first: its row is older than RUN_1's.
+      const older = keeping(RUN_0, { description: "Reported by committee." });
+      expect(decideCoalesce(older)).toMatchObject({
+        action: "defer",
+        notCovered: "stored_listing_older",
+        changedListingFields: ["description"],
+        storedListedAtMs: ms(RUN_0),
+        storedAnswer: "as_new_as_listing",
+      });
+      expect(decideCoalesce({ ...older, deferred: true })).toMatchObject({
+        action: "fetch",
+        reason: "already_deferred",
+        notCovered: "stored_listing_older",
+      });
+      expect(
+        decideCoalesce(keeping(RUN_0, { title: "H.R. 77 (renamed)", pubDate: "2026-12-09T00:00:00.000Z" })),
+      ).toMatchObject({ notCovered: "stored_listing_older", changedListingFields: ["title", "pubDate"] });
+    });
+
+    it("an earlier listing's copy with the same row covers: a fetch of this listing would store the same fields", () => {
+      expect(decideCoalesce({ ...keeping(RUN_0, {}), deferred: true })).toMatchObject({
+        action: "covered",
+        storedListedAtMs: ms(RUN_0),
+      });
+      // No listedAt (stored under FETCH_RETRY_BACKOFF off): dated by its correlation id's run start.
+      expect(decideCoalesce(keeping(null, { description: "Reported by committee." }))).toMatchObject({
+        action: "defer",
+        notCovered: "stored_listing_older",
+        storedListedAtMs: ms(RUN_0),
+      });
+      expect(decideCoalesce(keeping(null, {})).action).toBe("covered");
+    });
+
+    it("a copy that keeps this listing's row or a later one's covers, whatever its fields", () => {
+      // RUN_2's row is newer: a fetch of RUN_1's listing would have kept it (REL-58's keepNewerListing).
+      expect(decideCoalesce(keeping(RUN_2, { description: "Received in the Senate." })).action).toBe("covered");
+      expect(decideCoalesce(keeping(RUN_1, { description: "Received in the Senate." })).action).toBe("covered");
     });
   });
 
@@ -581,6 +660,15 @@ const metricValues = (name: string): number[] =>
       )
       .map((datum: { Value?: number }) => datum.Value),
   );
+/** The dimensions of each dimensioned datum of a metric (each one counts 1). */
+const metricDimensions = (name: string): Array<Record<string, string>> =>
+  mockCloudWatchSend.mock.calls.flatMap(([cmd]) =>
+    (cmd?.input?.MetricData ?? [])
+      .filter((datum: { MetricName?: string; Dimensions?: unknown[] }) => datum.MetricName === name && datum.Dimensions)
+      .map((datum: { Dimensions: Array<{ Name: string; Value: string }> }) =>
+        Object.fromEntries(datum.Dimensions.map((dimension) => [dimension.Name, dimension.Value])),
+      ),
+  );
 const allLines = (): LogLine[] => [...logLines(console.log), ...logLines(console.warn), ...logLines(console.error)];
 const linesWith = (message: string): LogLine[] => allLines().filter((line) => line.message === message);
 const coalesceLines = (): LogLine[] => allLines().filter((line) => line.event === "listing_coalesce");
@@ -645,6 +733,7 @@ describe('FETCH_COALESCE_MODE "on"', () => {
     expect(back.MessageAttributes?.correlationId?.StringValue).toBe(pollerId(RUN_1));
     expect(JSON.parse(back.MessageBody)).toEqual({ ...listingBody(RUN_1), coalesced: { attempt: 1 } });
     expect(metricValues("RawBillListingDeferred")).toEqual([1]);
+    expect(metricDimensions("RawBillListingDeferred")).toEqual([{ StoredAnswer: "as_new_as_listing" }]);
     expect(metricValues("CongressApiCallsCore")).toEqual([]);
     expect(linesWith(DEFERRED)).toEqual([
       expect.objectContaining({
@@ -657,8 +746,9 @@ describe('FETCH_COALESCE_MODE "on"', () => {
         windowFrom: WINDOW_1,
         windowFromSource: "message",
         storedFetchStartedAt: "2026-12-10T13:10:46.000Z",
-        storedFetchStartSource: "fetchStartedAt",
         storedUpdatedAt: "2026-12-10T13:09:00.000Z",
+        storedAnswer: "as_new_as_listing",
+        storedListedAt: RUN_0,
         storedAgeSeconds: 300,
         delaySeconds: 600,
         storedCorrelationId: pollerId(RUN_0),
@@ -740,6 +830,71 @@ describe('FETCH_COALESCE_MODE "on"', () => {
     expect(processedLine()).toMatchObject({ listingCoalesce: "already_deferred" });
     expect(metricValues("RawBillListingDeferred")).toEqual([]);
     expect(coalesceLines()).toEqual([]);
+  });
+
+  describe("two listings sent back from the same fetch come back together, in either order", () => {
+    // RUN_1 and RUN_2 both follow the 13:10:46 fetch, so both come back at 13:25:46 (600 s and 300 s); a standard
+    // queue hands them over in any order. congress.gov's answer moved at 13:19, so a fetch after it covers either
+    // listing's window: only the list row's fields can tell them apart.
+    const ROW_1 = { description: "Reported by the Committee on Rules." };
+    const ROW_2 = { description: "Passed the House by recorded vote." };
+
+    const comeBack = async (first: "RUN_1" | "RUN_2", row1: Record<string, string>, row2: Record<string, string>) => {
+      const handler = loadHandler("on");
+      congress.updateAt = (now) =>
+        now >= ms("2026-12-10T13:19:00Z") ? "2026-12-10T13:19:00Z" : "2026-12-10T13:09:00Z";
+      await listing(handler, RUN_0, "2026-12-10T13:10:46.000Z");
+      await listing(handler, RUN_1, "2026-12-10T13:15:46.000Z", row1);
+      await listing(handler, RUN_2, "2026-12-10T13:20:46.000Z", row2);
+      const back = sentBack();
+      expect(back.map((entry) => entry.DelaySeconds)).toEqual([600, 300]);
+      nextInvocation();
+      const [one, two] = first === "RUN_1" ? back : [back[1], back[0]];
+      for (const entry of [one, two]) {
+        jest.setSystemTime(Math.max(Date.now(), ms("2026-12-10T13:25:46.000Z")));
+        const correlationId = entry.MessageAttributes?.correlationId?.StringValue ?? null;
+        expect(
+          (await handler({ Records: [record(JSON.parse(entry.MessageBody), correlationId)] })).batchItemFailures,
+        ).toEqual([]);
+      }
+      return {
+        fetches: congress.requests.filter((request) => request.path === "/v3/bill/119/hr/77").length,
+        stored: storedDoc()?.metadata,
+      };
+    };
+
+    it("RUN_1 first: its fetch does not cover RUN_2, whose newer description is stored", async () => {
+      const { fetches, stored } = await comeBack("RUN_1", ROW_1, ROW_2);
+
+      expect(fetches).toBe(2);
+      expect(stored).toMatchObject({ description: ROW_2.description, listedAt: RUN_2 });
+      expect(metricValues("RawBillListingCovered")).toEqual([]);
+      expect(linesWith("Successfully processed bill").map((line) => line.listingNotCovered)).toEqual([
+        "not_fetched_after_listing",
+        "stored_listing_older",
+      ]);
+      expect(sentTo(DIFFER_QUEUE)).toHaveLength(2);
+    });
+
+    it("RUN_2 first: RUN_1 is covered by it, and RUN_2's description stays", async () => {
+      const { fetches, stored } = await comeBack("RUN_2", ROW_1, ROW_2);
+
+      expect(fetches).toBe(1);
+      expect(stored).toMatchObject({ description: ROW_2.description, listedAt: RUN_2 });
+      expect(linesWith(COVERED)).toEqual([
+        expect.objectContaining({ listedAt: RUN_1, storedListedAt: RUN_2, storedCorrelationId: pollerId(RUN_2) }),
+      ]);
+    });
+
+    it("RUN_1 first with the same row as RUN_2 (an overlap repeat): RUN_2 is still covered", async () => {
+      const { fetches, stored } = await comeBack("RUN_1", ROW_2, ROW_2);
+
+      expect(fetches).toBe(1);
+      expect(stored).toMatchObject({ description: ROW_2.description, listedAt: RUN_1 });
+      expect(linesWith(COVERED)).toEqual([
+        expect.objectContaining({ listedAt: RUN_2, storedListedAt: RUN_1, storedCorrelationId: pollerId(RUN_1) }),
+      ]);
+    });
   });
 
   it("fetches again over a copy this same message stored (a retry after a failed send)", async () => {
@@ -838,6 +993,7 @@ describe('FETCH_COALESCE_MODE "watch" (as shipped)', () => {
     expect(sentTo(DIFFER_QUEUE)).toHaveLength(1);
     expect(sentTo(UPDATED_QUEUE)).toEqual([]);
     expect(metricValues("RawBillListingWouldDefer")).toEqual([1]);
+    expect(metricDimensions("RawBillListingWouldDefer")).toEqual([{ StoredAnswer: "as_new_as_listing" }]);
     expect(metricValues("RawBillListingDeferred")).toEqual([]);
     expect(linesWith(WOULD_DEFER)).toEqual([
       expect.objectContaining({ fetchCoalesceMode: "watch", decision: "defer", delaySeconds: 600, listedAt: RUN_1 }),
@@ -852,6 +1008,7 @@ describe('FETCH_COALESCE_MODE "watch" (as shipped)', () => {
     expect(versions()).toBe(3);
     expect(sentTo(DIFFER_QUEUE)).toHaveLength(1);
     expect(metricValues("RawBillListingWouldCover")).toEqual([1]);
+    expect(metricDimensions("RawBillListingWouldCover")).toEqual([{ StoredAnswer: "as_new_as_listing" }]);
     expect(metricValues("RawBillListingCovered")).toEqual([]);
     expect(linesWith(WOULD_COVER)).toEqual([
       expect.objectContaining({
@@ -862,6 +1019,28 @@ describe('FETCH_COALESCE_MODE "watch" (as shipped)', () => {
       }),
     ]);
     expect(processedLine()).toMatchObject({ listingCoalesce: "covered" });
+  });
+
+  it("counts a would-be deferral whose stored answer is older than the listing apart (StoredAnswer)", async () => {
+    const handler = loadHandler("watch");
+    // congress.gov's answer moves about once an hour on a re-stamped bill: 13:06:24 is before RUN_1's window (13:08:16).
+    congress.updateAt = () => "2026-12-10T13:06:24Z";
+    await listing(handler, RUN_0, "2026-12-10T13:10:46.000Z");
+    nextInvocation();
+
+    await listing(handler, RUN_1, "2026-12-10T13:15:46.000Z");
+
+    expect(congress.requests).toHaveLength(8);
+    expect(metricValues("RawBillListingWouldDefer")).toEqual([1]);
+    expect(metricDimensions("RawBillListingWouldDefer")).toEqual([{ StoredAnswer: "older_than_listing" }]);
+    expect(linesWith(WOULD_DEFER)).toEqual([
+      expect.objectContaining({ storedAnswer: "older_than_listing", storedUpdatedAt: "2026-12-10T13:06:24.000Z" }),
+    ]);
+    expect(processedLine()).toMatchObject({
+      listingCoalesce: "recent_copy",
+      listingNotCovered: "not_fetched_after_listing",
+      listingStoredAnswer: "older_than_listing",
+    });
   });
 
   it("fetches a message sent back under on (after a rollback to watch)", async () => {
@@ -951,13 +1130,34 @@ describe('a hot bill listed every 5 or 10 minutes for 3 hours, under "on" (fake 
     seq: number;
   }
 
+  /** congress.gov's bill answer over the replay: its update time at a moment, given the listing runs. */
+  type AnswerModel = (listings: number[]) => (now: number) => string;
+
+  /** The answer moves a minute before each listing run: the best case, every later fetch covers. */
+  const everyStamp: AnswerModel = (listings) => (now) =>
+    iso(Math.max(...listings.map((at) => at - 60_000).filter((stamp) => stamp <= now)));
+
   /**
-   * Replays the poller's listings of one bill and every message FetchRawBill sends back to UpdatedBillsQueue, one
-   * message at a time in the order they become visible: a listing 30 s after its run (as the investigation's replay),
-   * a delayed message once its delay is over. congress.gov stamps the bill a minute before each listing run, and its
-   * bill answer shows the latest stamp. Returns the listings, the fetches (when each started) and the covered lines.
+   * As observed: the answer moves about once an hour while the bill is listed every 5 to 10 minutes (hres1692 on
+   * 2026-12-10: 13:08:21, 14:06:24, 15:06:26; the 16:06 stamp is assumed), so most listings' windows start after it.
    */
-  const replay = async (gapsMinutes: number[]) => {
+  const HOURLY_STAMPS = [
+    "2026-12-10T13:08:21Z",
+    "2026-12-10T14:06:24Z",
+    "2026-12-10T15:06:26Z",
+    "2026-12-10T16:06:26Z",
+  ];
+  const hourly: AnswerModel = () => (now) =>
+    HOURLY_STAMPS.filter((stamp) => ms(stamp) <= now).at(-1) ?? HOURLY_STAMPS[0];
+
+  /**
+   * Replays the poller's listings of one bill and every message FetchRawBill sends back to UpdatedBillsQueue (listings
+   * sent back, and older-copy re-checks), one message at a time in the order they become visible: a listing 30 s after
+   * its run (as the investigation's replay), a delayed message once its delay is over. Returns the listings, the full
+   * fetches (when each stored copy's fetch started: every fetch is stored under REFETCH_UNCHANGED_MODE watch), the
+   * covered and deferred lines and the "Successfully processed bill" lines.
+   */
+  const replay = async (gapsMinutes: number[], answer: AnswerModel) => {
     const handler = loadHandler("on");
     const start = ms(RUN_0);
     const end = start + 3 * 3600_000;
@@ -965,7 +1165,7 @@ describe('a hot bill listed every 5 or 10 minutes for 3 hours, under "on" (fake 
     for (let at = start, index = 0; at <= end; at += gapsMinutes[index % gapsMinutes.length] * 60_000, index += 1) {
       listings.push(at);
     }
-    congress.updateAt = (now) => iso(Math.max(...listings.map((at) => at - 60_000).filter((stamp) => stamp <= now)));
+    congress.updateAt = answer(listings);
 
     let seq = 0;
     const queue: Queued[] = listings.map((at) => ({
@@ -997,8 +1197,37 @@ describe('a hot bill listed every 5 or 10 minutes for 3 hours, under "on" (fake 
         }
       });
     }
-    const fetches = congress.requests.filter((request) => request.path === "/v3/bill/119/hr/77").map((r) => r.at);
-    return { listings, fetches, failures, covered: linesWith(COVERED), deferred: linesWith(DEFERRED) };
+    const fetches = fake
+      .contentVersions(RAW_KEY)
+      .map((version) =>
+        ms((JSON.parse(version.body) as { metadata: { fetchStartedAt: string } }).metadata.fetchStartedAt),
+      )
+      .sort((a, b) => a - b);
+    return {
+      listings,
+      fetches,
+      failures,
+      covered: linesWith(COVERED),
+      deferred: linesWith(DEFERRED),
+      processed: linesWith("Successfully processed bill"),
+    };
+  };
+
+  /** What holds whatever congress.gov's answer does: no listing is lost, and each ends once. */
+  const expectNothingLost = (outcome: Awaited<ReturnType<typeof replay>>) => {
+    const { listings, fetches, failures, covered, processed } = outcome;
+    expect(failures).toEqual([]);
+    // Every listing ends in a fetch that started after it, within 15 minutes and 30 s (its delay, at most).
+    for (const listedAt of listings) {
+      expect(fetches.some((startedAt) => startedAt > listedAt && startedAt <= listedAt + 930_000)).toBe(true);
+    }
+    // Each covered listing names a copy whose fetch started after it and whose answer was as new as its window.
+    for (const line of covered) {
+      expect(ms(String(line.storedFetchStartedAt))).toBeGreaterThan(ms(String(line.listedAt)));
+      expect(line.storedAnswer).toBe("as_new_as_listing");
+    }
+    // Each listing ended once: fetched, or covered (some after being sent back once).
+    expect(processed.length + covered.length).toBe(listings.length);
   };
 
   it.each([
@@ -1006,28 +1235,62 @@ describe('a hot bill listed every 5 or 10 minutes for 3 hours, under "on" (fake 
     ["every 10 minutes", [10]],
     ["5 and 10 minutes apart in turn, as hres1692 on 2026-12-10", [5, 10]],
   ])(
-    "%s: each listing is followed by a fetch that started after it, and fetches are 15 minutes apart",
+    "%s, the answer moving before every listing (the best case): fetches are 15 minutes apart",
     async (_name, gaps) => {
-      const { listings, fetches, failures, covered, deferred } = await replay(gaps);
+      const outcome = await replay(gaps, everyStamp);
+      const { listings, fetches, deferred } = outcome;
 
-      expect(failures).toEqual([]);
-      // Every listing ends in a fetch that started after it, within 15 minutes and 30 s (its delay, at most).
-      for (const listedAt of listings) {
-        expect(fetches.some((startedAt) => startedAt > listedAt && startedAt <= listedAt + 930_000)).toBe(true);
-      }
-      // Each covered listing names a copy whose fetch started after it.
-      for (const line of covered) {
-        expect(ms(String(line.storedFetchStartedAt))).toBeGreaterThan(ms(String(line.listedAt)));
-      }
+      expectNothingLost(outcome);
       // At most one fetch per 15 minutes.
       fetches.slice(1).forEach((startedAt, index) => {
         expect(startedAt - fetches[index]).toBeGreaterThanOrEqual(900_000);
       });
       expect(fetches.length).toBeLessThanOrEqual(13);
       expect(fetches.length).toBeLessThan(listings.length);
-      // Each listing ended once: fetched, or covered (some after being sent back once).
-      expect(linesWith("Successfully processed bill").length + covered.length).toBe(listings.length);
       expect(deferred.length).toBeLessThanOrEqual(listings.length);
+    },
+  );
+
+  // The saving "on" gives when the answer moves hourly, as observed. A listing whose stored answer is older than its
+  // window cannot be covered; sent back, it mostly meets an answer still older and is fetched in full, later.
+  it.each([
+    // 37 listings: 30 full fetches (today 37), and 35 listings delayed. Of the 34 deferred over an older answer, 28
+    // came back to a full fetch.
+    [
+      "every 5 minutes",
+      [5],
+      { listings: 37, fetches: 30, covered: 7, deferred: 35, deferredOlder: 34, deferredOlderFetched: 28 },
+    ],
+    [
+      "every 10 minutes",
+      [10],
+      { listings: 19, fetches: 16, covered: 3, deferred: 17, deferredOlder: 17, deferredOlderFetched: 14 },
+    ],
+    [
+      "5 and 10 minutes apart in turn",
+      [5, 10],
+      { listings: 25, fetches: 21, covered: 4, deferred: 22, deferredOlder: 21, deferredOlderFetched: 18 },
+    ],
+  ])(
+    "%s, the answer moving hourly (as observed): most deferred listings come back to a full fetch",
+    async (_name, gaps, expected) => {
+      const outcome = await replay(gaps, hourly);
+      const { listings, fetches, covered, deferred, processed } = outcome;
+
+      expectNothingLost(outcome);
+      // Each line carries its message's correlation id: one per listing.
+      const fetchedBack = new Set(
+        processed.filter((line) => line.listingCoalesce === "already_deferred").map((line) => line.correlationId),
+      );
+      const deferredOlder = deferred.filter((line) => line.storedAnswer === "older_than_listing");
+      expect({
+        listings: listings.length,
+        fetches: fetches.length,
+        covered: covered.length,
+        deferred: deferred.length,
+        deferredOlder: deferredOlder.length,
+        deferredOlderFetched: deferredOlder.filter((line) => fetchedBack.has(line.correlationId)).length,
+      }).toEqual(expected);
     },
   );
 });
