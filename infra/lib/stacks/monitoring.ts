@@ -1325,10 +1325,13 @@ export class MonitoringStack extends cdk.Stack {
       treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
     }));
 
-    // REL-58: FetchRawBill's retry ladder holds a bill about 6 hours of congress.gov failures before UpdatedBillsDLQ,
-    // and SQS leaves a message out of UpdatedBillsQueue's age once it has been received 3 times. When the poller sees
-    // the outage too, its lag alarm is the signal (RUNBOOK 6.2). This one is for what it does not see, in any 15
-    // minutes: a record failure that is not congress.gov's (Kind=other: S3, SQS, a code error, a 401 or 403, another
+    // REL-58: FetchRawBill's retry ladder holds a bill about 6 hours of congress.gov failures before UpdatedBillsDLQ.
+    // SQS restarts a failing message's age in UpdatedBillsQueue at its 4th and 7th receives, so a bill still failing
+    // about 80 minutes after its first receive keeps the queue's age over an hour and holds
+    // Billboard-SQS-UpdatedBillsQueue-OldestMessageAge in ALARM. That happened on 2026-12-05 (H.R. 8957, H.Res. 730),
+    // during a BillPollerLag ALARM: when the poller also reports the outage, that is expected, and its lag alarm is the
+    // signal (RUNBOOK 6.2). This one is for what the poller does not see, in any 15 minutes: a record failure that is
+    // not congress.gov's (Kind=other: S3, SQS, a code error, a 401 or 403, another
     // 4xx, a bill-endpoint 404 past its 38 minutes), which also retries after a minute and dead-letters in about 11;
     // or a bill failing on congress.gov for 30 minutes or more (FetchRawBillFailingSeconds, its 5th receive) while the
     // poller's runs met no outage (CongressApiUnavailable 0): trouble only FetchRawBill sees. In the 90 days to
