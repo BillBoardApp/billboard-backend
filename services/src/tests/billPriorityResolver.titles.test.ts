@@ -20,6 +20,13 @@ interface S3Command {
 const HAIKU_45_PROFILE_ARN =
   "arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.anthropic.claude-haiku-4-5-20251001-v1:0";
 
+/** The UTC date `days` days before now (YYYY-MM-DD). */
+const daysAgo = (days: number): string => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+/** A manifest row's dateBasis (shared/billVersionChange.ts formatDateBasis) with this status and latest action date. */
+const dateBasisOf = (status: string, latestActionDate: string): string =>
+  `d2|${status}|${latestActionDate}|0a1b2c3d|0123456789abcdef`;
+
 const originalEnv = { ...process.env };
 const mockDynamoSend = jest.fn();
 const mockBedrockSend = jest.fn();
@@ -137,6 +144,9 @@ const EXPULSION = resolution("Expelling Representative Morgan Lee from the Unite
 const EXPULSION_RULE = resolution(
   "Providing for consideration of the resolution (H. Res. 830) expelling Representative Morgan Lee from the United States House of Representatives.",
 );
+// How the 119th Congress words one: all five of its expulsion resolutions (H.Res. 439, 1166, 1172, 1193 and 1197) open
+// "Providing for the expulsion of Representative ...", none "Expelling".
+const EXPULSION_119TH = resolution("Providing for the expulsion of Representative Morgan Lee.");
 const COMMEMORATIVE = resolution(
   'Expressing support for the designation of October 2026 as "National Cybersecurity Awareness Month" to raise awareness of cybersecurity threats.',
 );
@@ -455,6 +465,9 @@ describe("headline matching and candidate types (REL-51)", () => {
     ["hres", "Expel Representative Morgan Lee", titlesFromRawBill(EXPULSION).officialTitle],
     ["H.Res.", "Expel a House member", "Expelling Representative Morgan Lee from the House of Representatives."],
     ["hres", "Expel a House member", "Expelling Morgan Lee from the House of Representatives."],
+    // The 119th Congress's form (2026-11-12: the project's 2026-10-29 answer covers it).
+    ["hres", "Expel Representative Morgan Lee", titlesFromRawBill(EXPULSION_119TH).officialTitle],
+    ["hres", "Censure Representative Alex Rivera", "Providing for the censure of Representative Alex Rivera."],
   ])("ranks a %s: %s", (billType, title, officialTitle) => {
     expect(candidateExclusion({ billType, title, officialTitle })).toBeNull();
   });
@@ -504,6 +517,25 @@ describe("headline matching and candidate types (REL-51)", () => {
     // The same for an expulsion: the rule for it, a motion to table it, condemning a member without expelling them,
     // and the sense of the House that a member should be expelled.
     ["hres", "Set House rules for the expulsion vote", titlesFromRawBill(EXPULSION_RULE).officialTitle, "resolution"],
+    // The rule for a 119th-form expulsion, and other "Providing for ..." measures, still open otherwise.
+    [
+      "hres",
+      "Set House rules for the expulsion vote",
+      "Providing for consideration of the resolution (H. Res. 1172) providing for the expulsion of Representative Morgan Lee.",
+      "resolution",
+    ],
+    [
+      "hres",
+      "Adopt an expulsion resolution without a separate vote",
+      "Providing for the adoption of the resolution (H. Res. 1172) providing for the expulsion of Representative Morgan Lee.",
+      "resolution",
+    ],
+    [
+      "hres",
+      "Pay for an expulsion inquiry",
+      "Providing for the expenses of an inquiry into the expulsion of Representative Morgan Lee.",
+      "resolution",
+    ],
     [
       "hres",
       "Table the expulsion of a member",
@@ -566,6 +598,15 @@ describe("headline matching and candidate types (REL-51)", () => {
     // An expulsion (project decision, 2026-10-29), with or without leading spaces.
     expect(isImpeachmentCensureOrExpulsion(titlesFromRawBill(EXPULSION).officialTitle)).toBe(true);
     expect(isImpeachmentCensureOrExpulsion("  Expelling Representative Morgan Lee from the House.")).toBe(true);
+    expect(isImpeachmentCensureOrExpulsion(titlesFromRawBill(EXPULSION_119TH).officialTitle)).toBe(true);
+    expect(isImpeachmentCensureOrExpulsion("providing for the expulsion of Representative Morgan Lee.")).toBe(true);
+    expect(isImpeachmentCensureOrExpulsion("Providing for the censure of Representative Alex Rivera.")).toBe(true);
+    expect(
+      isImpeachmentCensureOrExpulsion(
+        "Providing for consideration of the resolution (H. Res. 1172) providing for the expulsion of Representative Morgan Lee.",
+      ),
+    ).toBe(false);
+    expect(isImpeachmentCensureOrExpulsion("Providing for the expulsions process of the House.")).toBe(false);
     expect(isImpeachmentCensureOrExpulsion(titlesFromRawBill(RULE).officialTitle)).toBe(false);
     expect(isImpeachmentCensureOrExpulsion(titlesFromRawBill(EXPULSION_RULE).officialTitle)).toBe(false);
     expect(isImpeachmentCensureOrExpulsion("Condemning the House Democrats' impeachment of President Dana Hale.")).toBe(
@@ -585,6 +626,7 @@ describe("bill numbers across two Congresses (REL-46)", () => {
   const {
     matchHeadlines,
     newestCongressByNumber,
+    newestCongressByShortTitle,
     normalizeText,
   } = require("../handlers/billPriorityResolver/headlineMatching");
 
@@ -668,6 +710,55 @@ describe("bill numbers across two Congresses (REL-46)", () => {
     // Without the pool's numbers every number match counts, as before REL-46.
     expect(matchHeadlines(hr1Of119, headlines)).toEqual(byNumber);
   });
+
+  // A Congress may reuse a short title: the 120th's "SAVE Act" is not the 119th's.
+  const save119 = {
+    guid: "BILLS-119hr22",
+    congress: "119",
+    billType: "hr",
+    billNumber: "22",
+    title: "Requires proof of citizenship to register to vote",
+    shortTitles: ["SAVE Act", "Safeguard American Voter Eligibility Act"],
+  };
+  const save120 = {
+    guid: "BILLS-120hr41",
+    congress: "120",
+    billType: "hr",
+    billNumber: "41",
+    title: "Requires proof of citizenship to vote in federal elections",
+    shortTitles: ["SAVE Act"],
+  };
+  const byShortTitle = { explicitHeadlineMatches: 1, shortTitleMatches: 1, headlineOverlapCount: 0 };
+
+  it("counts a short title a newer Congress reuses for the newest Congress's bill only", () => {
+    const newestShortTitle = newestCongressByShortTitle([save119, save120]);
+    expect(newestShortTitle.get("save act")).toBe(120);
+    expect(newestShortTitle.get("safeguard american voter eligibility act")).toBe(119);
+
+    const headlines = [headline("House passes SAVE Act in first week of new Congress - AP News")];
+    expect(matchHeadlines(save120, headlines, new Map(), newestShortTitle)).toEqual(byShortTitle);
+    expect(matchHeadlines(save119, headlines, new Map(), newestShortTitle)).toEqual(none);
+    // A short title only the 119th's bill has still names it.
+    expect(
+      matchHeadlines(
+        save119,
+        [headline("Court weighs Safeguard American Voter Eligibility Act rules - Reuters")],
+        new Map(),
+        newestShortTitle,
+      ),
+    ).toEqual(byShortTitle);
+    // Without the pool's short titles every phrase counts, as before.
+    expect(matchHeadlines(save119, headlines)).toEqual(byShortTitle);
+  });
+
+  it("takes a phrase only for a bill whose Congress is known, and never drops one from a bill whose Congress is not", () => {
+    const unknown = { ...save119, guid: undefined, congress: "" };
+    expect(newestCongressByShortTitle([unknown]).size).toBe(0);
+    const newestShortTitle = newestCongressByShortTitle([unknown, save120]);
+    expect(matchHeadlines(unknown, [headline("House passes SAVE Act - AP News")], new Map(), newestShortTitle)).toEqual(
+      byShortTitle,
+    );
+  });
 });
 
 describe("billPriorityResolver with titles and new candidate types (REL-51)", () => {
@@ -709,7 +800,12 @@ describe("billPriorityResolver with titles and new candidate types (REL-51)", ()
     billNumber: string;
     title: string;
     raw: unknown;
+    /** The row's age (its updatedAt). */
     hours: number;
+    /** Days since Congress's latest action on the bill (its dateBasis); no dateBasis when not given. */
+    actionDays?: number;
+    /** The row's billStatus, and its dateBasis's; none (and "New") when not given. */
+    status?: string;
   }> = [
     {
       guid: "BILLS-119hr22ih",
@@ -718,6 +814,7 @@ describe("billPriorityResolver with titles and new candidate types (REL-51)", ()
       title: "Requires proof of citizenship to register to vote",
       raw: SAVE_ACT,
       hours: 30,
+      actionDays: 2,
     },
     {
       guid: "BILLS-119s1582",
@@ -726,6 +823,7 @@ describe("billPriorityResolver with titles and new candidate types (REL-51)", ()
       title: "Sets federal rules for stablecoin issuers",
       raw: GENIUS_ACT,
       hours: 50,
+      actionDays: 3,
     },
     {
       guid: "BILLS-119hjres150",
@@ -734,6 +832,7 @@ describe("billPriorityResolver with titles and new candidate types (REL-51)", ()
       title: "Extends government funding into December",
       raw: STOPGAP,
       hours: 6,
+      actionDays: 0,
     },
     {
       guid: "BILLS-119sjres88",
@@ -742,6 +841,7 @@ describe("billPriorityResolver with titles and new candidate types (REL-51)", ()
       title: "Overturns an Energy Department water heater rule",
       raw: WATER_HEATER_CRA,
       hours: 100,
+      actionDays: 5,
     },
     {
       guid: "BILLS-119hres820",
@@ -750,6 +850,7 @@ describe("billPriorityResolver with titles and new candidate types (REL-51)", ()
       title: "Impeach the Homeland Security Secretary",
       raw: IMPEACHMENT,
       hours: 20,
+      actionDays: 1,
     },
     {
       guid: "BILLS-119hres821",
@@ -758,6 +859,7 @@ describe("billPriorityResolver with titles and new candidate types (REL-51)", ()
       title: "Censure Representative Alex Rivera",
       raw: CENSURE,
       hours: 22,
+      actionDays: 1,
     },
     {
       guid: "BILLS-119hres822",
@@ -766,6 +868,7 @@ describe("billPriorityResolver with titles and new candidate types (REL-51)", ()
       title: "Support Cybersecurity Awareness Month",
       raw: COMMEMORATIVE,
       hours: 2,
+      actionDays: 0,
     },
     {
       guid: "BILLS-119hres823",
@@ -774,6 +877,7 @@ describe("billPriorityResolver with titles and new candidate types (REL-51)", ()
       title: "Set House rules for the impeachment debate",
       raw: RULE,
       hours: 3,
+      actionDays: 0,
     },
     {
       guid: "BILLS-119sres400",
@@ -782,6 +886,7 @@ describe("billPriorityResolver with titles and new candidate types (REL-51)", ()
       title: "Censure a senator",
       raw: resolution("A resolution censuring Senator Casey Morgan."),
       hours: 4,
+      actionDays: 0,
     },
   ];
   // An expulsion (project decision, 2026-10-29), the rule that would bring it to the floor and a Senate expulsion, which the test
@@ -794,6 +899,7 @@ describe("billPriorityResolver with titles and new candidate types (REL-51)", ()
       title: "Expel Representative Morgan Lee",
       raw: EXPULSION,
       hours: 8,
+      actionDays: 0,
     },
     {
       guid: "BILLS-119hres831",
@@ -802,6 +908,7 @@ describe("billPriorityResolver with titles and new candidate types (REL-51)", ()
       title: "Set House rules for the expulsion vote",
       raw: EXPULSION_RULE,
       hours: 9,
+      actionDays: 0,
     },
     {
       guid: "BILLS-119sres401",
@@ -810,6 +917,7 @@ describe("billPriorityResolver with titles and new candidate types (REL-51)", ()
       title: "Expel a senator",
       raw: resolution("A resolution expelling Senator Casey Morgan from the United States Senate."),
       hours: 10,
+      actionDays: 0,
     },
   ];
   const RAW_BY_KEY = new Map(
@@ -855,6 +963,10 @@ describe("billPriorityResolver with titles and new candidate types (REL-51)", ()
     cosponsors: { L: [] },
     // INT-11: the row's vote count is never read or sent.
     voteCount: { N: "41" },
+    ...(row.status ? { billStatus: { S: row.status } } : {}),
+    ...(row.actionDays === undefined
+      ? {}
+      : { dateBasis: { S: dateBasisOf(row.status ?? "New", daysAgo(row.actionDays)) } }),
   });
 
   const route = (options: { active?: Array<Record<string, unknown>>; rows?: typeof ROWS } = {}) =>
@@ -960,6 +1072,8 @@ describe("billPriorityResolver with titles and new candidate types (REL-51)", ()
       shortTitles: ["SAVE Act", "Safeguard American Voter Eligibility Act"],
       officialTitle: SAVE_ACT_OFFICIAL,
       billStatus: "",
+      // The activity rule only filters and ranks candidates: the model still gets Billboard's write time, never
+      // latestActionDate.
       updatedAt: expect.any(String),
       explicitHeadlineMatches: 1,
       headlineOverlapCount: 0,
@@ -999,7 +1113,9 @@ describe("billPriorityResolver with titles and new candidate types (REL-51)", ()
         windowBills: 8,
         pool: 8,
         titleLookups: { found: 8, missing: 0, failed: 0, skipped: 0, tooLarge: 0 },
-        excluded: { type: 0, ceremonial: 1, resolution: 1, noOfficialTitle: 0 },
+        excluded: { type: 0, ceremonial: 1, resolution: 1, noOfficialTitle: 0, inactive: 0 },
+        activity: { active: 6, passed: 0, unknown: 0, inactiveExcluded: 0, inactiveNamed: 0 },
+        sentLatestActionAge: { le10: 6, d11to60: 0, gt60: 0, unknown: 0 },
         candidatesSent: 6,
         candidateTypes: { hjres: 1, hr: 1, hres: 2, s: 1, sjres: 1 },
         withShortTitle: 3,
@@ -1071,7 +1187,7 @@ describe("billPriorityResolver with titles and new candidate types (REL-51)", ()
       expect.objectContaining({
         windowBills: 10,
         pool: 10,
-        excluded: { type: 0, ceremonial: 1, resolution: 2, noOfficialTitle: 0 },
+        excluded: { type: 0, ceremonial: 1, resolution: 2, noOfficialTitle: 0, inactive: 0 },
         candidatesSent: 7,
         candidateTypes: { hjres: 1, hr: 1, hres: 3, s: 1, sjres: 1 },
       }),
@@ -1277,6 +1393,361 @@ describe("billPriorityResolver with titles and new candidate types (REL-51)", ()
     });
   });
 
+  // REL-51, the activity rule: inside the window a bill is a candidate when Congress acted on it in the last 10 days,
+  // when it passed or became law with its latest action in the last 60, or when a headline names it.
+  describe("the activity rule (REL-51)", () => {
+    const keysRead = () => mockS3Send.mock.calls.map(([command]) => (command as S3Command).input.Key);
+    const rawKey = (guid: string) => `raw-bills/${guid}.json`;
+
+    it("reads the titles of named bills first, then of the bills the rule keeps, then of the rest by overlap", async () => {
+      useEnv({ MAX_TITLE_LOOKUPS: "4", TITLE_LOOKUP_CONCURRENCY: "1" });
+      feedWith([
+        "Senate takes up H.R. 700 on rural broadband grants - AP News",
+        "Wildfire smoke rules for schools stall in committee - Reuters",
+      ]);
+      route({
+        rows: [
+          // Named by number, though Congress last acted on it 200 days ago.
+          {
+            guid: "BILLS-119hr700",
+            billType: "hr",
+            billNumber: "700",
+            title: "Expands rural broadband grants",
+            raw: undefined,
+            hours: 30,
+            actionDays: 200,
+          },
+          {
+            guid: "BILLS-119hr701",
+            billType: "hr",
+            billNumber: "701",
+            title: "Renames a post office in Ohio",
+            raw: undefined,
+            hours: 40,
+            actionDays: 3,
+          },
+          // No dateBasis: the day of its row stands in (today, so 40 against hr701's 28).
+          {
+            guid: "BILLS-119hr702",
+            billType: "hr",
+            billNumber: "702",
+            title: "Extends a pilot program for veterans",
+            raw: undefined,
+            hours: 1,
+          },
+          // Re-dated an hour ago, last acted on 400 days ago, and shares words with a headline.
+          {
+            guid: "BILLS-119hr703",
+            billType: "hr",
+            billNumber: "703",
+            title: "Sets wildfire smoke rules for schools",
+            raw: undefined,
+            hours: 1,
+            actionDays: 400,
+          },
+          {
+            guid: "BILLS-119hr704",
+            billType: "hr",
+            billNumber: "704",
+            title: "Studies coastal erosion",
+            raw: undefined,
+            hours: 1,
+            actionDays: 90,
+          },
+        ],
+      });
+      modelReturns([]);
+
+      await expect(loadHandler()()).resolves.toMatchObject({ modelAnswer: "ok", candidateBills: 3 });
+
+      expect(keysRead()).toEqual([
+        rawKey("BILLS-119hr700"),
+        rawKey("BILLS-119hr702"),
+        rawKey("BILLS-119hr701"),
+        rawKey("BILLS-119hr703"),
+      ]);
+      expect(candidatesSent().map((candidate) => candidate.guid)).toEqual([
+        "BILLS-119hr700",
+        "BILLS-119hr701",
+        "BILLS-119hr702",
+      ]);
+      expect(sent("BILLS-119hr700")).toMatchObject({ explicitHeadlineMatches: 1 });
+      // The rule filters candidates only: the model is never sent latestActionDate.
+      expect(sent("BILLS-119hr700")).not.toHaveProperty("latestActionDate");
+      expect(eventLine("priority_candidates")).toEqual(
+        expect.objectContaining({
+          windowBills: 5,
+          pool: 5,
+          titleLookups: { found: 0, missing: 4, failed: 0, skipped: 1, tooLarge: 0 },
+          excluded: { type: 0, ceremonial: 0, resolution: 0, noOfficialTitle: 0, inactive: 2 },
+          activity: { active: 1, passed: 0, unknown: 1, inactiveExcluded: 2, inactiveNamed: 1 },
+          sentLatestActionAge: { le10: 1, d11to60: 0, gt60: 1, unknown: 1 },
+          candidatesSent: 3,
+        }),
+      );
+    });
+
+    it("keeps a bill Congress has not acted on lately when a headline names it by a short title", async () => {
+      route({
+        rows: [
+          { ...ROWS[0], status: "Passed", actionDays: 300 },
+          { ...ROWS[1], actionDays: 300 },
+        ],
+      });
+      modelReturns([{ guid: "BILLS-119hr22", score: 90 }]);
+
+      await expect(loadHandler()()).resolves.toMatchObject({ activated: 1 });
+
+      // The SAVE Act is named; the GENIUS Act is named too ("Senate passes GENIUS Act ...").
+      expect(sent("BILLS-119hr22")).toMatchObject({ explicitHeadlineMatches: 1 });
+      expect(sent("BILLS-119s1582")).toMatchObject({ explicitHeadlineMatches: 1 });
+      expect(eventLine("priority_candidates")).toMatchObject({
+        activity: { active: 0, passed: 0, unknown: 0, inactiveExcluded: 0, inactiveNamed: 2 },
+        sentLatestActionAge: { le10: 0, d11to60: 0, gt60: 2, unknown: 0 },
+      });
+      // The record keeps the latest action, so the bill is still judged by it once its row leaves the window.
+      const put = mockDynamoSend.mock.calls
+        .map(([command]) => command.input)
+        .find((input) => input?.TableName === "BillPriority" && input?.Item?.guid?.S === "BILLS-119hr22");
+      expect(put.Item.latestActionDate).toEqual({ S: daysAgo(300) });
+    });
+
+    // The REL-56 backfill and the poller's catch-up re-date old bills to the hour they are refetched. The rows below are
+    // 3,000 such bills, written minutes ago, whose latest actions are 61 to 600 days old.
+    it("leaves the bills sent and the titles read first unchanged when a backfill floods the window", async () => {
+      const flood: typeof ROWS = Array.from({ length: 3000 }, (_, index) => ({
+        guid: `BILLS-119hr${5000 + index}`,
+        billType: "hr",
+        billNumber: String(5000 + index),
+        title: `Names a federal building in Springfield ${index}`,
+        raw: undefined,
+        hours: 0.1,
+        actionDays: 61 + (index % 540),
+        status: ["New", "Updated", "Passed", "Finalized"][index % 4],
+      }));
+      route({ rows: [...ROWS, ...flood] });
+      modelReturns([]);
+
+      await expect(loadHandler()()).resolves.toMatchObject({ modelAnswer: "ok", candidateBills: 6 });
+
+      // As in the first test, without the flood.
+      expect(candidatesSent().map((candidate) => candidate.guid)).toEqual([
+        "BILLS-119hjres150",
+        "BILLS-119hr22",
+        "BILLS-119hres820",
+        "BILLS-119hres821",
+        "BILLS-119s1582",
+        "BILLS-119sjres88",
+      ]);
+      expect(new Set(keysRead().slice(0, 8))).toEqual(
+        new Set([
+          "raw-bills/BILLS-119hjres150.json",
+          "raw-bills/BILLS-119hr22.json",
+          "raw-bills/BILLS-119hres820.json",
+          "raw-bills/BILLS-119hres821.json",
+          "raw-bills/BILLS-119hres822.json",
+          "raw-bills/BILLS-119hres823.json",
+          "raw-bills/BILLS-119s1582.json",
+          "raw-bills/BILLS-119sjres88.json",
+        ]),
+      );
+      expect(keysRead()).toHaveLength(200);
+      expect(eventLine("priority_candidates")).toEqual(
+        expect.objectContaining({
+          windowBills: 3008,
+          pool: 3008,
+          titleLookups: { found: 8, missing: 192, failed: 0, skipped: 2808, tooLarge: 0 },
+          excluded: { type: 0, ceremonial: 1, resolution: 1, noOfficialTitle: 0, inactive: 3000 },
+          activity: { active: 6, passed: 0, unknown: 0, inactiveExcluded: 3000, inactiveNamed: 0 },
+          sentLatestActionAge: { le10: 6, d11to60: 0, gt60: 0, unknown: 0 },
+        }),
+      );
+    });
+
+    // An inactive H.Res. is read last (tier 2), so in a full window it is often not read at all. Counting it as
+    // noOfficialTitle would bury the H.Res. the rule keeps whose title could not be read.
+    it("counts an H.Res. the rule leaves out as inactive, read or not, and one it keeps without a title as noOfficialTitle", async () => {
+      useEnv({ MAX_TITLE_LOOKUPS: "3", TITLE_LOOKUP_CONCURRENCY: "1" });
+      feedWith(["House to vote on H.Res. 903 on Friday - AP News"]);
+      const hres = (billNumber: string, actionDays: number): (typeof ROWS)[number] => ({
+        guid: `BILLS-119hres${billNumber}`,
+        billType: "hres",
+        billNumber,
+        title: `Impeach a federal judge ${billNumber}`,
+        raw: undefined,
+        hours: 2,
+        actionDays,
+      });
+      route({
+        rows: [
+          {
+            guid: "BILLS-119hr7000",
+            billType: "hr",
+            billNumber: "7000",
+            title: "Funds rural broadband",
+            raw: undefined,
+            hours: 5,
+            actionDays: 1,
+          },
+          hres("900", 300),
+          hres("901", 300),
+          hres("902", 1),
+          hres("903", 300),
+        ],
+      });
+      modelReturns([]);
+
+      await expect(loadHandler()()).resolves.toMatchObject({ modelAnswer: "ok", candidateBills: 1 });
+
+      // The named H.Res. 903 first, then the active bills; H.Res. 900 and 901 are past the cap.
+      expect(keysRead()).toEqual([rawKey("BILLS-119hres903"), rawKey("BILLS-119hres902"), rawKey("BILLS-119hr7000")]);
+      expect(candidatesSent().map((candidate) => candidate.guid)).toEqual(["BILLS-119hr7000"]);
+      expect(eventLine("priority_candidates")).toEqual(
+        expect.objectContaining({
+          titleLookups: { found: 0, missing: 3, failed: 0, skipped: 2, tooLarge: 0 },
+          excluded: { type: 0, ceremonial: 0, resolution: 0, noOfficialTitle: 2, inactive: 2 },
+          activity: { active: 1, passed: 0, unknown: 0, inactiveExcluded: 2, inactiveNamed: 0 },
+        }),
+      );
+    });
+
+    // REL-46 with the rule, on 2027-01-08: the 119th's H.R. 1 became law on 2025-07-04 and Billboard re-dated its row
+    // the day before; the 120th's H.R. 1 was introduced on 2027-01-06. The 120th reuses the 119th's "SAVE Act".
+    describe("in January 2027", () => {
+      const JANUARY: typeof ROWS = [
+        {
+          guid: "BILLS-119hr1",
+          congress: "119",
+          billType: "hr",
+          billNumber: "1",
+          title: "Cuts taxes and changes Medicaid and SNAP",
+          raw: undefined,
+          hours: 30,
+          status: "Finalized",
+        },
+        {
+          guid: "BILLS-120hr1ih",
+          congress: "120",
+          billType: "hr",
+          billNumber: "1",
+          title: "Sets new rules for federal elections",
+          raw: undefined,
+          hours: 26,
+          status: "New",
+        },
+        { ...ROWS[0], status: "Passed" },
+        {
+          guid: "BILLS-120hr41",
+          congress: "120",
+          billType: "hr",
+          billNumber: "41",
+          title: "Requires proof of citizenship to vote in federal elections",
+          raw: rawBill({
+            displayTitle: "SAVE Act",
+            titles: [
+              { title: "SAVE Act", titleType: "Short Titles as Introduced" },
+              {
+                title: "To require proof of United States citizenship to vote in elections for Federal office.",
+                titleType: "Official Title as Introduced",
+              },
+            ],
+          }),
+          hours: 20,
+          status: "New",
+        },
+      ];
+      const ACTION_DATES: Record<string, string> = {
+        "BILLS-119hr1": "2025-07-04",
+        "BILLS-120hr1ih": "2027-01-06",
+        "BILLS-119hr22ih": "2025-04-10",
+        "BILLS-120hr41": "2027-01-06",
+      };
+
+      beforeEach(() => {
+        // Only the date is fixed: the reads' timers run as usual.
+        jest.useFakeTimers({
+          now: new Date("2027-01-08T15:00:00.000Z"),
+          doNotFake: [
+            "hrtime",
+            "nextTick",
+            "performance",
+            "queueMicrotask",
+            "requestAnimationFrame",
+            "cancelAnimationFrame",
+            "requestIdleCallback",
+            "cancelIdleCallback",
+            "setImmediate",
+            "clearImmediate",
+            "setInterval",
+            "clearInterval",
+            "setTimeout",
+            "clearTimeout",
+          ],
+        });
+        // The dates are fixed, so each row's dateBasis is written here rather than from actionDays.
+        mockDynamoSend.mockImplementation(async (command: DynamoCommand) => {
+          const input = command.input ?? {};
+          if (input.IndexName === "PriorityStatusIndex") return { Items: [] };
+          if (input?.Key?.pk?.S === "BILL_COMPANION_GROUPS") return {};
+          if (input.TableName === "BillsManifest") {
+            return {
+              Items: JANUARY.map((row) => ({
+                ...manifestItem(row),
+                dateBasis: { S: dateBasisOf(row.status ?? "New", ACTION_DATES[row.guid]) },
+              })),
+            };
+          }
+          if (input.TableName === "BillPriority" && input.Item) return {};
+          throw new Error(`Unexpected DynamoDB request: ${JSON.stringify(input)}`);
+        });
+        s3Serves({
+          "raw-bills/BILLS-119hr1.json": () => ({
+            Body: bodyWithTransformToString(
+              rawBill({
+                displayTitle: "One Big Beautiful Bill Act",
+                titles: [{ title: "One Big Beautiful Bill Act", titleType: "Short Titles as Enacted" }],
+              }),
+            ),
+          }),
+          "raw-bills/BILLS-120hr41.json": () => ({ Body: bodyWithTransformToString(JANUARY[3].raw) }),
+        });
+      });
+
+      afterEach(() => {
+        jest.useRealTimers();
+      });
+
+      it("gives 'H.R. 1' to the 120th's bill only, and leaves the 119th's out as inactive", async () => {
+        feedWith(["House passes H.R. 1 on a party-line vote - AP News"]);
+        modelReturns([]);
+
+        await loadHandler()();
+
+        expect(sent("BILLS-120hr1")).toMatchObject({ congress: "120", explicitHeadlineMatches: 1 });
+        expect(sent("BILLS-119hr1")).toBeUndefined();
+        expect(sent("BILLS-119hr22")).toBeUndefined();
+        expect(eventLine("priority_candidates")).toMatchObject({
+          excluded: { inactive: 2 },
+          activity: { active: 2, passed: 0, unknown: 0, inactiveExcluded: 2, inactiveNamed: 0 },
+        });
+      });
+
+      it("gives 'SAVE Act' to the 120th's bill only, and leaves the 119th's out as inactive", async () => {
+        feedWith(["House passes SAVE Act in first week of new Congress - AP News"]);
+        modelReturns([]);
+
+        await loadHandler()();
+
+        expect(sent("BILLS-120hr41")).toMatchObject({ shortTitles: ["SAVE Act"], explicitHeadlineMatches: 1 });
+        expect(sent("BILLS-119hr22")).toBeUndefined();
+        expect(eventLine("priority_candidates")).toMatchObject({
+          namedByShortTitle: 1,
+          activity: { active: 2, passed: 0, unknown: 0, inactiveExcluded: 2, inactiveNamed: 0 },
+        });
+      });
+    });
+  });
+
   describe("raw bill reads: time, concurrency and size (REL-51: Bedrock's time and the function's memory)", () => {
     const keyOf = (command: S3Command): string => command.input.Key!;
     const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -1478,6 +1949,45 @@ describe("billPriorityResolver request size (REL-51: Bedrock cost)", () => {
     expect(payload.candidates[1]).not.toHaveProperty("officialTitle");
   });
 
+  // REL-51, the activity rule, approved 2026-12-11 as a candidate filter only: the resolver filters and ranks by
+  // Congress's latest action, but what the model sees is unchanged. Sending latestActionDate in place of updatedAt
+  // lowered a right pick's score under the 75 floor in the replay of 2026-11-12.
+  it("sends Billboard's write time as before, and never the latest action date", () => {
+    const payload = buildPriorityPayload({
+      headlines: [],
+      candidates: [
+        {
+          guid: "BILLS-119hres1177",
+          billType: "hres",
+          title: "A",
+          billStatus: "New",
+          updatedAt: "2026-11-11T09:20:00.000Z",
+          latestActionDate: "2026-04-15",
+        },
+        { guid: "BILLS-119hr23", billType: "hr", title: "B", updatedAt: "2026-11-11T09:20:00.000Z" },
+      ],
+      maxResults: 8,
+    });
+    // Sorted by guid (LLM-08): H.R. 23 first.
+    expect(payload.candidates[1]).toEqual({
+      guid: "BILLS-119hres1177",
+      congress: "",
+      billType: "hres",
+      billNumber: "",
+      title: "A",
+      billStatus: "New",
+      updatedAt: "2026-11-11T09:20:00.000Z",
+      explicitHeadlineMatches: 0,
+      headlineOverlapCount: 0,
+    });
+    expect(payload.candidates[0]).toMatchObject({ updatedAt: "2026-11-11T09:20:00.000Z" });
+    expect(payload.candidates[0]).not.toHaveProperty("latestActionDate");
+  });
+
+  it("does not tell the model about the latest action date", () => {
+    expect(getSystemPrompt()).not.toContain("latestActionDate");
+  });
+
   it("tells the model what the titles and the counts are", () => {
     const prompt: string = getSystemPrompt();
     expect(prompt).toContain("shortTitles: the short titles Congress gave it");
@@ -1504,6 +2014,7 @@ describe("billPriorityResolver request size (REL-51: Bedrock cost)", () => {
       officialTitle: longText(OFFICIAL_TITLE_MAX_CHARS),
       billStatus: "Updated",
       updatedAt: "2026-10-28T14:03:11.123Z",
+      latestActionDate: "2026-10-27",
       explicitHeadlineMatches: 12,
       headlineOverlapCount: 30,
     }));

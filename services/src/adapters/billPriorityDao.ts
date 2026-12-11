@@ -82,6 +82,7 @@ export class BillPriorityDao {
       title: attributeValueToString(item.title),
       billStatus: attributeValueToString(item.billStatus) as BillPriorityRecord["billStatus"],
       updatedAt: attributeValueToString(item.updatedAt),
+      latestActionDate: attributeValueToString(item.latestActionDate),
       priorityRank: attributeValueToNumber(item.priorityRank),
       priorityScore: attributeValueToNumber(item.priorityScore),
       priorityConfidence: attributeValueToNumber(item.priorityConfidence),
@@ -121,6 +122,7 @@ export class BillPriorityDao {
     maybeString("title");
     maybeString("billStatus");
     maybeString("updatedAt");
+    maybeString("latestActionDate");
     maybeString("priorityReason");
     maybeString("priorityExpiresAt");
     maybeString("prioritySortKey", this.getPrioritySortKeyAttribute());

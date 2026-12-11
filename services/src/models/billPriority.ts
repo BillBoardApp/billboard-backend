@@ -21,6 +21,13 @@ export interface BillPriorityRecord extends BillPriorityMetadata {
   title?: string;
   billStatus?: BillStatusValue;
   updatedAt?: string;
+  /**
+   * REL-51 (the activity rule): Congress's latest action on the bill (YYYY-MM-DD) when the resolver picked it, so a
+   * record whose bill has left the 7-day window is still judged by it. Never served: the API merges only isPriority,
+   * priorityRank, priorityReason and priorityExpiresAt. A record written before the rule has none, and once its row has
+   * left the window its bill counts as inactive (billPriorityResolver/activity.ts).
+   */
+  latestActionDate?: string;
   priorityScore?: number;
   priorityConfidence?: number;
   priorityUpdatedAt: string;

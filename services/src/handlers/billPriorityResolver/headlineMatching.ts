@@ -11,7 +11,8 @@ import { isCommemorativeResolution } from "../../shared/commemorativeResolutions
  *
  * A headline names a bill by its number ("H.J.Res. 106") or by one of its short titles ("SAVE Act"); either counts as
  * an explicit match, which guarantees the bill a place among the candidates. A number counts only for the newest
- * Congress's bill of that type and number in the pool (REL-46: in January, "H.R. 1" is the 120th's). A headline that
+ * Congress's bill of that type and number in the pool (REL-46: in January, "H.R. 1" is the 120th's), and a short title
+ * only for the newest Congress's bill that has it (a short title reused in the 120th is the 120th's). A headline that
  * names neither but shares at least two distinctive words with one of the bill's titles (Billboard's headline, a short
  * title or the official title) counts as an overlap. A title with fewer than two distinctive words ("SECURE Act")
  * never overlaps: one common word ("secure votes") says nothing. Both counts are only hints for the model, which reads
@@ -33,18 +34,20 @@ export const candidateTypeOf = (billType: unknown): CandidateBillType | null => 
 // The project's patterns (2026-10-28 and 2026-10-29), anchored at the start of the official title, where Congress names
 // what the measure does: "Impeaching Donald John Trump, President of the United States, for high crimes and
 // misdemeanors.", "Censuring Representative ...", "Condemning and censuring Representative ...", "Expelling
-// Representative George Santos from the United States House of Representatives.", and an impeachment inquiry
-// ("Authorizing and directing the Committee on the Judiciary to investigate whether sufficient grounds exist for the
-// House of Representatives to impeach ...", "Directing certain committees to continue their ... inquiry into whether
-// sufficient grounds exist ... to impeach ..."). A measure that only names one opens otherwise and is not one: a rule
-// that brings it to the floor ("Providing for consideration of the resolution (H. Res. 939) impeaching ...",
+// Representative George Santos from the United States House of Representatives.", "Providing for the expulsion of
+// Representative ..." (the form of all five expulsion resolutions of the 119th Congress, H.Res. 439, 1166, 1172, 1193
+// and 1197, none of which opens "Expelling"), "Providing for the censure of Representative ...", and an impeachment
+// inquiry ("Authorizing and directing the Committee on the Judiciary to investigate whether sufficient grounds exist
+// for the House of Representatives to impeach ...", "Directing certain committees to continue their ... inquiry into
+// whether sufficient grounds exist ... to impeach ..."). A measure that only names one opens otherwise and is not one:
+// a rule that brings it to the floor ("Providing for consideration of the resolution (H. Res. 939) impeaching ...",
 // "Providing for the adoption of ..."), a motion to table it ("Laying on the table ..."), or a resolution about it
 // ("Condemning the impeachment of ...", "Condemning Representative ... and calling for his expulsion", "Expressing the
 // sense of the House that the impeachment inquiry ...", "... that Representative ... should be expelled").
-// Not covered, and raised on the REL-51 PR: a censure or expulsion the Ethics Committee reports itself is
-// titled "In the Matter of ..." (H.Res. 495 of the 107th Congress expelled James A. Traficant, Jr.), as a reprimand is.
+// Left out by project decision (2026-11-12): a censure or expulsion the Ethics Committee reports itself is titled "In
+// the Matter of ..." (H.Res. 495 of the 107th Congress expelled James A. Traficant, Jr.), as a reprimand is.
 const IMPEACH_CENSURE_OR_EXPEL_RE =
-  /^(?:impeaching\b|censuring\b|expelling\b|condemning\b.*?\band censur(?:e|es|ed|ing)\b|(?:authorizing|directing)\b.*?\b(?:investigate|inquiry into) whether\b.*?\bimpeach)/i;
+  /^(?:impeaching\b|censuring\b|expelling\b|providing for the (?:expulsion|censure) of\b|condemning\b.*?\band censur(?:e|es|ed|ing)\b|(?:authorizing|directing)\b.*?\b(?:investigate|inquiry into) whether\b.*?\bimpeach)/i;
 
 /** True when the official title is that of a measure that impeaches, censures or expels someone. */
 export const isImpeachmentCensureOrExpulsion = (officialTitle: string): boolean =>
@@ -52,9 +55,11 @@ export const isImpeachmentCensureOrExpulsion = (officialTitle: string): boolean 
 
 /**
  * Why a bill is not a candidate; null when it is one. `noOfficialTitle`: an H.Res. whose official title is unknown
- * (its raw bill was not read, or holds none), so whether it impeaches, censures or expels cannot be told.
+ * (its raw bill was not read, or holds none), so whether it impeaches, censures or expels cannot be told. `inactive`
+ * (the activity rule, activity.ts): Congress has not acted on it lately and no headline names it; the handler decides
+ * it, after the others except `noOfficialTitle` (an H.Res. the rule leaves out counts as `inactive`, read or not).
  */
-export type CandidateExclusion = "type" | "ceremonial" | "resolution" | "noOfficialTitle";
+export type CandidateExclusion = "type" | "ceremonial" | "resolution" | "noOfficialTitle" | "inactive";
 
 /**
  * Whether the resolver may rank the bill. `title` is Billboard's headline; `officialTitle` Congress's, when known.
@@ -361,6 +366,24 @@ export const newestCongressByNumber = (bills: readonly MatchableBill[]): Map<str
   return newest;
 };
 
+/**
+ * REL-46: the newest Congress that gives each short-title phrase (shortTitlePhrases) to a bill in the pool. A Congress
+ * may reuse a short title ("SAVE Act"), so from 2027-01-03 the pool can hold a 119th bill and a 120th bill that a
+ * headline names alike; matchHeadlines then counts the phrase for the newest only. Only bills whose titles were read
+ * carry short titles, so a newer bill whose raw bill was not read takes no phrase from an older one.
+ */
+export const newestCongressByShortTitle = (bills: readonly MatchableBill[]): Map<string, number> => {
+  const newest = new Map<string, number>();
+  for (const bill of bills) {
+    const congress = congressOf(bill);
+    if (congress === null) continue;
+    for (const phrase of (bill.shortTitles ?? []).flatMap(shortTitlePhrases)) {
+      if (congress > (newest.get(phrase) ?? 0)) newest.set(phrase, congress);
+    }
+  }
+  return newest;
+};
+
 export interface HeadlineMatches {
   /** Headlines that name the bill, by number or by a short title. */
   explicitHeadlineMatches: number;
@@ -373,18 +396,22 @@ export interface HeadlineMatches {
 /**
  * Counts the headlines that name the bill, and the others that share words with one of its titles. With the pool's
  * newestCongressByNumber, a number that a newer Congress's bill of the same type also has is not counted for this
- * bill (REL-46); its titles still are.
+ * bill (REL-46); with its newestCongressByShortTitle, neither is a short-title phrase a newer Congress's bill also has.
+ * Its words still overlap.
  */
 export const matchHeadlines = (
   bill: MatchableBill,
   headlines: readonly MatchableHeadline[],
   newestCongress: ReadonlyMap<string, number> = new Map(),
+  newestShortTitleCongress: ReadonlyMap<string, number> = new Map(),
 ): HeadlineMatches => {
   const reference = numberReferenceOf(bill);
   const congress = congressOf(bill);
   const newerBillHasNumber = reference !== null && congress !== null && (newestCongress.get(reference) ?? 0) > congress;
   const ownReference = newerBillHasNumber ? null : reference;
-  const phrases = (bill.shortTitles ?? []).flatMap(shortTitlePhrases);
+  const phrases = (bill.shortTitles ?? [])
+    .flatMap(shortTitlePhrases)
+    .filter((phrase) => congress === null || (newestShortTitleCongress.get(phrase) ?? 0) <= congress);
   // A one-word short title ("SECURE Act") is matched by its phrase only; it never overlaps.
   const titleStems = [
     ...[bill.title, ...(bill.shortTitles ?? [])].map((title) => distinctiveStems(title)),
