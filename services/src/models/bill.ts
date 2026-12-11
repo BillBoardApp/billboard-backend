@@ -35,7 +35,8 @@ interface RawBillMetadata {
   fetchedAt: string;
   /**
    * REL-57: when FetchRawBill started the fetch that stored this copy (ISO), before its first congress.gov request. A
-   * listing made before it is covered by this copy (fetchRawBill/coalesce.ts). Copies stored before the field have none.
+   * listing made before it can be covered by this copy (fetchRawBill/coalesce.ts). Copies stored before the field have
+   * none, and never cover.
    */
   fetchStartedAt?: string;
   /**

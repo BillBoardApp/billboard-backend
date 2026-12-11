@@ -1,7 +1,7 @@
 import { correlationIdFromMetadata } from "../../shared/correlation";
 import { isOlderThanListing, storedCopyUpdateMs } from "./olderCopy";
 import { isBulkRefetchCorrelationId, isPollerCorrelationId } from "./refetchUnchanged";
-import type { StoredCopy } from "./retryLadder";
+import { LISTING_FIELDS, storedListingTimeMs, type StoredCopy } from "./retryLadder";
 
 /**
  * REL-57: repeat listings of the same bill, merged without dropping any. Two causes multiply. congress.gov re-stamps a
@@ -15,17 +15,26 @@ import type { StoredCopy } from "./retryLadder";
  * So a plain poller message (decideCoalesce) is not always fetched at once:
  * - covered: the stored copy is a poller copy (the covering invariant: a rel56: or refetch: copy never covers, as in
  *   refetchUnchanged.ts) that another message stored, its fetch started strictly after this message's listing (its
- *   metadata.fetchStartedAt; on a copy stored before that field, its metadata.listedAt), and its bill answer is not
- *   older than the window that listed this message (olderCopy.ts). That fetch read congress.gov after the listing, so
- *   it holds what the listing announced: no call, no write, no BillDiffer message.
+ *   metadata.fetchStartedAt; a copy stored before that field never covers), its bill answer is not older than the
+ *   window that listed this message (olderCopy.ts), and it keeps this listing's title, description and pubDate or a
+ *   later listing's (listingFieldsNotHeld). That fetch read congress.gov after the listing, so it holds what the
+ *   listing announced: no call, no write, no BillDiffer message.
  * - defer: not covered, the stored poller copy was fetched less than FETCH_COALESCE_SECONDS ago, and the message was
- *   never deferred. It is sent back once, delayed until that window has passed since the copy's fetch.
+ *   never deferred. It is sent back once, delayed until that window has passed since the copy's fetch: up to about 15
+ *   minutes after the listing, when that fetch started just before it.
  * - fetch: everything else, as before, including a deferred message that comes back and is not covered.
- * Every listing therefore ends in a fetch that started after it, its own or the one that covered it; nothing reads the
- * list row's updateDate (a date only) or guesses the bill's hidden list time. A bill's first listing, and one more than
- * FETCH_COALESCE_SECONDS after its last fetch, are fetched at once. Text retries, older-copy re-checks, bulk messages
- * (the REL-56 backfill's, refetch:stale-bills', backfill:cosponsors') and messages that came without the poller's id
- * always fetch. Pure: nothing here reads or writes anything.
+ * Every listing therefore ends in a fetch that started after it, its own or the one that covered it, and its list-row
+ * fields are stored unless a later listing's are; nothing reads the list row's updateDate (a date only) or guesses the
+ * bill's hidden list time. A bill's first listing, and one more than FETCH_COALESCE_SECONDS after its last fetch, are
+ * fetched at once. Text retries, older-copy re-checks, bulk messages (the REL-56 backfill's, refetch:stale-bills',
+ * backfill:cosponsors') and messages that came without the poller's id always fetch. Pure: nothing here reads or writes
+ * anything.
+ *
+ * Only a copy whose bill answer is as new as the listing can cover it, and on the bills this targets congress.gov's
+ * answer moves about once an hour while their listings come every 5 to 10 minutes: most of their listings find an
+ * answer older than their window, and a deferred one then comes back to a full fetch. So each decision on a poller copy
+ * says whether its answer was older than the listing's window (storedAnswer), and the metrics carry it as a dimension:
+ * a deferral whose stored answer was older mostly saves nothing.
  */
 
 /**
@@ -70,15 +79,11 @@ const storedMetadataTimeMs = (rawBill: unknown, field: string): number | null =>
   isoTimeMs(asRecord(asRecord(rawBill)?.metadata)?.[field]);
 
 /**
- * When the stored copy's fetch started, for the covering test: its metadata.fetchStartedAt; on a copy stored before
- * that field, its metadata.listedAt (the listing it stores, which its fetch followed). Null when it has neither.
+ * When the stored copy's fetch started, for the covering test: its metadata.fetchStartedAt, or null on a copy stored
+ * before that field. Its metadata.listedAt is no stand-in: an older message's fetch that kept a newer stored listing
+ * (REL-58's keepNewerListing) stores that listing's time, which can be later than the fetch.
  */
-export const storedFetchStart = (rawBill: unknown): { atMs: number; source: "fetchStartedAt" | "listedAt" } | null => {
-  const fetchStartedAt = storedMetadataTimeMs(rawBill, "fetchStartedAt");
-  if (fetchStartedAt !== null) return { atMs: fetchStartedAt, source: "fetchStartedAt" };
-  const listedAt = storedMetadataTimeMs(rawBill, "listedAt");
-  return listedAt === null ? null : { atMs: listedAt, source: "listedAt" };
-};
+export const storedFetchStartMs = (rawBill: unknown): number | null => storedMetadataTimeMs(rawBill, "fetchStartedAt");
 
 /** When the stored copy was fetched, for its age: metadata.fetchStartedAt, else metadata.fetchedAt; null for neither. */
 export const storedFetchTimeMs = (rawBill: unknown): number | null =>
@@ -111,7 +116,33 @@ export const messageFetchReason = (message: CoalesceMessage): CoalesceMessageRea
   return null;
 };
 
+/** A list-row field a message carries and a store keeps (LISTING_FIELDS: title, description, pubDate). */
+export type ListingField = (typeof LISTING_FIELDS)[number];
+
+/**
+ * The list-row fields a covering copy would drop: none when the stored copy keeps this listing's title, description
+ * and pubDate or a later listing's, that is when its listing (storedListingTimeMs: metadata.listedAt, else its
+ * correlation id's run start, else its fetchedAt) is not older than this one, or those fields are the same as the
+ * message's. A fetch of this listing would then have stored the same fields (or kept the later ones, REL-58's
+ * keepNewerListing), so covering it loses none. Otherwise the fields that differ from the message's.
+ */
+export const listingFieldsNotHeld = (
+  stored: StoredCopy,
+  listedAtMs: number,
+  messageFields: Partial<Record<ListingField, unknown>>,
+): ListingField[] => {
+  const storedListedAtMs = storedListingTimeMs(stored);
+  if (storedListedAtMs !== null && storedListedAtMs >= listedAtMs) return [];
+  const storedMetadata = asRecord(asRecord(stored.value)?.metadata) ?? {};
+  return LISTING_FIELDS.filter((field) => storedMetadata[field] !== messageFields[field]);
+};
+
+/** Whether the stored poller copy's bill answer was older than the listing's window: such a copy cannot cover it. */
+export type StoredAnswer = "older_than_listing" | "as_new_as_listing";
+
 export interface CoalesceInput extends CoalesceMessage {
+  /** The message's title, description and pubDate: the list row's fields it would store. */
+  listingFields: Partial<Record<ListingField, unknown>>;
   /** The body's coalesced marker is set: the message was deferred once already. */
   deferred: boolean;
   /** The start of the window that listed the bill (listingWindowStart), in ms. */
@@ -143,19 +174,32 @@ export type CoalesceReason =
   | "already_deferred"
   | "stored_copy_not_recent";
 
-/** Why a poller copy does not cover the listing. */
-export type NotCoveredReason = "not_fetched_after_listing" | "stored_copy_older_than_listing";
+/**
+ * Why a poller copy does not cover the listing, in the order checked: its fetch did not start after the listing (or it
+ * records no fetchStartedAt); its bill answer is older than the listing's window; it keeps an earlier listing's title,
+ * description or pubDate, which differ from this message's (a covered listing would have dropped them).
+ */
+export type NotCoveredReason = "not_fetched_after_listing" | "stored_copy_older_than_listing" | "stored_listing_older";
 
 export interface CoalesceDecision {
   action: "fetch" | "covered" | "defer";
   reason: CoalesceReason;
   /** For a poller copy that does not cover the listing: why. */
   notCovered?: NotCoveredReason;
-  /** For a poller copy: when its fetch started (storedFetchStart), in ms, or null when it records neither time. */
+  /** For a poller copy: when its fetch started (storedFetchStartMs), in ms, or null when it records none. */
   storedFetchStartMs?: number | null;
-  storedFetchStartSource?: "fetchStartedAt" | "listedAt";
   /** For a poller copy: its bill answer's update time (storedCopyUpdateMs), in ms, or null. */
   storedUpdateMs?: number | null;
+  /**
+   * For a poller copy: whether its bill answer was older than the listing's window (a copy with no update time counts
+   * as older, as the covering test takes it). A deferred listing whose stored answer was older mostly comes back to a
+   * full fetch: the answer of the bills this targets moves about once an hour.
+   */
+  storedAnswer?: StoredAnswer;
+  /** For a poller copy: when the title, description and pubDate it keeps were listed (storedListingTimeMs), or null. */
+  storedListedAtMs?: number | null;
+  /** For stored_listing_older: the listing fields the stored copy has differently. */
+  changedListingFields?: ListingField[];
   /** For a poller copy that does not cover the listing: its age (now less storedFetchTimeMs) in whole seconds. */
   storedAgeSeconds?: number;
   /** For defer: the message's DelaySeconds, 1 to MAX_COALESCE_SECONDS. */
@@ -175,8 +219,11 @@ const fetchNow = (reason: CoalesceReason, details: Partial<CoalesceDecision> = {
  * none) is fetched too. A copy stored by a message that came without an id (backfill:cosponsors, a hand-sent message)
  * carries the id FetchRawBill minted, which has the poller's form: it was a full fetch sent to BillDiffer and
  * NotificationType under that id, so it covers as a poller copy does. A copy with no bill update time cannot show it
- * is as new as the listing, so it does not cover. The delay is rounded up, so the message comes back after the
- * window has passed since the copy's fetch, and kept within 1 to MAX_COALESCE_SECONDS.
+ * is as new as the listing, so it does not cover. A copy that keeps an earlier listing's title, description or pubDate
+ * where this message's differ does not cover either: two listings deferred from the same fetch come back together, in
+ * either order, and the earlier one's fetch must not make the later one's fields be dropped. The delay is rounded up,
+ * so the message comes back after the window has passed since the copy's fetch, and kept within 1 to
+ * MAX_COALESCE_SECONDS.
  */
 export const decideCoalesce = (input: CoalesceInput): CoalesceDecision => {
   const messageReason = messageFetchReason(input);
@@ -190,25 +237,33 @@ export const decideCoalesce = (input: CoalesceInput): CoalesceDecision => {
   if (isBulkRefetchCorrelationId(storedCorrelationId)) return fetchNow("stored_by_bulk_refetch");
   if (!isPollerCorrelationId(storedCorrelationId)) return fetchNow("stored_by_other_message");
 
-  const start = storedFetchStart(storedValue);
+  const startMs = storedFetchStartMs(storedValue);
   const storedUpdateMs = storedCopyUpdateMs(storedValue);
-  const copy: Partial<CoalesceDecision> = {
-    storedFetchStartMs: start?.atMs ?? null,
-    ...(start ? { storedFetchStartSource: start.source } : {}),
-    storedUpdateMs,
-  };
-  const fetchedAfterListing = start !== null && start.atMs > listedAtMs;
   const olderThanListing = storedUpdateMs === null || isOlderThanListing(storedUpdateMs, input.windowStartMs);
-  if (fetchedAfterListing && !olderThanListing) return { action: "covered", reason: "covered", ...copy };
+  const copy: Partial<CoalesceDecision> = {
+    storedFetchStartMs: startMs,
+    storedUpdateMs,
+    storedAnswer: olderThanListing ? "older_than_listing" : "as_new_as_listing",
+    storedListedAtMs: storedListingTimeMs(input.stored),
+  };
+  const fetchedAfterListing = startMs !== null && startMs > listedAtMs;
+  const changedListingFields =
+    fetchedAfterListing && !olderThanListing ? listingFieldsNotHeld(input.stored, listedAtMs, input.listingFields) : [];
+  if (fetchedAfterListing && !olderThanListing && changedListingFields.length === 0) {
+    return { action: "covered", reason: "covered", ...copy };
+  }
 
-  const notCovered: NotCoveredReason = fetchedAfterListing
-    ? "stored_copy_older_than_listing"
-    : "not_fetched_after_listing";
+  const notCovered: NotCoveredReason = !fetchedAfterListing
+    ? "not_fetched_after_listing"
+    : olderThanListing
+      ? "stored_copy_older_than_listing"
+      : "stored_listing_older";
   const fetchedMs = storedFetchTimeMs(storedValue);
   const ageMs = fetchedMs === null ? null : input.nowMs - fetchedMs;
   const aged = {
     ...copy,
     notCovered,
+    ...(changedListingFields.length > 0 ? { changedListingFields } : {}),
     ...(ageMs === null ? {} : { storedAgeSeconds: Math.floor(ageMs / 1000) }),
   };
   if (input.deferred) return fetchNow("already_deferred", aged);
