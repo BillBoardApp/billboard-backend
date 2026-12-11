@@ -905,15 +905,26 @@ const logCandidates = (fields: {
     event: "priority_candidates",
     ...rest,
     candidatesSent: candidates.length,
-    // REL-51: how old the latest actions of the bills sent are, in days, so a stale bill that got through (gt60 without
-    // a headline naming it) or a backfill batch reaching In the news shows at a glance.
+    // REL-51: how old the latest actions of the bills sent are, by the rule's own windows (so the buckets follow a
+    // raised PRIORITY_ACTIVE_DAYS), so a stale bill that got through (older, without a headline naming it) or a
+    // backfill batch reaching In the news shows at a glance.
+    activeDays: PRIORITY_ACTIVE_DAYS,
+    enactedDays: PRIORITY_ENACTED_DAYS,
     sentLatestActionAge: candidates.reduce(
       (counts, candidate) => {
         const days = daysSince(candidate.latestActionDate, now);
-        counts[days === null ? "unknown" : days <= 10 ? "le10" : days <= 60 ? "d11to60" : "gt60"] += 1;
+        const bucket =
+          days === null
+            ? "unknown"
+            : days <= PRIORITY_ACTIVE_DAYS
+              ? "withinActiveDays"
+              : days <= PRIORITY_ENACTED_DAYS
+                ? "withinEnactedDays"
+                : "older";
+        counts[bucket] += 1;
         return counts;
       },
-      { le10: 0, d11to60: 0, gt60: 0, unknown: 0 },
+      { withinActiveDays: 0, withinEnactedDays: 0, older: 0, unknown: 0 },
     ),
     // By type, so joint resolutions and impeachment, censure or expulsion resolutions show up.
     candidateTypes: candidates.reduce<Record<string, number>>((counts, candidate) => {

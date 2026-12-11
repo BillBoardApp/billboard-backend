@@ -1661,7 +1661,7 @@ describe("billPriorityResolver activity rule (REL-51)", () => {
     ]);
     expect(candidatesLine()).toMatchObject({
       activity: { active: 1, passed: 0, unknown: 0, inactiveExcluded: 0, inactiveNamed: 1 },
-      sentLatestActionAge: { le10: 0, d11to60: 0, gt60: 1, unknown: 0 },
+      sentLatestActionAge: { withinActiveDays: 0, withinEnactedDays: 0, older: 1, unknown: 0 },
     });
   });
 
@@ -1676,7 +1676,7 @@ describe("billPriorityResolver activity rule (REL-51)", () => {
     expect(candidatesSent().map((candidate) => candidate.guid)).toEqual(["BILLS-119hr5334"]);
     expect(candidatesLine()).toMatchObject({
       activity: { active: 0, passed: 1, unknown: 0, inactiveExcluded: 1, inactiveNamed: 0 },
-      sentLatestActionAge: { le10: 0, d11to60: 1, gt60: 0, unknown: 0 },
+      sentLatestActionAge: { withinActiveDays: 0, withinEnactedDays: 1, older: 0, unknown: 0 },
     });
     expect(priorityPuts()[0]).toMatchObject({ guid: { S: "BILLS-119hr5334" }, latestActionDate: { S: daysAgo(29) } });
   });
@@ -1690,7 +1690,7 @@ describe("billPriorityResolver activity rule (REL-51)", () => {
     expect(candidatesSent().map((candidate) => candidate.guid)).toEqual(["BILLS-119hr400"]);
     expect(candidatesLine()).toMatchObject({
       activity: { active: 0, passed: 0, unknown: 1, inactiveExcluded: 0, inactiveNamed: 0 },
-      sentLatestActionAge: { le10: 0, d11to60: 0, gt60: 0, unknown: 1 },
+      sentLatestActionAge: { withinActiveDays: 0, withinEnactedDays: 0, older: 0, unknown: 1 },
     });
   });
 
@@ -1753,7 +1753,7 @@ describe("billPriorityResolver activity rule (REL-51)", () => {
     expect(candidatesLine()).toMatchObject({
       excluded: { inactive: 1 },
       activity: { active: 1, passed: 0, unknown: 0, inactiveExcluded: 1, inactiveNamed: 0 },
-      sentLatestActionAge: { le10: 1, d11to60: 0, gt60: 0, unknown: 0 },
+      sentLatestActionAge: { withinActiveDays: 1, withinEnactedDays: 0, older: 0, unknown: 0 },
     });
     const carried = priorityPuts().find((item) => item.guid.S === "BILLS-119hr1177");
     expect(carried).toMatchObject({ status: { S: "ACTIVE" }, priorityExpiresAt: legacy.priorityExpiresAt });
@@ -1827,5 +1827,20 @@ describe("billPriorityResolver activity rule (REL-51)", () => {
 
     expect(mockBedrockSend).not.toHaveBeenCalled();
     expect(candidatesLine()).toMatchObject({ excluded: { inactive: 2 } });
+  });
+
+  // The rollback raises PRIORITY_ACTIVE_DAYS: the age buckets follow it, so `older` still means what the rule leaves out.
+  it("counts the ages of the bills sent by the configured windows", async () => {
+    useEnv({ PRIORITY_ACTIVE_DAYS: "30", PRIORITY_ENACTED_DAYS: "90" });
+    route([row("400", "Funds rural hospitals", 21), row("5334", "Sets sanctions on Russia", 80, "Finalized")]);
+    modelReturns([]);
+
+    await loadHandler()();
+
+    expect(candidatesLine()).toMatchObject({
+      activeDays: 30,
+      enactedDays: 90,
+      sentLatestActionAge: { withinActiveDays: 1, withinEnactedDays: 1, older: 0, unknown: 0 },
+    });
   });
 });

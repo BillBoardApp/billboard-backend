@@ -239,8 +239,10 @@ is the same capture less the candidates the rule would have left out:
 
 1. Export the `priority_request` lines of the runs to check: the runs with a
    new pick (`filter event = "priority_answer" and newPicks > 0`, then their
-   requests by `awsRequestId`), and the runs of 2026-10-17 that sent
-   H.R. 5334, a law back in the news 29 days after it was signed.
+   requests by `awsRequestId`), the runs of 2026-10-17 that sent H.R. 5334, a
+   law back in the news 29 days after it was signed, the runs of 2026-11-12
+   that sent H.R. 8552, and runs that sent a bill whose row reached the
+   manifest 6 to 10 days after its latest action. G11 needs at least 40 runs.
 2. For each candidate, take the date of its latest action as the run saw it:
    the latest `actionDate` in its processed bill (`processed-bills/`) on or
    before the day of the candidate's `updatedAt`, as the row's `dateBasis`
@@ -250,9 +252,23 @@ is the same capture less the candidates the rule would have left out:
    and compare the bills each activates run by run.
 
 The replay cannot refill the slots the rule frees with bills the old run did
-not send, so it shows what the rule takes away, not what it adds. The rule
-passes when every right pick stays, most picks of an older bill on the same
-subject go, and H.R. 5334 is still activated on 2026-10-17.
+not send, so it shows what the rule takes away, not what it adds. Judge the
+rule and the model's scores apart:
+
+- The rule, from step 2 alone (no model call): every right pick is still a
+  candidate, most picks of an older bill on the same subject are not, H.R. 5334
+  is still a candidate on 2026-10-17 and H.R. 8552 on 2026-11-12, and so is
+  every bill whose row reached the manifest late.
+- The scores, from step 3: no right pick falls below the thresholds. A capture
+  the rule shortens a lot is not a fair test of a score, since production would
+  send a full list: on 2026-10-17 the rule leaves 12 of 50 candidates, and the
+  model scored H.R. 5334, which the rule keeps, lower on the shorter list.
+  Read such a run only against a capture refilled to its old length with other
+  bills of the run's window that the rule keeps, or leave it to the rule check.
+
+Haiku 4.5 is sampled at its default temperature, so a pick near the 75 floor
+can flip between two replays of one capture. Replay every arm, the reference
+included, at least twice before reading a difference of one or two picks.
 
 ## The bill lists
 
