@@ -216,7 +216,9 @@ const URGE = "BILLS-119hres903"; // recognizes, then calls on someone to act
 const RULE = "BILLS-119hres904"; // a rule for a bill's consideration
 const POST_OFFICE = "BILLS-119hr905"; // a bill: never ceremonial
 const LEGACY = "BILLS-119sres95"; // ceremonial, a row an older release wrote (no hash, basis or documentStoredAt)
-const ENCOURAGE = "BILLS-119hres1572"; // a card seen in the app: "Encouraging the recognition of ...", topics only
+// hres1572's titles, a card seen in the app ("Encouraging the recognition of ...", topics only), on a guid of its own:
+// hres1572 itself is ceremonial by its curated override since 2026-12-11, and this row tests the title.
+const ENCOURAGE = "BILLS-119hres1579";
 const ASKS = "BILLS-119hres930"; // a headline that decides and also asks for something ("... and Free ...")
 
 /**

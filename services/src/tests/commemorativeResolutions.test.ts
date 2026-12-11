@@ -9,6 +9,7 @@ import {
 } from "../shared/commemorativeResolutions";
 import { HELD_FOR_REVIEW_BILLS } from "./fixtures/heldForReview";
 import {
+  CEREMONIAL_2026_12_11,
   GUARD_DECIDED_2026_12_11,
   HELD_2026_12_11,
   NOT_CEREMONIAL_2026_12_11,
@@ -325,7 +326,7 @@ describe("the curated overrides of 2026-10-29", () => {
     ).toBe(true);
     expect(
       isCommemorativeResolution({
-        guid: "BILLS-119hres1572",
+        guid: "BILLS-119hres9999",
         billType: "hres",
         officialTitle: "Condemning the attack on the embassy.",
       }),
@@ -792,6 +793,16 @@ describe("the review of 2026-12-11 (every tagged resolution read)", () => {
     },
   );
 
+  it.each(CEREMONIAL_2026_12_11.map((bill) => [bill.guid, bill] as const))(
+    "%s is ceremonial, by the maintainers' answer of 2026-12-11",
+    (guid, { billType, headline, officialTitle }) => {
+      expect(curatedCommemorativeOverride(guid)).toBe(true);
+      expect(heldForReview(guid)).toBe(false);
+      expect(isCommemorativeResolution({ guid, billType, officialTitle, title: headline })).toBe(true);
+      expect(isCommemorativeResolution({ guid: `${guid}ih`, billType, title: headline })).toBe(true);
+    },
+  );
+
   it.each(HELD_2026_12_11.map((bill) => [bill.guid, bill] as const))(
     "holds %s for review since 2026-12-11",
     (guid, { billType, headline, officialTitle }) => {
@@ -830,11 +841,16 @@ describe("the review of 2026-12-11 (every tagged resolution read)", () => {
 
   it("lists exactly the reviewed bills: no other override or hold, and no bill both", () => {
     expect(NOT_CEREMONIAL_2026_12_11).toHaveLength(54);
-    expect(HELD_2026_12_11).toHaveLength(118);
+    expect(HELD_2026_12_11).toHaveLength(116);
+    expect(CEREMONIAL_2026_12_11).toHaveLength(39);
     expect(GUARD_DECIDED_2026_12_11).toHaveLength(32);
     const sorted = (guids: readonly string[]) => [...guids].sort();
     expect(sorted(curatedOverrideGuids())).toEqual(
-      sorted([...CURATED_CEREMONIAL_OVERRIDES, ...NOT_CEREMONIAL_2026_12_11].map(({ guid }) => guid)),
+      sorted(
+        [...CURATED_CEREMONIAL_OVERRIDES, ...NOT_CEREMONIAL_2026_12_11, ...CEREMONIAL_2026_12_11].map(
+          ({ guid }) => guid,
+        ),
+      ),
     );
     expect(sorted(heldForReviewGuids())).toEqual(
       sorted([...HELD_FOR_REVIEW_BILLS, ...HELD_2026_12_11].map(({ guid }) => guid)),
