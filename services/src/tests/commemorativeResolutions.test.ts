@@ -1,11 +1,18 @@
 import {
+  curatedOverrideGuids,
   heldForReview,
+  heldForReviewGuids,
   isCommemorativeResolution,
   curatedCommemorativeOverride,
   curatedOverrideCompanionOf,
   processedBillCommemorativeInput,
 } from "../shared/commemorativeResolutions";
 import { HELD_FOR_REVIEW_BILLS } from "./fixtures/heldForReview";
+import {
+  GUARD_DECIDED_2026_12_11,
+  HELD_2026_12_11,
+  NOT_CEREMONIAL_2026_12_11,
+} from "./fixtures/ceremonialReview20261211";
 import { CURATED_CEREMONIAL_OVERRIDES, CURATED_OVERRIDE_CASES } from "./fixtures/curatedCeremonialOverrides";
 
 describe("isCommemorativeResolution", () => {
@@ -227,13 +234,17 @@ describe("the curated overrides of 2026-10-29", () => {
       { guid: "BILLS-119hres48", headline: true, officialTitle: false },
       // Ceremonial, though the official title is a sense of the House.
       { guid: "BILLS-119hres862", headline: true, officialTitle: false },
-      // Not ceremonial, though both titles open with "Recognizing" or "Honoring" and ask for nothing in words.
-      { guid: "BILLS-119hres1365", headline: true, officialTitle: true },
-      { guid: "BILLS-119hconres107", headline: true, officialTitle: true },
+      // Not ceremonial, though both titles open with "Recognizing" or "Honoring". Since 2026-12-11 the policy guards
+      // (POLICY_POSITION_RE) untag hres1365's titles ("as serious eating disorder", "as a serious feeding and eating
+      // disorder") and
+      // hconres107's headline ("as a serious problem") on their own; the overrides hold them whatever a title says.
+      { guid: "BILLS-119hres1365", headline: false, officialTitle: false },
+      { guid: "BILLS-119hconres107", headline: false, officialTitle: true },
       { guid: "BILLS-119hres1304", headline: true, officialTitle: true },
-      // Second round. Not ceremonial, though both titles recognize: a policy goal's importance, a need.
+      // Second round. Not ceremonial, though both titles recognize: a policy goal's importance, a need (which the
+      // guards catch since 2026-12-11).
       { guid: "BILLS-119hres955", headline: true, officialTitle: true },
-      { guid: "BILLS-119hconres112", headline: true, officialTitle: true },
+      { guid: "BILLS-119hconres112", headline: false, officialTitle: false },
       // Ceremonial, Equal Pay Day: the titles agree today, and the list holds them against a later title (sconres36's
       // "A concurrent resolution recognizing ..." untagged it until "A concurrent resolution" was an opening).
       { guid: "BILLS-119hconres81", headline: true, officialTitle: true },
@@ -243,9 +254,10 @@ describe("the curated overrides of 2026-10-29", () => {
       { guid: "BILLS-119hconres56", headline: true, officialTitle: true },
       { guid: "BILLS-119hconres123", headline: true, officialTitle: true },
       { guid: "BILLS-119hres829", headline: true, officialTitle: true },
-      // Not ceremonial, as hres1304 and hres1365, though both titles honor or recognize.
+      // Not ceremonial, as hres1304 and hres1365, though both titles honor or recognize. hres1528's "as a national
+      // health priority" is a guard's since 2026-12-11.
       { guid: "BILLS-119hres440", headline: true, officialTitle: true },
-      { guid: "BILLS-119hres1528", headline: true, officialTitle: true },
+      { guid: "BILLS-119hres1528", headline: false, officialTitle: false },
       // Ceremonial, as hres48, though the headline fights or stops hate and the official title calls on or condemns.
       { guid: "BILLS-119sres738", headline: false, officialTitle: false },
       { guid: "BILLS-119hres819", headline: false, officialTitle: false },
@@ -265,9 +277,10 @@ describe("the curated overrides of 2026-10-29", () => {
         title: headline,
       }),
     ).toBe(false);
-    // Its headline alone would tag it, and the Brief shows the pair as one item, ceremonial when either is. The review
-    // kept it so (2026-10-29, second round).
-    expect(isCommemorativeResolution({ billType: "sconres", title: headline })).toBe(true);
+    // Its headline alone tagged it until 2026-12-11, and the Brief shows the pair as one item, ceremonial when either
+    // is, so the review kept it with hconres107 (2026-10-29, second round). Since 2026-12-11 the headline's "as a public
+    // health problem" untags it by itself too (POLICY_POSITION_RE); the companion's override holds it either way.
+    expect(isCommemorativeResolution({ billType: "sconres", title: headline })).toBe(false);
     // Named as a companion's, not as an override of S.Con.Res. 34 itself.
     expect(curatedCommemorativeOverride("BILLS-119sconres34is")).toBe(false);
     expect(curatedOverrideCompanionOf("BILLS-119sconres34is")).toBe("BILLS-119hconres107");
@@ -577,24 +590,20 @@ describe("a deciding headline that designates a day, week, month or year (decide
     }
   });
 
-  it("leaves the fourth pair, Asian American Mental Health Day, split while it holds BILLS-119hres1260", () => {
-    // hres1260 and its 2026 Senate twin sres714 encourage health agencies "to adopt laws, policies, and guidance": held.
-    // sres208 (2025), tagged by its headline since S6, is named in the question with hres407 (2025, the House's).
+  it("holds the fourth pair, Asian American Mental Health Day, whole since 2026-12-11", () => {
+    // hres1260 and its 2026 Senate twin sres714 encourage health agencies "to adopt laws, policies, and guidance": held
+    // on 2026-10-29. Their 2025 twins, sres208 (tagged by its headline since S6) and hres407, are held with them since
+    // the review of 2026-12-11, so the pair is no longer split.
     for (const [guid, billType, title] of [
       ["BILLS-119hres1260", "hres", "Create Mental Health Day for Asian Americans and Pacific Islanders"],
       ["BILLS-119sres714", "sres", "Create National Asian American Mental Health Day"],
+      ["BILLS-119sres208", "sres", "Recognize Asian American Mental Health Day"],
     ]) {
       expect(heldForReview(guid)).toBe(true);
       expect(isCommemorativeResolution({ billType, title })).toBe(true);
       expect(isCommemorativeResolution({ guid, billType, title })).toBe(false);
     }
-    expect(
-      isCommemorativeResolution({
-        guid: "BILLS-119sres208",
-        billType: "sres",
-        title: "Recognize Asian American Mental Health Day",
-      }),
-    ).toBe(true);
+    expect(heldForReview("BILLS-119hres407")).toBe(true);
   });
 });
 
@@ -607,7 +616,9 @@ describe("bills held for review (asked on the pull request, 2026-10-29)", () => 
       // A title rule would tag it, and the guard does not catch what its text asks for...
       expect(isCommemorativeResolution({ billType, title: headline })).toBe(byHeadline);
       expect(isCommemorativeResolution({ billType, officialTitle, title: headline })).toBe(byOfficialTitle);
-      expect(byHeadline || byOfficialTitle).toBe(true);
+      // Since 2026-12-11 the policy guards untag sres853's titles by themselves ("as a serious public health problem");
+      // the hold stays until the maintainers answer.
+      expect(byHeadline || byOfficialTitle || guid === "BILLS-119sres853").toBe(true);
       // ...so it is not tagged, by the headline it has now or by the official title a re-summary stores.
       expect(isCommemorativeResolution({ guid, billType, title: headline })).toBe(false);
       expect(isCommemorativeResolution({ guid: `${guid}ih`, billType, title: headline })).toBe(false);
@@ -650,17 +661,186 @@ describe("bills held for review (asked on the pull request, 2026-10-29)", () => 
     expect(heldForReview("BILLS-118hconres53")).toBe(false);
     expect(heldForReview(undefined)).toBe(false);
     expect(heldForReview("not a guid")).toBe(false);
-    // hres697, hres1528's 2025 twin, is tagged by its headline since S6 and named in the question, not held: its row
-    // has no lists, so the relabel leaves it alone either way.
-    expect(heldForReview("BILLS-119hres697")).toBe(false);
-    expect(
-      isCommemorativeResolution({
-        guid: "BILLS-119hres697",
-        billType: "hres",
-        title: "Recognize suicide prevention as important public health issue",
-      }),
-    ).toBe(true);
+    // hres697, hres1528's 2025 twin, tagged by its headline since S6: a guard untags that headline since 2026-12-11
+    // ("as important public health issue"), and it is held so that an official title cannot tag it again.
+    const hres697 = { billType: "hres", title: "Recognize suicide prevention as important public health issue" };
+    expect(isCommemorativeResolution(hres697)).toBe(false);
+    expect(heldForReview("BILLS-119hres697")).toBe(true);
     for (const { guid } of CURATED_CEREMONIAL_OVERRIDES) expect(heldForReview(guid)).toBe(false);
+    for (const { guid } of NOT_CEREMONIAL_2026_12_11) expect(heldForReview(guid)).toBe(false);
+  });
+});
+
+describe("the review of 2026-12-11 (every tagged resolution read)", () => {
+  // Titles the policy guards untag (POLICY_POSITION_RE), from the bills the review read.
+  it.each([
+    ["hres", "Recognizing that the United States needs to support and strengthen mothers in the workforce."],
+    ["hres", "Recognizing the need to improve physical access to federally funded facilities."],
+    ["hres", "Recognizing the national debt as a threat to national security."],
+    ["hres", "Recognizing stroke as a national health crisis requiring immediate, coordinated Federal action."],
+    ["hres", "Recognizing the Bangladesh Genocide of 1971 and protection of religious minorities in Bangladesh."],
+    ["hres", "Recognize Ukrainian famine as genocide"],
+    [
+      "sres",
+      "Recognizing National Foster Care Month as an opportunity to raise awareness, and encouraging Congress to " +
+        "implement policies to improve the lives of children in the foster care system.",
+    ],
+    ["hres", "Recognizing the duty of the Federal Government to create a Federal job guarantee."],
+    ["hres", "Recognizing the missions of the agencies and expressing concern that their budgets are being cut."],
+    // Future wordings of the same positions.
+    [
+      "hres",
+      "Recognizing suicide as a serious public health problem and supporting National Suicide Prevention Month.",
+    ],
+    ["hres", "Recognizing gun violence as a public health crisis that kills thousands each year."],
+    ["hres", "Recognizing gun violence as a public health epidemic."],
+    ["hres", "Recognizing housing as a human right."],
+    ["hres", "Recognizing the organization as a terrorist organization."],
+    ["hres", "Recognizing the Chinese Communist Party as an urgent national security and economic threat."],
+    ["hres", "Recognizing the critical and urgent need to fund research."],
+    [
+      "hres",
+      "Supporting the designation of May 2027 as Older Americans Month and encouraging Congress to reauthorize the " +
+        "Older Americans Act.",
+    ],
+    ["sres", "Recognizing World Refugee Day and encouraging the Senate to ratify the treaty."],
+    ["hres", "Recognizing the cartels as terrorist organizations."],
+    ["hres", "Recognizing National Voter Registration Day and supporting passage of the Voting Act."],
+    ["hres", "Recognizing the anniversary of the decision and affirming the right to the procedure."],
+    ["hres", "Recognizing the 30th anniversary of the accords and reaffirming support for a two-state solution."],
+    ["hres", "Recognizing the 60th anniversary of the program and committing to protect it from cuts."],
+    ["hres", "Commemorating the 60th anniversary of the Act and affirming the need to restore its formula."],
+  ])("does not tag %s %s: a guard catches its policy position", (billType, officialTitle) => {
+    expect(isCommemorativeResolution({ billType, officialTitle })).toBe(false);
+    expect(isCommemorativeResolution({ billType, title: officialTitle })).toBe(false);
+  });
+
+  // Ceremonial look-alikes the guards leave tagged: a word alone never decides, and a designated period named right
+  // after "as a ..." or a genocide keeps the title ceremonial.
+  it.each([
+    ["hres", "Recognizing April 17, 2026, as Cambodian Genocide Remembrance Day."],
+    ["hres", "Recognizing April 2026 as Genocide Awareness and Prevention Month."],
+    ["hres", "Recognizing the Day of Remembrance of the Armenian Genocide."],
+    ["hres", "Recognizing September 2026 as Sickle Cell Disease Awareness Month."],
+    ["hres", "Recognizing May 2026 as Lyme Disease Prevention Month."],
+    ["hres", "Recognizing the week of September 13 to 19, 2026, as National Co-Responder and Crisis Clinician Week."],
+    ["hres", "Recognizing National Blood Donor Month and the need for blood donors."],
+    ["hres", "Honoring the officers who died in the line of duty to protect the city."],
+    ["hres", "Recognizing National Voter Registration Day and the civic duty of every eligible American to vote."],
+    ["hres", "Honoring the telecommunicators who answer emergency calls to 911."],
+    ["hres", "Recognizing National Pet Week and encouraging all Americans to adopt a pet."],
+    [
+      "hres",
+      "Expressing support for the designation of September 2025 as Hawaiian History Month to recognize the history, " +
+        "culture and contributions of Native Hawaiians and reaffirm the United States Federal trust responsibility to " +
+        "the Native Hawaiian community.",
+    ],
+    [
+      "hres",
+      "Recognizing Native American Heritage Month and celebrating the heritage, culture, and sovereignty of Native " +
+        "Americans.",
+    ],
+    [
+      "hres",
+      "Recognizing the 25th anniversary of the September 11, 2001, attacks and reaffirming the commitment of the U.S. " +
+        "to never forget.",
+    ],
+    ["hres", "Commemorating the 82nd anniversary of the D-Day invasion."],
+    ["hres", "Commemorating the 82nd anniversary of D-Day, the Allied invasion of Normandy."],
+    ["hres", "Recognizing the 50th anniversary of the founding of the State park."],
+    [
+      "hres",
+      "Supporting the designation of National Voter Registration Day and recognizing the civic duty of United States " +
+        "citizens to vote.",
+    ],
+    [
+      "hres",
+      "Recognizing Native American Heritage Month and reaffirming the trust responsibility of the United States to " +
+        "Indian tribes.",
+    ],
+    ["hres", "Recognizing Odyssey of the Mind as a premier creative problem-solving competition for students."],
+    ["hres", "Honoring the Law Day speakers and recognizing that day as Law Day."],
+    ["hres", "Honoring the victims of the wildfire and expressing deep concern for the families who lost their homes."],
+    [
+      "hres",
+      "Recognizing National Native American Heritage Month and the special obligation of the United States to tribal " +
+        "nations under treaties.",
+    ],
+  ])("still tags %s %s", (billType, officialTitle) => {
+    expect(isCommemorativeResolution({ billType, officialTitle })).toBe(true);
+  });
+
+  it("holds a deciding headline to the same guards, and tags its ceremonial look-alikes", () => {
+    expect(
+      isCommemorativeResolution({ billType: "hres", title: "Recognizes national debt as threat to security" }),
+    ).toBe(false);
+    for (const title of [
+      "Honor Rosa Parks and civil rights legacy",
+      "Recognize National Library Week and help kids read",
+    ]) {
+      expect(isCommemorativeResolution({ billType: "hres", title })).toBe(true);
+    }
+  });
+
+  it.each(NOT_CEREMONIAL_2026_12_11.map((bill) => [bill.guid, bill] as const))(
+    "%s is not ceremonial, by the maintainers' decision of 2026-12-11",
+    (guid, { billType, headline, officialTitle }) => {
+      expect(curatedCommemorativeOverride(guid)).toBe(false);
+      expect(heldForReview(guid)).toBe(false);
+      expect(isCommemorativeResolution({ guid, billType, officialTitle, title: headline })).toBe(false);
+      expect(isCommemorativeResolution({ guid: `${guid}ih`, billType, title: headline })).toBe(false);
+    },
+  );
+
+  it.each(HELD_2026_12_11.map((bill) => [bill.guid, bill] as const))(
+    "holds %s for review since 2026-12-11",
+    (guid, { billType, headline, officialTitle }) => {
+      expect(heldForReview(guid)).toBe(true);
+      expect(curatedCommemorativeOverride(guid)).toBeUndefined();
+      expect(isCommemorativeResolution({ guid, billType, officialTitle, title: headline })).toBe(false);
+      expect(isCommemorativeResolution({ guid: `${guid}ih`, billType, title: headline })).toBe(false);
+    },
+  );
+
+  it.each(GUARD_DECIDED_2026_12_11.map((bill) => [bill.guid, bill] as const))(
+    "does not tag %s by its titles alone: a policy guard decides it",
+    (guid, { billType, headline, officialTitle }) => {
+      expect(curatedCommemorativeOverride(guid)).toBeUndefined();
+      expect(heldForReview(guid)).toBe(false);
+      expect(isCommemorativeResolution({ billType, officialTitle, title: headline })).toBe(false);
+      expect(isCommemorativeResolution({ guid, billType, officialTitle, title: headline })).toBe(false);
+    },
+  );
+
+  it("holds two bills a guard untags today, so that an official title cannot tag them again", () => {
+    const untaggedByTitles = HELD_2026_12_11.filter(
+      ({ billType, headline, officialTitle }) =>
+        !isCommemorativeResolution({ billType, officialTitle, title: headline }),
+    ).map(({ guid }) => guid);
+    expect(untaggedByTitles).toEqual(["BILLS-119hres697", "BILLS-119hres915"]);
+    // The overrides' titles alone would tag each, so the override is what decides, but for sres462, whose "reaffirming
+    // support for" a guard catches too.
+    expect(
+      NOT_CEREMONIAL_2026_12_11.filter(
+        ({ billType, headline, officialTitle }) =>
+          !isCommemorativeResolution({ billType, officialTitle, title: headline }),
+      ).map(({ guid }) => guid),
+    ).toEqual(["BILLS-119sres462"]);
+  });
+
+  it("lists exactly the reviewed bills: no other override or hold, and no bill both", () => {
+    expect(NOT_CEREMONIAL_2026_12_11).toHaveLength(54);
+    expect(HELD_2026_12_11).toHaveLength(118);
+    expect(GUARD_DECIDED_2026_12_11).toHaveLength(32);
+    const sorted = (guids: readonly string[]) => [...guids].sort();
+    expect(sorted(curatedOverrideGuids())).toEqual(
+      sorted([...CURATED_CEREMONIAL_OVERRIDES, ...NOT_CEREMONIAL_2026_12_11].map(({ guid }) => guid)),
+    );
+    expect(sorted(heldForReviewGuids())).toEqual(
+      sorted([...HELD_FOR_REVIEW_BILLS, ...HELD_2026_12_11].map(({ guid }) => guid)),
+    );
+    const overridden = new Set(curatedOverrideGuids());
+    for (const guid of heldForReviewGuids()) expect(overridden.has(guid)).toBe(false);
   });
 });
 

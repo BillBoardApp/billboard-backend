@@ -45,7 +45,8 @@ export const HELD_FOR_REVIEW_BILLS: readonly HeldForReviewBill[] = [
       "children in the foster care system and encouraging Congress to implement policy to improve the lives of " +
       "children in, or at risk of entering, the foster care system.",
     byHeadline: true,
-    byOfficialTitle: true,
+    // "encouraging Congress to implement policy": a policy guard's since 2026-12-11.
+    byOfficialTitle: false,
   },
   {
     guid: "BILLS-119hres756",
@@ -227,7 +228,8 @@ export const HELD_FOR_REVIEW_BILLS: readonly HeldForReviewBill[] = [
       "Recognizing suicide as a serious public health problem, expressing support for the designation of September " +
       "8, 2026, as 988 Day and the role of the 988 Suicide and Crisis Lifeline, and for other purposes.",
     byHeadline: true,
-    byOfficialTitle: true,
+    // "as a serious public health problem": a policy guard's since 2026-12-11.
+    byOfficialTitle: false,
   },
   {
     guid: "BILLS-119sres853",
@@ -237,7 +239,8 @@ export const HELD_FOR_REVIEW_BILLS: readonly HeldForReviewBill[] = [
       "Recognizing suicide as a serious public health problem and expressing support for the designation of " +
       "September 8, 2026, as 988 Day and the role of 988 Suicide and Crisis Lifeline.",
     byHeadline: false,
-    byOfficialTitle: true,
+    // "as a serious public health problem": a policy guard's since 2026-12-11.
+    byOfficialTitle: false,
   },
   {
     guid: "BILLS-119hres1024",
