@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 
 // REL-32 quiet refetch of stale raw bills (integration plan X14).
-// A raw bill last fetched long before the cutoff (--older-than-days, default 180) holds stale related bills,
-// cosponsors, titles, subjects and committees: nothing refetches a bill whose updateDate does not move.
+// congress.gov moves a bill's updateDate when its related bills, cosponsors, subjects or titles change, so the poller
+// refetches those bills (measured 2026-12-11). The cutoff selection (--older-than-days, default 180) is kept as an
+// ad hoc check, not a schedule.
 //
 // Dry run (the default; writes nothing): reads every raw-bills/<guid>.json and selects those whose stored
 // metadata.fetchedAt is before the cutoff (now minus --older-than-days, default 180; a bill with no fetchedAt is
