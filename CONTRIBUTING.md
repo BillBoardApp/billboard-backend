@@ -85,7 +85,9 @@ update changes that list (a new esbuild version, a new package with a script), `
 package and commit the change. If your own npm config sets `allow-scripts`, npm warns that it ignores it here; set it
 for global installs only (`npm install -g --allow-scripts=<pkg> <pkg>`). Both packages also override `test-exclude`
 under `babel-plugin-istanbul` to 8.x, so Jest's coverage no longer pulls in deprecated `glob` versions; remove that
-override once `babel-plugin-istanbul` itself depends on `test-exclude` 8.
+override once `babel-plugin-istanbul` itself depends on `test-exclude` 8. They also override `glob` to 14.0.6 or later
+and `minimatch` to 11.0.8 or later, the first releases fixed for GHSA-qxr8-q827-836c and GHSA-c859-jr93-m5j4, because
+Jest and `test-exclude` still ask for `glob` 13 and `minimatch` 10; remove those two once they depend on fixed versions.
 
 Some npm scripts in `services/` (`backfill:*`, `repair:*`, `eval:*`, `probe:*` and similar) and in `infra/`
 (`cdk deploy`, `release:*`) act on whatever AWS account your credentials point at. Never run them against an account
