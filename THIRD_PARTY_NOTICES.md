@@ -147,7 +147,7 @@ Licences: Apache-2.0 80, MIT 12, BlueOak-1.0.0 3, ISC 2, (MIT OR GPL-3.0-or-late
 
 | Package | Version | Licence |
 |---|---|---|
-| `@aws-cdk/asset-awscli-v1` | 2.2.297 | Apache-2.0 |
+| `@aws-cdk/asset-awscli-v1` | 2.2.298 | Apache-2.0 |
 | `@aws-cdk/asset-node-proxy-agent-v6` | 2.1.3 | Apache-2.0 |
 | `@aws-cdk/cloud-assembly-api` (bundled inside its parent package) | 2.5.0 | Apache-2.0 |
 | `@aws-cdk/cloud-assembly-schema` | 55.7.0 | Apache-2.0 |
@@ -226,10 +226,10 @@ Licences: Apache-2.0 80, MIT 12, BlueOak-1.0.0 3, ISC 2, (MIT OR GPL-3.0-or-late
 | `@smithy/util-utf8` | 2.3.0 | Apache-2.0 |
 | `@smithy/util-utf8` | 4.2.2 | Apache-2.0 |
 | `@smithy/uuid` | 1.1.2 | Apache-2.0 |
-| `aws-cdk-lib` | 2.278.0 | Apache-2.0 |
+| `aws-cdk-lib` | 2.279.0 | Apache-2.0 |
 | `balanced-match` (bundled inside its parent package) | 4.0.4 | MIT |
 | `bowser` | 2.14.1 | MIT |
-| `brace-expansion` (bundled inside its parent package) | 5.0.13 | MIT |
+| `brace-expansion` (bundled inside its parent package) | 5.1.4 | MIT |
 | `case` (bundled inside its parent package) | 1.6.3 | (MIT OR GPL-3.0-or-later) |
 | `constructs` | 10.6.0 | Apache-2.0 |
 | `fs-extra` (bundled inside its parent package) | 11.4.1 | MIT |
@@ -240,7 +240,7 @@ Licences: Apache-2.0 80, MIT 12, BlueOak-1.0.0 3, ISC 2, (MIT OR GPL-3.0-or-late
 | `jsonschema` (bundled inside its parent package) | 1.5.0 | MIT |
 | `mime-db` (bundled inside its parent package) | 1.52.0 | MIT |
 | `mime-types` (bundled inside its parent package) | 2.1.35 | MIT |
-| `minimatch` (bundled inside its parent package) | 11.0.9 | BlueOak-1.0.0 |
+| `minimatch` (bundled inside its parent package) | 11.0.12 | BlueOak-1.0.0 |
 | `punycode` (bundled inside its parent package) | 2.3.1 | MIT |
 | `semver` (bundled inside its parent package) | 7.8.6 | ISC |
 | `tslib` | 2.8.1 | 0BSD |
