@@ -57,8 +57,8 @@
             any "+" tag removed (and, for Gmail addresses, any dots), used only to stop duplicate accounts.
           </li>
           <li>
-            Optional profile and preference information, such as saved preferences, followed topics, and
-            represented districts.
+            Your preferences: the topics and areas of life you follow, the members of Congress you follow, the bills you
+            watch, and the kinds of bills you want to see.
           </li>
           <li>
             District verification information you submit, including state/district selection and, if you choose
@@ -73,8 +73,9 @@
           </li>
           <li>
             Network information when you verify your district: a one-way hash (an irreversibly scrambled form) of
-            your device's IP address. We do not store the IP address itself, and we do not look up where it is
-            located. We keep the hash only to investigate abuse of district verification.
+            your device's IP address. We do not store the IP address itself, apart from the security audit log
+            described in section 4, and we do not look up where it is located. We keep the hash only to investigate
+            abuse of district verification.
           </li>
           <li>
             Device and notification information, including device identifier, push token, and notification settings.
@@ -89,25 +90,63 @@
             link to the installation.
           </li>
           <li>
-            In-app activity records required to provide app features, including feedback submissions and
-            preference updates.
+            Your votes. When you vote Yea, Nay or Abstain on a bill, we store your vote and any reasons you pick for
+            it, linked to your account, with the time and, if your district is verified, your verified state and
+            district. If your verification changes, the state and district stored with your earlier votes may be
+            updated to match. Other people never see how you voted. Results show only combined counts, and a state
+            or district breakdown appears only after enough people there have voted. Results never appear on our
+            website.
+          </li>
+          <li>
+            Your Civic Score and Civic Profile, which are worked out from your votes and shown only to you. We keep
+            your score's totals (votes, best streak and honors earned) with your account.
+          </li>
+          <li>
+            Your Weekly Brief. Each week we build it from your preferences and votes, and keep a copy so the app can
+            show it.
+          </li>
+          <li>Your answer to whether you are 18 or older, and when you gave it (see section 7).</li>
+          <li>
+            Emails you send us, for example through Contact us or Report a problem in the app: your email address and
+            what you write. We use them to answer you and to fix what you report.
+          </li>
+          <li>
+            Records the app needs to work, such as which bill updates we have notified you about (kept a few days)
+            and a count of your votes for the day (to limit abuse). Voting on a bill also follows it for updates.
           </li>
         </ul>
+        <p>
+          Earlier versions of the app (1.1 and before) asked for your political party, gender and birth year. We have
+          deleted the answers they stored, and the current app does not ask for them. If an older version sends one,
+          we delete it within a day.
+        </p>
+        <p>
+          <strong>Our website.</strong> When you visit billboard-project.com or open a shared bill page on
+          share.billboard-project.com, our hosting service records standard request logs (IP address, time, page,
+          referrer and browser), which we keep for 30 days for security and operations. The site sets no cookies and
+          uses no analytics or third-party trackers. Billboard does not track you across other sites or apps, so Do
+          Not Track signals do not change what it does.
+        </p>
 
         <h2 class="heading">2. How We Use Information</h2>
         <ul>
           <li>Provide, maintain, and secure your account and app features.</li>
           <li>Personalize bill feeds, notifications, and related content.</li>
-          <li>Process and store your feedback and preference settings.</li>
+          <li>Store your votes and preferences, and show combined results.</li>
           <li>Verify district data when you request district verification.</li>
           <li>Detect abuse, prevent fraud, troubleshoot issues, and improve service reliability.</li>
+          <li>Answer the emails you send us.</li>
         </ul>
 
         <h2 class="heading">3. Sharing and Disclosure</h2>
         <p>
           We do not sell your personal information. We may share limited data with service providers who
           operate app infrastructure on our behalf (for example AWS services used for authentication, storage,
-          messaging, and push delivery), and when required by law or valid legal process.
+          messaging, and push delivery), and when required by law or valid legal process. Our service providers
+          include Amazon Web Services (AWS), which runs the app's services and stores their data; Apple, which
+          delivers push notifications and provides App Attest and DeviceCheck; and Microsoft 365, which hosts our
+          email, including the emails you send us. These service providers process the data only on our behalf,
+          under terms that protect it at least as well as this policy.
         </p>
         <p>
           When you choose address verification, the address you enter is sent to the United States Census
@@ -129,11 +168,16 @@
         <p>
           We keep short-lived backups so we can recover from outages and mistakes. Our databases can be restored to
           any point in the previous 35 days. Each night we also back up the sign-in directory: your email address,
-          account identifier, state, and district (not your political party, other profile details, or password).
+          account identifier, state, and district (not other profile details or your password).
           Each of those copies is deleted about two weeks after it is made. When you delete your account, your data
           is removed from the live service right away, and its copies in these backups are deleted as the backups
           expire, within about five weeks. If we ever restore from a backup, we do not restore accounts that were deleted after that
           backup was taken.
+        </p>
+        <p>
+          Our service's operational logs record your account identifier with requests and are kept for 30 days. Our
+          cloud provider's security audit log records each sign-in and account request, with the device's IP address
+          and your account identifier, and we keep it for one year.
         </p>
 
         <h2 class="heading">5. Security</h2>
@@ -149,17 +193,18 @@
           <li>
             You can delete your account and its data from within the app (Profile &rarr; Settings &rarr; Delete
             account and data; in version 1.1 and earlier, Profile &rarr; Delete Account And Data).
-            Deletion removes your votes, preferences, device registrations, digests, and verification record,
-            including the email hashes described above and your account's links to the address hashes and to your app
-            installation.
+            Deletion removes your votes, preferences, device registrations, Weekly Briefs, Civic Score record, and
+            verification record, including the email hashes described above and your account's links to the address
+            hashes and to your app installation.
           </li>
           <li>You may also ask for help with your account or data by email (see section 10).</li>
         </ul>
 
         <h2 class="heading">7. Children’s Privacy</h2>
         <p>
-          Billboard is not directed to children under 13, and we do not knowingly collect personal information
-          from children under 13.
+          Billboard is for adults 18 and older. The app asks whether you are 18 or older, and we keep your answer and
+          when you gave it. An account that answers no cannot vote or save settings, and the answer cannot be changed
+          in the app.
         </p>
 
         <h2 class="heading">8. Billboard Is Open Source</h2>
