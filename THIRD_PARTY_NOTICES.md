@@ -141,16 +141,16 @@ Licences: Apache-2.0 112, MIT 4, 0BSD 1.
 
 ## npm packages: infra/
 
-Used by the CDK app at synth and deploy time; a few run inside deployed custom resources. 97 runtime packages (infra/package-lock.json).
+Used by the CDK app at synth and deploy time; a few run inside deployed custom resources. 99 runtime packages (infra/package-lock.json).
 
-Licences: Apache-2.0 80, MIT 11, ISC 3, (MIT OR GPL-3.0-or-later) 1, 0BSD 1, BlueOak-1.0.0 1.
+Licences: Apache-2.0 80, MIT 12, BlueOak-1.0.0 3, ISC 2, (MIT OR GPL-3.0-or-later) 1, 0BSD 1.
 
 | Package | Version | Licence |
 |---|---|---|
-| `@aws-cdk/asset-awscli-v1` | 2.2.292 | Apache-2.0 |
+| `@aws-cdk/asset-awscli-v1` | 2.2.297 | Apache-2.0 |
 | `@aws-cdk/asset-node-proxy-agent-v6` | 2.1.3 | Apache-2.0 |
-| `@aws-cdk/cloud-assembly-api` (bundled inside its parent package) | 2.2.6 | Apache-2.0 |
-| `@aws-cdk/cloud-assembly-schema` | 54.25.0 | Apache-2.0 |
+| `@aws-cdk/cloud-assembly-api` (bundled inside its parent package) | 2.5.0 | Apache-2.0 |
+| `@aws-cdk/cloud-assembly-schema` | 55.7.0 | Apache-2.0 |
 | `@aws-crypto/sha256-browser` | 5.2.0 | Apache-2.0 |
 | `@aws-crypto/sha256-js` | 5.2.0 | Apache-2.0 |
 | `@aws-crypto/supports-web-crypto` | 5.2.0 | Apache-2.0 |
@@ -179,9 +179,10 @@ Licences: Apache-2.0 80, MIT 11, ISC 3, (MIT OR GPL-3.0-or-later) 1, 0BSD 1, Blu
 | `@aws-sdk/util-user-agent-browser` | 3.972.8 | Apache-2.0 |
 | `@aws-sdk/util-user-agent-node` | 3.973.10 | Apache-2.0 |
 | `@aws-sdk/xml-builder` | 3.972.41 | Apache-2.0 |
-| `@aws/cloudformation-validate` (bundled inside its parent package) | 1.12.1 | Apache-2.0 |
+| `@aws/cloudformation-validate` (bundled inside its parent package) | 1.17.1 | Apache-2.0 |
 | `@aws/lambda-invoke-store` | 0.2.4 | Apache-2.0 |
 | `@balena/dockerignore` (bundled inside its parent package) | 1.0.2 | Apache-2.0 |
+| `@isaacs/nonrecursive-glob-match` (bundled inside its parent package) | 1.1.0 | BlueOak-1.0.0 |
 | `@smithy/abort-controller` | 4.2.12 | Apache-2.0 |
 | `@smithy/config-resolver` | 4.4.13 | Apache-2.0 |
 | `@smithy/core` | 3.23.12 | Apache-2.0 |
@@ -225,22 +226,23 @@ Licences: Apache-2.0 80, MIT 11, ISC 3, (MIT OR GPL-3.0-or-later) 1, 0BSD 1, Blu
 | `@smithy/util-utf8` | 2.3.0 | Apache-2.0 |
 | `@smithy/util-utf8` | 4.2.2 | Apache-2.0 |
 | `@smithy/uuid` | 1.1.2 | Apache-2.0 |
-| `aws-cdk-lib` | 2.273.0 | Apache-2.0 |
+| `aws-cdk-lib` | 2.278.0 | Apache-2.0 |
 | `balanced-match` (bundled inside its parent package) | 4.0.4 | MIT |
 | `bowser` | 2.14.1 | MIT |
-| `brace-expansion` (bundled inside its parent package) | 5.0.12 | MIT |
+| `brace-expansion` (bundled inside its parent package) | 5.0.13 | MIT |
 | `case` (bundled inside its parent package) | 1.6.3 | (MIT OR GPL-3.0-or-later) |
 | `constructs` | 10.6.0 | Apache-2.0 |
-| `fs-extra` (bundled inside its parent package) | 11.3.6 | MIT |
-| `graceful-fs` (bundled inside its parent package) | 4.2.11 | ISC |
+| `fs-extra` (bundled inside its parent package) | 11.4.1 | MIT |
+| `graceful-fs` (bundled inside its parent package) | 4.2.12 | BlueOak-1.0.0 |
 | `ignore` (bundled inside its parent package) | 5.3.2 | MIT |
+| `json-source-map` (bundled inside its parent package) | 0.6.1 | MIT |
 | `jsonfile` (bundled inside its parent package) | 6.2.1 | MIT |
 | `jsonschema` (bundled inside its parent package) | 1.5.0 | MIT |
 | `mime-db` (bundled inside its parent package) | 1.52.0 | MIT |
 | `mime-types` (bundled inside its parent package) | 2.1.35 | MIT |
-| `minimatch` (bundled inside its parent package) | 10.2.5 | BlueOak-1.0.0 |
+| `minimatch` (bundled inside its parent package) | 11.0.9 | BlueOak-1.0.0 |
 | `punycode` (bundled inside its parent package) | 2.3.1 | MIT |
-| `semver` (bundled inside its parent package) | 7.8.5 | ISC |
+| `semver` (bundled inside its parent package) | 7.8.6 | ISC |
 | `tslib` | 2.8.1 | 0BSD |
 | `universalify` (bundled inside its parent package) | 2.0.1 | MIT |
 | `yaml` (bundled inside its parent package) | 1.10.3 | ISC |

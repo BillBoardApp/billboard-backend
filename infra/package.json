@@ -20,7 +20,7 @@
   "devDependencies": {
     "@types/jest": "^30.0.0",
     "@types/node": "22.7.9",
-    "aws-cdk": "^2.1136.0",
+    "aws-cdk": "^2.1149.0",
     "esbuild": "^0.25.0",
     "jest": "^30.5.2",
     "ts-jest": "^29.2.5",
@@ -30,7 +30,7 @@
   "dependencies": {
     "@aws-sdk/client-secrets-manager": "^3.758.0",
     "@aws-sdk/client-sns": "^3.758.0",
-    "aws-cdk-lib": "^2.273.0",
+    "aws-cdk-lib": "^2.278.0",
     "constructs": "^10.0.0"
   },
   "overrides": {
