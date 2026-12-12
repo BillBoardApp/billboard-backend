@@ -1703,8 +1703,10 @@ export class MonitoringStack extends cdk.Stack {
       dashboardName: 'BillboardOps',
       defaultInterval: cdk.Duration.days(1),
     });
+    // Since aws-cdk-lib 2.278 a text widget defaults to a transparent background. Earlier versions left the property
+    // out, so CloudWatch drew it solid; SOLID keeps the dashboard as it was.
     const sectionHeader = (markdown: string) =>
-      new cloudwatch.TextWidget({ markdown, width: 24, height: 1 });
+      new cloudwatch.TextWidget({ markdown, width: 24, height: 1, background: cloudwatch.TextWidgetBackground.SOLID });
     const alarmStatusWidget = (title: string, group: AlarmGroup, width: number, height: number) =>
       new cloudwatch.AlarmStatusWidget({
         title,
