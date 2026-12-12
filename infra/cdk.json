@@ -104,6 +104,7 @@
     "@aws-cdk/aws-kms:applyImportedAliasPermissionsToPrincipal": false,
     "@aws-cdk/aws-lambda:useCdkManagedLogGroup": false,
     "@aws-cdk/aws-route53-patterns:useDistribution": false,
+    "@aws-cdk/aws-s3-deployment:modernResource": false,
     "@aws-cdk/aws-signer:signingProfileNamePassedToCfn": false,
     "@aws-cdk/core:annotationsInValidationReport": false,
     "@aws-cdk/core:explicitStackTags": false,
