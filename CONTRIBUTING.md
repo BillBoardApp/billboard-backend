@@ -67,7 +67,7 @@ Apache-2.0.
 
 ## Local checks
 
-Use Node 24 (`.nvmrc`). From the repository root:
+Use Node 24 (`.nvmrc` names the exact version CI uses). From the repository root:
 
 ```bash
 npm run setup     # npm ci in contracts/, services/ and infra/

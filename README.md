@@ -29,7 +29,8 @@ against account-integrity limits and Apple App Attest, each behind a switch.
 
 ## Build and test locally
 
-You need Node 24 (`.nvmrc`; `nvm use` finds it), npm, `bash` and `git`. No AWS account, credentials or secrets.
+You need Node 24 (`.nvmrc` names the exact version CI uses; `nvm install` gets it), npm, `bash` and `git`. No AWS
+account, credentials or secrets.
 
 ```bash
 npm run setup     # npm ci in contracts/, services/ and infra/
