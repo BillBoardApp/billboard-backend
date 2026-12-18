@@ -161,6 +161,11 @@ those aliases as they are. Judge a diff by its other lines: `Code`, `Version`, I
 is compiled into the release zips, so a code change shows only as a new `Code` and `Version` for that function. The
 release builds are deterministic, so an unchanged function shows no lines at all.
 
+CDK writes the Node version it runs on into every stack's metadata, so a new Node version changes every template and
+lists those alias lines in every stack with functions. `.nvmrc` therefore names an exact version, and the workflows
+install that one whatever the runner image has. Raise it in a pull request of its own, soon after a Node 24 security
+release, and expect the alias lines once, in the next diff.
+
 ## Rolling back
 
 - **A whole change:** revert it on `main` through a pull request, then diff and deploy as usual. This rolls back
