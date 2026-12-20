@@ -1024,6 +1024,98 @@ describe("the headline and labels (S2)", () => {
   });
 });
 
+// Project decision of 2026-12-19: app 1.3 shows a voted bill once, under Your bills, so a headline that counts the
+// sections did not match its page. The stored headline stays as it was; 1.3 and later are served these counts.
+describe("the headline app 1.3 and later get for a brief with Your bills (yourBillsHeadlineCounts)", () => {
+  const { weeklyDigestHeadline, yourBillsHeadlineCounts } =
+    require("../shared/weeklyDigestBuilder") as typeof import("../shared/weeklyDigestBuilder");
+  const acted = (day: string) => processed({ actions: [{ actionDate: day, text: "Passed the House." }] });
+  const NONE = { attention: 0, moved: 0, members: 0, quickLook: 0 };
+
+  it("matches the page for the example of the decision, and leaves the stored headline alone", async () => {
+    const MEMBERS = { A000001: "Rep. Ann Ash", B000002: "Rep. Bo Birch", C000003: "Sen. Cy Cedar" };
+    // Six voted bills that passed; hr6 is also a followed member's, so it is under What moved this week too.
+    const voted = [6, 7, 8, 9, 10, 11].map((number) => `BILLS-119hr${number}`);
+    const digest = await build({
+      items: [
+        ...["BILLS-119hr1", "BILLS-119hr2", "BILLS-119hr3"].map((guid) => entry(guid)),
+        entry("BILLS-119hr4", { sponsors: ["A000001"] }),
+        entry("BILLS-119hr5", { sponsors: ["B000002"] }),
+        ...voted.map((guid) =>
+          entry(guid, {
+            billStatus: "Passed",
+            subCategories: [],
+            sponsors: guid === "BILLS-119hr6" ? ["C000003"] : [],
+          }),
+        ),
+      ],
+      bills: Object.fromEntries(voted.map((guid) => [guid, acted("2026-03-18")])),
+      watched: ["BILLS-119hr1", "BILLS-119hr2", "BILLS-119hr3"],
+      followed: Object.keys(MEMBERS),
+      memberNames: MEMBERS,
+      votedOn: voted,
+    });
+
+    expect(digest!.yourBills).toHaveLength(6);
+    expect(section(digest, "moved_this_week").map((item) => item.billGuid)).toContain("BILLS-119hr6");
+    // A member item can name a bill under Your bills; it stays.
+    expect(section(digest, "representatives").map((item) => item.billGuid)).toContain("BILLS-119hr6");
+    expect(digest!.summary).toBe("3 bills need your attention, 3 more moved, and 3 members you follow had bills move.");
+
+    const counts = yourBillsHeadlineCounts(digest!);
+    expect(counts).toEqual({ yourBills: 6, attention: 3, moved: 2, members: 3, quickLook: 0 });
+    expect(weeklyDigestHeadline(counts!)).toBe(
+      "6 bills you voted on moved, 3 more need your attention, 2 more moved, and 3 members you follow had bills move.",
+    );
+  });
+
+  it("counts a companion pair once, listed under Your bills and in Needs attention by different bills", async () => {
+    const HOUSE = "BILLS-119hr1285ih";
+    const SENATE = "BILLS-119s570is";
+    const digest = await build({
+      items: [
+        entry(HOUSE, { billStatus: "Passed", subCategories: [] }),
+        entry(SENATE, { billStatus: "Updated", subCategories: [] }),
+      ],
+      bills: { [HOUSE]: acted("2026-03-19"), [SENATE]: acted("2026-03-18") },
+      topics: [],
+      companions: [[HOUSE, SENATE]],
+      votedOn: [HOUSE],
+    });
+
+    expect(section(digest, "needs_attention").map((item) => item.billGuid)).toEqual([SENATE]);
+    expect(digest!.summary).toBe("One bill needs your attention.");
+    expect(yourBillsHeadlineCounts(digest!)).toEqual({ ...NONE, yourBills: 1 });
+  });
+
+  it("has no counts for a brief with no Your bills", async () => {
+    const digest = await build({ items: [entry("BILLS-119hr1")] });
+
+    expect(digest!.yourBills).toBeUndefined();
+    expect(yourBillsHeadlineCounts(digest!)).toBeNull();
+    expect(yourBillsHeadlineCounts({ ...digest!, yourBills: [] })).toBeNull();
+  });
+
+  it.each([
+    [{ yourBills: 6 }, "6 bills you voted on moved this week."],
+    [{ yourBills: 1 }, "One bill you voted on moved this week."],
+    [{ yourBills: 1, attention: 1 }, "One bill you voted on moved, and one more needs your attention."],
+    [{ yourBills: 2, attention: 2 }, "2 bills you voted on moved, and 2 more need your attention."],
+    [{ yourBills: 2, moved: 1 }, "2 bills you voted on moved, and one more moved."],
+    [{ yourBills: 2, moved: 3 }, "2 bills you voted on moved, and 3 more moved."],
+    [{ yourBills: 2, members: 1 }, "2 bills you voted on moved, and one member you follow had a bill move."],
+    [{ yourBills: 2, quickLook: 1 }, "2 bills you voted on moved, and one more is worth a look."],
+    [
+      { yourBills: 1, attention: 1, moved: 1, members: 1, quickLook: 2 },
+      "One bill you voted on moved, one more needs your attention, one more moved, one member you follow had a bill move, and 2 more are worth a look.",
+    ],
+    // No Your bills: the words of the stored headline.
+    [{ yourBills: 0, attention: 1, moved: 1 }, "One bill needs your attention, and one more moved."],
+  ])("words %j", (counts, headline) => {
+    expect(weeklyDigestHeadline({ ...NONE, ...counts })).toBe(headline);
+  });
+});
+
 describe("a decided bill the user voted on leaves Needs attention (S2)", () => {
   it.each(["Passed", "Failed", "Finalized"] as const)(
     "a %s bill in a followed topic: under Moved this week, 'You voted on this'",

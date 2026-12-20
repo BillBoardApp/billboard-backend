@@ -31,9 +31,10 @@ import {
  *   bottom line (soWhat) under "what it does". Never the same sentence as the summary or the title.
  * - A member item names its bills ("Cosponsored H.R. 77 and 1 more bill that moved this week."), counted over
  *   every candidate of the week, not only the dozen the sections draw on.
- * - The headline counts the sections' items and says "members you follow"; it never says a member "took
+ * - The stored headline counts the sections' items and says "members you follow"; it never says a member "took
  *   action", since all the brief knows is that a followed member sponsors or cosponsors a bill that moved. It
- *   stays within the three lines app 1.1's Updates card shows (see `weeklyDigestHeadline`).
+ *   stays within the three lines app 1.1's Updates card shows (see `weeklyDigestHeadline`). App 1.3 and later get a
+ *   brief with Your bills under a headline that counts what their page shows (`yourBillsHeadlineCounts`).
  * - A decided bill the user already voted on has nothing left to ask, so it leaves "Needs attention".
  * - A ceremonial resolution (shared/commemorativeResolutions.ts) never counts as a topic or life-area match,
  *   never shows in "Worth a quick look" and ranks last, unless the user watches it or voted on it. The official
@@ -49,7 +50,7 @@ import {
  *   built apart from the sections, from the voted bills themselves, so a voted bill no section would show (one that
  *   passed, failed, became law or is new, with no watch, followed member, topic or life area) is listed too. A
  *   companion group is listed once, stood for by a member that moved in the week. The sections are built exactly as
- *   before, so 1.1 and 1.2, which never read the list, keep every item they showed, and the headline still counts
+ *   before, so 1.1 and 1.2, which never read the list, keep every item they showed, and the stored headline counts
  *   section items: a bill listed here can also be in a section (project decision 2026-11-25). App 1.3 shows it once,
  *   here, matching the two by companion group (the manifest's companionGroups), not by billGuid alone. It also has the
  *   same billGuid in both lists, a companion group included: the item here takes the guid of the section's item, which
@@ -776,6 +777,15 @@ function capitalize(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+/** The headline's counts: each section's items and, for app 1.3 and later only, the bills under Your bills this week. */
+export interface WeeklyDigestHeadlineCounts {
+  yourBills?: number;
+  attention: number;
+  moved: number;
+  members: number;
+  quickLook: number;
+}
+
 /**
  * The headline: what each section holds, in page order. "2 bills need your attention, 3 more moved, 2 members you
  * follow had bills move, and one more is worth a look." A member "had a bill move": their name is on a bill that
@@ -785,23 +795,32 @@ function capitalize(text: string): string {
  * WeeklyDigestViews.swift:30-33), on a line 295 pt wide on a 375 pt phone. The clauses are kept short so the
  * longest headline (115 characters, every section at one) fits three lines there at the default text size and the
  * next one up; 1.2 shows it whole.
+ *
+ * With `yourBills` (app 1.3 and later, project decision of 2026-12-19) it starts with the bills the reader voted on, as
+ * the page does, and every other bill is one "more": "6 bills you voted on moved, 3 more need your attention, 2 more
+ * moved, and 3 members you follow had bills move." 1.3 shows it whole.
  */
-export function weeklyDigestHeadline(counts: {
-  attention: number;
-  moved: number;
-  members: number;
-  quickLook: number;
-}): string {
-  const { attention, moved, members, quickLook } = counts;
+export function weeklyDigestHeadline(counts: WeeklyDigestHeadlineCounts): string {
+  const { yourBills = 0, attention, moved, members, quickLook } = counts;
   const count = (value: number): string => (value === 1 ? "one" : String(value));
   const clauses: string[] = [];
 
+  if (yourBills > 0) {
+    const alone = attention + moved + members + quickLook === 0;
+    clauses.push(`${count(yourBills)} ${billsWord(yourBills)} you voted on moved${alone ? " this week" : ""}`);
+  }
+
   if (attention > 0) {
-    clauses.push(attention === 1 ? "one bill needs your attention" : `${attention} bills need your attention`);
+    const bills = yourBills > 0 ? "more" : billsWord(attention);
+    clauses.push(`${count(attention)} ${bills} ${attention === 1 ? "needs" : "need"} your attention`);
   }
 
   if (moved > 0) {
-    clauses.push(attention > 0 ? `${count(moved)} more moved` : `${count(moved)} ${billsWord(moved)} moved this week`);
+    clauses.push(
+      yourBills > 0 || attention > 0
+        ? `${count(moved)} more moved`
+        : `${count(moved)} ${billsWord(moved)} moved this week`,
+    );
   }
 
   if (members > 0) {
@@ -813,7 +832,7 @@ export function weeklyDigestHeadline(counts: {
   if (quickLook > 0) {
     const verb = quickLook === 1 ? "is" : "are";
     clauses.push(
-      attention > 0 || moved > 0
+      yourBills > 0 || attention > 0 || moved > 0
         ? `${count(quickLook)} more ${verb} worth a look`
         : `${count(quickLook)} ${billsWord(quickLook)} ${verb} worth a look`,
     );
@@ -830,6 +849,46 @@ export function weeklyDigestHeadline(counts: {
         ? `${clauses[0]}, and ${clauses[1]}`
         : `${clauses.slice(0, -1).join(", ")}, and ${clauses[clauses.length - 1]}`;
   return `${capitalize(sentence)}.`;
+}
+
+/** The headline count each section's items go to. */
+const HEADLINE_COUNT_OF_SECTION: ReadonlyMap<string, "attention" | "moved" | "members" | "quickLook"> = new Map([
+  ["needs_attention", "attention"],
+  ["moved_this_week", "moved"],
+  ["representatives", "members"],
+  ["worth_quick_look", "quickLook"],
+] as const);
+
+/**
+ * The headline's counts for a stored brief as app 1.3 shows it (project decision of 2026-12-19): each Your bills bill
+ * once, and no section counts it again; member items stay. Bills match by plain guid, which is enough for a companion
+ * group: the builder gives it one billGuid in both lists (see buildWeeklyDigest). Null, so the stored headline stays,
+ * for a brief with no Your bills and for one that does not read as the builder writes it (no sections, a section or
+ * item of an unknown kind, a bill with no readable guid).
+ */
+export function yourBillsHeadlineCounts(digest: WeeklyDigest): WeeklyDigestHeadlineCounts | null {
+  if (!Array.isArray(digest.yourBills) || digest.yourBills.length === 0 || !Array.isArray(digest.sections)) return null;
+  const guidOf = (item: WeeklyDigestItem | null): string | null =>
+    item?.kind === "bill" ? plainBillGuid(item.billGuid) : null;
+
+  const yourGuids = new Set<string>();
+  for (const item of digest.yourBills) {
+    const guid = guidOf(item);
+    if (!guid) return null;
+    yourGuids.add(guid);
+  }
+
+  const counts = { yourBills: yourGuids.size, attention: 0, moved: 0, members: 0, quickLook: 0 };
+  for (const section of digest.sections) {
+    const key = HEADLINE_COUNT_OF_SECTION.get(section?.kind);
+    if (!key || !Array.isArray(section.items)) return null;
+    for (const item of section.items) {
+      const guid = guidOf(item);
+      if (!guid && item?.kind !== "member") return null;
+      if (!guid || !yourGuids.has(guid)) counts[key] += 1;
+    }
+  }
+  return counts;
 }
 
 /** The companion group of a bill (a suffixed guid counts as its plain guid), if any. */
