@@ -275,7 +275,7 @@ means the mild mode. With a table variable unset, that feature is off.
 | `REFETCH_UNCHANGED_MODE` (REL-57) | `fetchRawBill` | `off`, `watch` (shipped), `on` | `off` when unset; an unknown value is `watch` |
 | `OLDER_COPY_RECHECK` (REL-56) | `fetchRawBill` | `off`, `watch`, `on` (shipped) | `off` when unset; an unknown value is `watch` |
 | `OLDER_COPY_RECHECK_DELAY_SECONDS`, `OLDER_COPY_MAX_RECHECKS`, `OLDER_COPY_LISTING_WINDOW_SECONDS` | `fetchRawBill` | unset | `900` (at most 900), `5` (at most 5; `2` until 2026-11-25), `480` (only for a message without `listedFrom`) |
-| `FETCH_COALESCE_MODE` (REL-57) | `fetchRawBill` | `off`, `watch` (shipped), `on` | `off` when unset; an unknown value is `watch` |
+| `FETCH_COALESCE_MODE` (REL-57) | `fetchRawBill` | `off`, `watch`, `on` (since 2026-12-21) | `off` when unset; an unknown value is `watch` |
 | `FETCH_COALESCE_SECONDS` (REL-57) | `fetchRawBill` | `900` | `900` (at most 900; `0` never defers) |
 | `BILL_XML_SOURCES` | `fetchRawBill` | `govinfo,congress` (shipped), `congress,govinfo`, `congress` | `govinfo,congress`; unknown names are ignored |
 | `BILL_XML_REUSE_SAME_VERSION` | `fetchRawBill` | `on` (shipped), `off` | `on` (anything but `off`) |
