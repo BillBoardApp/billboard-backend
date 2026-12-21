@@ -457,16 +457,16 @@ describe("CongressIntegrationServiceStack", () => {
   });
 
   // REL-57 (approved 2026-12-11): a repeat listing covered by a later fetch, or sent back once when the bill was fetched
-  // less than 900 s ago. It ships "watch" (logs and counts only); under "on" the delayed send goes to UpdatedBillsQueue
+  // less than 900 s ago. "on" since 2026-12-21 ("watch" only logs and counts): the delayed send goes to UpdatedBillsQueue
   // through TEXT_RETRY_QUEUE_URL and the send grant the text retry has, and 900 s is SQS's largest delay.
-  test("FetchRawBill gets FETCH_COALESCE_MODE (watch) and FETCH_COALESCE_SECONDS (900) from their constants, and only FetchRawBill", () => {
-    expect(FETCH_COALESCE_MODE).toBe("watch");
+  test("FetchRawBill gets FETCH_COALESCE_MODE (on) and FETCH_COALESCE_SECONDS (900) from their constants, and only FetchRawBill", () => {
+    expect(FETCH_COALESCE_MODE).toBe("on");
     expect(FETCH_COALESCE_SECONDS).toBe(900);
     templates.congressTemplate.hasResourceProperties("AWS::Lambda::Function", {
       FunctionName: "FetchRawBill",
       Environment: {
         Variables: Match.objectLike({
-          FETCH_COALESCE_MODE: "watch",
+          FETCH_COALESCE_MODE: "on",
           FETCH_COALESCE_SECONDS: "900",
           TEXT_RETRY_QUEUE_URL: Match.anyValue(),
         }),

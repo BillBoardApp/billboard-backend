@@ -225,7 +225,10 @@ export const OLDER_COPY_RECHECK: 'off' | 'watch' | 'on' = 'on';
 // repeat listing waits at most until 900 s after the stored copy's fetch started, which is up to about 15 minutes after
 // the listing when that fetch started just before it (the replay of the 2026-12-04 to 12-10 listings, evenly spaced,
 // showed 10), a bill's first listing never. 'watch' and 'off' are the rollback (docs/RUNBOOK.md 6.4).
-export const FETCH_COALESCE_MODE: 'off' | 'watch' | 'on' = 'watch';
+// 'on' since 2026-12-21: from 2026-12-19T02:00Z congress.gov re-stamped about 360 bills around the clock (12,353
+// listings in a day), more than FetchRawBill can fetch, so UpdatedBillsQueue fell over 6 hours behind while 99% of the
+// fetches were of listings a later fetch already covered. 'on' drops those, so a backlog shrinks instead of growing.
+export const FETCH_COALESCE_MODE: 'off' | 'watch' | 'on' = 'on';
 export const FETCH_COALESCE_SECONDS = 900;
 
 // EnrichOfficialVotes congress.gov budget and deferral
