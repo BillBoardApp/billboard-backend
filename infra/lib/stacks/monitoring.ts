@@ -84,7 +84,8 @@ export const PIPELINE_METRIC_NAMESPACE = 'BillBoard/Pipeline';
 /**
  * C1.10: where CleanupOrphanedUsers writes AccountDeletionsStuck. REL-53: also its unconfirmed sign-up step's counts
  * (UnconfirmedSignUpsDeleted, Expired, Pending, Skipped by Reason, UnconfirmedSignUpCleanupErrors and CapReached), its
- * SignUpsConfirmed (users created in the 24 hours before the run and CONFIRMED by it) and PreSignUpCheck's
+ * SignUpsConfirmed (users created in the 24 hours before the run and CONFIRMED by it), its AccountsDayOld and
+ * AccountsDayOldWithState (UX-40: those created 24 to 48 hours before it, and how many have a state) and PreSignUpCheck's
  * SignUpAllowed (real sign-ups let through; the filter check's probes are left out). UX-40 L7: FetchFeedback's
  * VoteExportFailed (a GET /account-data/votes that answered 500).
  */
@@ -1984,13 +1985,15 @@ export class MonitoringStack extends cdk.Stack {
       integrityGraph('Sign-up filter check probes: hits and rejections, 1h sum', ['SignUpProbeHit', 'SignUpProbeRejected']),
       // REL-53 (S17): real sign-ups. SignUpAllowed leaves out the filter check's probes, which AWS/Cognito
       // SignUpSuccesses counts, and the probes never confirm; a sign-up still unconfirmed after
-      // UNCONFIRMED_SIGNUP_MAX_AGE_HOURS is deleted once (delete mode). SignUpsConfirmed, Expired and Pending are levels counted once a run, so each shows its
+      // UNCONFIRMED_SIGNUP_MAX_AGE_HOURS is deleted once (delete mode). SignUpsConfirmed, AccountsDayOld, Expired and Pending are levels counted once a run, so each shows its
       // day's maximum (a hand run repeats the day's count); SignUpAllowed and Deleted are events, summed.
       new cloudwatch.GraphWidget({
-        title: `Sign-ups (not probes): let through by PreSignUpCheck and confirmed (left); unconfirmed after ${UNCONFIRMED_SIGNUP_MAX_AGE_HOURS} h, deleted, still pending (right), 1d`,
+        title: `Sign-ups (not probes): let through by PreSignUpCheck, confirmed, a day old, and a day old with a state (left); unconfirmed after ${UNCONFIRMED_SIGNUP_MAX_AGE_HOURS} h, deleted, still pending (right), 1d`,
         left: [
           accountsMetric('SignUpAllowed', 'Sum'),
           accountsMetric('SignUpsConfirmed', 'Maximum'),
+          accountsMetric('AccountsDayOld', 'Maximum'),
+          accountsMetric('AccountsDayOldWithState', 'Maximum'),
         ],
         right: [
           accountsMetric('UnconfirmedSignUpsExpired', 'Maximum'),
