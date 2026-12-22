@@ -155,11 +155,7 @@ const RULE = resolution(
 );
 
 describe("titlesFromRawBill (REL-51)", () => {
-  const {
-    titlesFromRawBill,
-    capTitle,
-    OFFICIAL_TITLE_MAX_CHARS,
-  } = require("../handlers/billPriorityResolver/billTitles");
+  const { titlesFromRawBill, capTitle, OFFICIAL_TITLE_MAX_CHARS } = require("../shared/billTitles");
 
   it("reads the short titles, latest version first and without duplicates, and the latest official title", () => {
     expect(titlesFromRawBill(SAVE_ACT)).toEqual({
@@ -231,7 +227,7 @@ describe("headline matching and candidate types (REL-51)", () => {
     shortTitlePhrases,
     stemWord,
   } = require("../handlers/billPriorityResolver/headlineMatching");
-  const { titlesFromRawBill } = require("../handlers/billPriorityResolver/billTitles");
+  const { titlesFromRawBill } = require("../shared/billTitles");
 
   const headline = (title: string) => ({ title, normalizedTitle: normalizeText(title) });
 
@@ -1929,11 +1925,7 @@ describe("billPriorityResolver request size (REL-51: Bedrock cost)", () => {
     getSystemPrompt,
   } = require("../handlers/billPriorityResolver/prompts");
   const { requestTextChars } = require("../../scripts/eval/scoring");
-  const {
-    OFFICIAL_TITLE_MAX_CHARS,
-    SHORT_TITLE_MAX_CHARS,
-    MAX_SHORT_TITLES,
-  } = require("../handlers/billPriorityResolver/billTitles");
+  const { OFFICIAL_TITLE_MAX_CHARS, SHORT_TITLE_MAX_CHARS, MAX_SHORT_TITLES } = require("../shared/billTitles");
 
   it("sends the titles only when a bill has them", () => {
     const payload = buildPriorityPayload({
