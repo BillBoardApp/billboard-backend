@@ -274,14 +274,14 @@ describe("headline matching and candidate types (REL-51)", () => {
   it("counts a headline that names the bill by its short title as explicit", () => {
     expect(
       matchHeadlines(saveAct, [
-        headline("House Republicans push SAVE Act vote ahead of midterms - AP News"),
-        headline("Senate Democrats vow to block Safeguard American Voter Eligibility Act - Reuters"),
+        headline("House Republicans push SAVE Act vote ahead of midterms - Example News"),
+        headline("Senate Democrats vow to block Safeguard American Voter Eligibility Act - Example Wire"),
       ]),
     ).toEqual({ explicitHeadlineMatches: 2, shortTitleMatches: 2, headlineOverlapCount: 0 });
   });
 
   it("counts a headline that names it by number as explicit, not as a short-title match", () => {
-    expect(matchHeadlines(saveAct, [headline("What H.R. 22 would change at the DMV - NPR")])).toEqual({
+    expect(matchHeadlines(saveAct, [headline("What H.R. 22 would change at the DMV - Example Radio")])).toEqual({
       explicitHeadlineMatches: 1,
       shortTitleMatches: 0,
       headlineOverlapCount: 0,
@@ -297,7 +297,7 @@ describe("headline matching and candidate types (REL-51)", () => {
     };
     expect(
       matchHeadlines(impeachment, [
-        headline("House Democrats force vote to impeach Homeland Security chief Ellis - AP News"),
+        headline("House Democrats force vote to impeach Homeland Security chief Ellis - Example News"),
       ]),
     ).toEqual({ explicitHeadlineMatches: 0, shortTitleMatches: 0, headlineOverlapCount: 1 });
 
@@ -307,7 +307,7 @@ describe("headline matching and candidate types (REL-51)", () => {
       title: "Rebuke a House member",
       ...titlesFromRawBill(CENSURE),
     };
-    expect(matchHeadlines(censure, [headline("Rivera censured by House over floor remarks - Reuters")])).toEqual({
+    expect(matchHeadlines(censure, [headline("Rivera censured by House over floor remarks - Example Wire")])).toEqual({
       explicitHeadlineMatches: 0,
       shortTitleMatches: 0,
       headlineOverlapCount: 1,
@@ -320,14 +320,14 @@ describe("headline matching and candidate types (REL-51)", () => {
       ...titlesFromRawBill(EXPULSION),
     };
     expect(
-      matchHeadlines(expulsion, [headline("Morgan Lee expelled from House in rare bipartisan vote - AP News")]),
+      matchHeadlines(expulsion, [headline("Morgan Lee expelled from House in rare bipartisan vote - Example News")]),
     ).toEqual({ explicitHeadlineMatches: 0, shortTitleMatches: 0, headlineOverlapCount: 1 });
     // News more often says "expel", "expels" or "expulsion" than "expelled", and rarely gives the number. Billboard's
     // headline does not say "expel", so each overlap below comes from the official title's "Expelling".
     for (const title of [
-      "House votes to expel Rep. Morgan Lee after ethics report - AP News",
-      "House expels Morgan Lee in historic vote - NPR",
-      "Morgan Lee expulsion vote set for Friday - Politico",
+      "House votes to expel Rep. Morgan Lee after ethics report - Example News",
+      "House expels Morgan Lee in historic vote - Example Radio",
+      "Morgan Lee expulsion vote set for Friday - Example Journal",
     ]) {
       expect(matchHeadlines(expulsion, [headline(title)])).toEqual({
         explicitHeadlineMatches: 0,
@@ -336,12 +336,14 @@ describe("headline matching and candidate types (REL-51)", () => {
       });
     }
     // "Morgan" alone is one word, not an overlap.
-    expect(matchHeadlines(expulsion, [headline("Morgan Lee wins primary in Ohio - Reuters")])).toEqual({
+    expect(matchHeadlines(expulsion, [headline("Morgan Lee wins primary in Ohio - Example Wire")])).toEqual({
       explicitHeadlineMatches: 0,
       shortTitleMatches: 0,
       headlineOverlapCount: 0,
     });
-    expect(matchHeadlines(expulsion, [headline("House expels Rep. Morgan Lee: H. Res. 830 passes - NPR")])).toEqual({
+    expect(
+      matchHeadlines(expulsion, [headline("House expels Rep. Morgan Lee: H. Res. 830 passes - Example Radio")]),
+    ).toEqual({
       explicitHeadlineMatches: 1,
       shortTitleMatches: 0,
       headlineOverlapCount: 0,
@@ -369,15 +371,15 @@ describe("headline matching and candidate types (REL-51)", () => {
 
   // Headlines of the same day about other things: none names or concerns the bills below.
   const UNRELATED = [
-    "Lawmakers race to secure votes for stopgap funding bill - NPR",
-    "Government shutdown looms as fiscal year ends without a deal - AP News",
-    "House passes 2026 defense bill as fiscal fights continue - Reuters",
-    "Internal Revenue Service layoffs draw bipartisan criticism - AP News",
-    "Senate panel moves to protect children online - Reuters",
-    "Lawmakers vow support for Ukraine as aid talks stall - AP News",
-    "Health officials warn Congress of a hard flu season - NPR",
-    "Families save on groceries as food prices dip - AP News",
-    "Energy Department rule on gas stoves draws Senate fire - Reuters",
+    "Lawmakers race to secure votes for stopgap funding bill - Example Radio",
+    "Government shutdown looms as fiscal year ends without a deal - Example News",
+    "House passes 2026 defense bill as fiscal fights continue - Example Wire",
+    "Internal Revenue Service layoffs draw bipartisan criticism - Example News",
+    "Senate panel moves to protect children online - Example Wire",
+    "Lawmakers vow support for Ukraine as aid talks stall - Example News",
+    "Health officials warn Congress of a hard flu season - Example Radio",
+    "Families save on groceries as food prices dip - Example News",
+    "Energy Department rule on gas stoves draws Senate fire - Example Wire",
   ].map(headline);
 
   it.each([
@@ -394,7 +396,7 @@ describe("headline matching and candidate types (REL-51)", () => {
       headlineOverlapCount: 0,
     });
     // It is still named by its short title.
-    expect(matchHeadlines(bill, [headline(`House to vote on the ${shortTitle} this week - AP News`)])).toEqual({
+    expect(matchHeadlines(bill, [headline(`House to vote on the ${shortTitle} this week - Example News`)])).toEqual({
       explicitHeadlineMatches: 1,
       shortTitleMatches: 1,
       headlineOverlapCount: 0,
@@ -438,19 +440,22 @@ describe("headline matching and candidate types (REL-51)", () => {
     // The subject still overlaps.
     expect(
       matchHeadlines(nasa, [
-        headline("Senate passes bill funding National Aeronautics and Space Administration through 2028 - Reuters"),
+        headline(
+          "Senate passes bill funding National Aeronautics and Space Administration through 2028 - Example Wire",
+        ),
       ]).headlineOverlapCount,
     ).toBe(1);
     expect(
-      matchHeadlines(waterHeaters, [headline("Senate votes to overturn Biden-era water heater efficiency rule - AP")])
-        .headlineOverlapCount,
+      matchHeadlines(waterHeaters, [
+        headline("Senate votes to overturn Biden-era water heater efficiency rule - Example News"),
+      ]).headlineOverlapCount,
     ).toBe(1);
   });
 
   it("before REL-51 the headline alone found none of these", () => {
     const headlineOnly = { billType: "hr", billNumber: "22", title: saveAct.title };
     expect(
-      matchHeadlines(headlineOnly, [headline("House Republicans push SAVE Act vote ahead of midterms - AP News")]),
+      matchHeadlines(headlineOnly, [headline("House Republicans push SAVE Act vote ahead of midterms - Example News")]),
     ).toEqual({ explicitHeadlineMatches: 0, shortTitleMatches: 0, headlineOverlapCount: 0 });
   });
 
@@ -659,16 +664,16 @@ describe("bill numbers across two Congresses (REL-46)", () => {
 
   it("counts a headline naming H.R. 1 for the newest Congress's H.R. 1 only", () => {
     const newest = newestCongressByNumber([hr1Of119, hr1Of120]);
-    const headlines = [headline("House passes H.R. 1 on a party-line vote - AP News")];
+    const headlines = [headline("House passes H.R. 1 on a party-line vote - Example News")];
     expect(matchHeadlines(hr1Of120, headlines, newest)).toEqual(byNumber);
     expect(matchHeadlines(hr1Of119, headlines, newest)).toEqual(none);
   });
 
   it("still counts a number only an older Congress's bill has", () => {
     const newest = newestCongressByNumber([hr1Of119, hr1Of120, hr1234Of119]);
-    expect(matchHeadlines(hr1234Of119, [headline("President signs H.R. 1234 into law - Reuters")], newest)).toEqual(
-      byNumber,
-    );
+    expect(
+      matchHeadlines(hr1234Of119, [headline("President signs H.R. 1234 into law - Example Wire")], newest),
+    ).toEqual(byNumber);
   });
 
   it("drops an older bill's number match only for a newer bill of the same type", () => {
@@ -680,9 +685,9 @@ describe("bill numbers across two Congresses (REL-46)", () => {
       title: "Sets up a commission",
     };
     const newest = newestCongressByNumber([hr1Of119, s1Of120]);
-    expect(matchHeadlines(hr1Of119, [headline("House passes H.R. 1 on a party-line vote - AP News")], newest)).toEqual(
-      byNumber,
-    );
+    expect(
+      matchHeadlines(hr1Of119, [headline("House passes H.R. 1 on a party-line vote - Example News")], newest),
+    ).toEqual(byNumber);
   });
 
   it("keeps an older bill's short title and word matches", () => {
@@ -690,17 +695,21 @@ describe("bill numbers across two Congresses (REL-46)", () => {
     expect(
       matchHeadlines(
         hr1Of119,
-        [headline("One Big Beautiful Bill Act's Medicaid cuts start in January - AP News")],
+        [headline("One Big Beautiful Bill Act's Medicaid cuts start in January - Example News")],
         newest,
       ),
     ).toEqual({ explicitHeadlineMatches: 1, shortTitleMatches: 1, headlineOverlapCount: 0 });
     expect(
-      matchHeadlines(hr1Of119, [headline("Medicaid and SNAP cuts start as H.R. 1 debate opens - NPR")], newest),
+      matchHeadlines(
+        hr1Of119,
+        [headline("Medicaid and SNAP cuts start as H.R. 1 debate opens - Example Radio")],
+        newest,
+      ),
     ).toEqual({ explicitHeadlineMatches: 0, shortTitleMatches: 0, headlineOverlapCount: 1 });
   });
 
   it("reads a bill's Congress from its guid when its row has none, and never drops a bill whose Congress is unknown", () => {
-    const headlines = [headline("House passes H.R. 1 on a party-line vote - AP News")];
+    const headlines = [headline("House passes H.R. 1 on a party-line vote - Example News")];
     const noCongressField = { ...hr1Of119, congress: "" };
     expect(matchHeadlines(noCongressField, headlines, newestCongressByNumber([noCongressField, hr1Of120]))).toEqual(
       none,
@@ -735,14 +744,14 @@ describe("bill numbers across two Congresses (REL-46)", () => {
     expect(newestShortTitle.get("save act")).toBe(120);
     expect(newestShortTitle.get("safeguard american voter eligibility act")).toBe(119);
 
-    const headlines = [headline("House passes SAVE Act in first week of new Congress - AP News")];
+    const headlines = [headline("House passes SAVE Act in first week of new Congress - Example News")];
     expect(matchHeadlines(save120, headlines, new Map(), newestShortTitle)).toEqual(byShortTitle);
     expect(matchHeadlines(save119, headlines, new Map(), newestShortTitle)).toEqual(none);
     // A short title only the 119th's bill has still names it.
     expect(
       matchHeadlines(
         save119,
-        [headline("Court weighs Safeguard American Voter Eligibility Act rules - Reuters")],
+        [headline("Court weighs Safeguard American Voter Eligibility Act rules - Example Wire")],
         new Map(),
         newestShortTitle,
       ),
@@ -755,9 +764,9 @@ describe("bill numbers across two Congresses (REL-46)", () => {
     const unknown = { ...save119, guid: undefined, congress: "" };
     expect(newestCongressByShortTitle([unknown]).size).toBe(0);
     const newestShortTitle = newestCongressByShortTitle([unknown, save120]);
-    expect(matchHeadlines(unknown, [headline("House passes SAVE Act - AP News")], new Map(), newestShortTitle)).toEqual(
-      byShortTitle,
-    );
+    expect(
+      matchHeadlines(unknown, [headline("House passes SAVE Act - Example News")], new Map(), newestShortTitle),
+    ).toEqual(byShortTitle);
   });
 });
 
@@ -925,12 +934,12 @@ describe("billPriorityResolver with titles and new candidate types (REL-51)", ()
   );
 
   const HEADLINES = [
-    "Senate passes GENIUS Act, sending stablecoin bill to the House - Reuters",
-    "House Republicans push SAVE Act vote ahead of midterms - AP News",
-    "House to vote on H.J.Res. 150 as shutdown deadline nears - NPR",
-    "House Democrats force vote to impeach Homeland Security chief Ellis - AP News",
-    "House votes to censure Rep. Alex Rivera over floor remarks - Reuters",
-    "Lawmakers mark Cybersecurity Awareness Month with House resolution - NPR",
+    "Senate passes GENIUS Act, sending stablecoin bill to the House - Example Wire",
+    "House Republicans push SAVE Act vote ahead of midterms - Example News",
+    "House to vote on H.J.Res. 150 as shutdown deadline nears - Example Radio",
+    "House Democrats force vote to impeach Homeland Security chief Ellis - Example News",
+    "House votes to censure Rep. Alex Rivera over floor remarks - Example Wire",
+    "Lawmakers mark Cybersecurity Awareness Month with House resolution - Example Radio",
   ];
 
   const feedWith = (titles: string[]) => {
@@ -1156,7 +1165,7 @@ describe("billPriorityResolver with titles and new candidate types (REL-51)", ()
 
   it("sends an expulsion and activates it when picked, never the rule for it or a Senate expulsion", async () => {
     route({ rows: [...ROWS, ...EXPULSION_ROWS] });
-    feedWith([...HEADLINES, "House votes to expel Rep. Morgan Lee over fraud charges - AP News"]);
+    feedWith([...HEADLINES, "House votes to expel Rep. Morgan Lee over fraud charges - Example News"]);
     modelReturns([
       { guid: "BILLS-119hres830", score: 90 },
       // Neither was sent, whatever the model says about them.
@@ -1362,8 +1371,8 @@ describe("billPriorityResolver with titles and new candidate types (REL-51)", ()
       },
     ];
     const JANUARY_HEADLINES = [
-      "House passes H.R. 1 on a party-line vote - AP News",
-      "President signs H.R. 1234 into law - Reuters",
+      "House passes H.R. 1 on a party-line vote - Example News",
+      "President signs H.R. 1234 into law - Example Wire",
     ];
 
     it("counts a headline's bill number for the newest Congress's bill of that type and number only", async () => {
@@ -1402,8 +1411,8 @@ describe("billPriorityResolver with titles and new candidate types (REL-51)", ()
     it("reads the titles of named bills first, then of the bills the rule keeps, then of the rest by overlap", async () => {
       useEnv({ MAX_TITLE_LOOKUPS: "4", TITLE_LOOKUP_CONCURRENCY: "1" });
       feedWith([
-        "Senate takes up H.R. 700 on rural broadband grants - AP News",
-        "Wildfire smoke rules for schools stall in committee - Reuters",
+        "Senate takes up H.R. 700 on rural broadband grants - Example News",
+        "Wildfire smoke rules for schools stall in committee - Example Wire",
       ]);
       route({
         rows: [
@@ -1568,7 +1577,7 @@ describe("billPriorityResolver with titles and new candidate types (REL-51)", ()
     // noOfficialTitle would bury the H.Res. the rule keeps whose title could not be read.
     it("counts an H.Res. the rule leaves out as inactive, read or not, and one it keeps without a title as noOfficialTitle", async () => {
       useEnv({ MAX_TITLE_LOOKUPS: "3", TITLE_LOOKUP_CONCURRENCY: "1" });
-      feedWith(["House to vote on H.Res. 903 on Friday - AP News"]);
+      feedWith(["House to vote on H.Res. 903 on Friday - Example News"]);
       const hres = (billNumber: string, actionDays: number): (typeof ROWS)[number] => ({
         guid: `BILLS-119hres${billNumber}`,
         billType: "hres",
@@ -1718,7 +1727,7 @@ describe("billPriorityResolver with titles and new candidate types (REL-51)", ()
       });
 
       it("gives 'H.R. 1' to the 120th's bill only, and leaves the 119th's out as inactive", async () => {
-        feedWith(["House passes H.R. 1 on a party-line vote - AP News"]);
+        feedWith(["House passes H.R. 1 on a party-line vote - Example News"]);
         modelReturns([]);
 
         await loadHandler()();
@@ -1733,7 +1742,7 @@ describe("billPriorityResolver with titles and new candidate types (REL-51)", ()
       });
 
       it("gives 'SAVE Act' to the 120th's bill only, and leaves the 119th's out as inactive", async () => {
-        feedWith(["House passes SAVE Act in first week of new Congress - AP News"]);
+        feedWith(["House passes SAVE Act in first week of new Congress - Example News"]);
         modelReturns([]);
 
         await loadHandler()();
@@ -2000,7 +2009,7 @@ describe("billPriorityResolver request size (REL-51: Bedrock cost)", () => {
   it("stays under 64,000 characters (about 16,000 tokens) at every cap", () => {
     const longText = (chars: number) => "word ".repeat(Math.ceil(chars / 5)).slice(0, chars);
     const headlines = Array.from({ length: 30 }, (_, index) => ({
-      source: "Associated Press",
+      source: "Example Newswire",
       title: longText(300),
       publishedAt: `Wed, 28 Oct 2026 1${index % 10}:00:00 GMT`,
     }));

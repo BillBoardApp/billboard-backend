@@ -78,7 +78,7 @@ describe("billPriorityResolver handler", () => {
           "<item>",
           "<title>Congress races to pass H.R. 400 funding bill</title>",
           "<link>https://example.com/story</link>",
-          "<source>Reuters</source>",
+          "<source>Example Wire</source>",
           `<pubDate>${recentHeadlineDate}</pubDate>`,
           "</item>",
           "</channel></rss>",
@@ -246,7 +246,7 @@ describe("billPriorityResolver handler", () => {
       throw new Error(`Unexpected DynamoDB request: ${JSON.stringify(input)}`);
     });
 
-    const longReason = `Reuters and AP lead with the funding deadline; ${"coverage continues across outlets and regions ".repeat(5)}`;
+    const longReason = `Example Wire and Example News lead with the funding deadline; ${"coverage continues across outlets and regions ".repeat(5)}`;
     mockBedrockSend.mockResolvedValueOnce({
       body: encoder.encode(
         JSON.stringify({
@@ -292,7 +292,7 @@ describe("billPriorityResolver handler", () => {
 
     const capped = reasonFor("BILLS-119hr400");
     expect(capped.length).toBeLessThanOrEqual(140);
-    expect(capped.startsWith("Reuters and AP lead with the funding deadline;")).toBe(true);
+    expect(capped.startsWith("Example Wire and Example News lead with the funding deadline;")).toBe(true);
     expect(capped.endsWith("…")).toBe(true);
     expect(reasonFor("BILLS-119hr500")).toBe("In recent national news coverage.");
   });
@@ -405,7 +405,7 @@ describe("billPriorityResolver prompts", () => {
 
   it("omits alreadyPriority and orders candidates by guid", () => {
     const prompt: string = getUserPrompt({
-      headlines: [{ source: "AP", title: "Headline" }],
+      headlines: [{ source: "Example News", title: "Headline" }],
       candidates: [
         { guid: "BILLS-119s9is", billType: "s", title: "B", alreadyPriority: true, explicitHeadlineMatches: 2 },
         { guid: "BILLS-119hr1ih", billType: "hr", title: "A", alreadyPriority: false },
@@ -427,13 +427,17 @@ describe("billPriorityResolver prompts", () => {
   // LLM-11: the model has no clock of its own to judge how recent a headline is.
   it("opens with the current time, ahead of the payload, and sends only the headline fields the model reads", () => {
     const prompt: string = getUserPrompt({
-      headlines: [{ source: "AP", title: "Headline", normalizedTitle: "headline", sourceKey: "ap" }],
+      headlines: [
+        { source: "Example News", title: "Headline", normalizedTitle: "headline", sourceKey: "example_news" },
+      ],
       candidates: [{ guid: "BILLS-119hr1ih", billType: "hr", title: "A" }],
       maxResults: 3,
       now: NOW,
     });
     expect(prompt.split("\n\n")[0]).toBe("Current time: 2026-03-30T12:00:00.000Z.");
-    expect(JSON.parse(prompt.slice(prompt.indexOf("{"))).headlines).toEqual([{ source: "AP", title: "Headline" }]);
+    expect(JSON.parse(prompt.slice(prompt.indexOf("{"))).headlines).toEqual([
+      { source: "Example News", title: "Headline" },
+    ]);
   });
 
   // The 4.5 body is today's; 5.5 takes effort instead of sampling parameters, and "default" sends none.
@@ -443,7 +447,7 @@ describe("billPriorityResolver prompts", () => {
     ["haiku-5-5", "high", ["anthropic_version", "max_tokens", "output_config", "system", "messages"]],
     ["haiku-5-5", "default", ["anthropic_version", "max_tokens", "system", "messages"]],
   ])("builds the %s body at effort %s with one user turn and no sampling parameters", (profile, effort, keys) => {
-    const headlines = [{ source: "AP", title: "Headline" }];
+    const headlines = [{ source: "Example News", title: "Headline" }];
     const candidates = [{ guid: "BILLS-119hr1ih", billType: "hr", title: "A" }];
     const body = buildPriorityRequestBody(headlines, candidates, {
       profile,
@@ -470,10 +474,12 @@ describe("billPriorityResolver prompts", () => {
 
   it("reads the bills object inside fences or prose, and an answer of no bills", () => {
     const bills = [
-      { guid: "BILLS-119hr1ih", isPriority: true, score: 90.4, confidence: 1.2, reason: "AP leads with it." },
+      { guid: "BILLS-119hr1ih", isPriority: true, score: 90.4, confidence: 1.2, reason: "Example News leads with it." },
     ];
     const expected = {
-      bills: [{ guid: "BILLS-119hr1ih", isPriority: true, score: 90, confidence: 1, reason: "AP leads with it." }],
+      bills: [
+        { guid: "BILLS-119hr1ih", isPriority: true, score: 90, confidence: 1, reason: "Example News leads with it." },
+      ],
     };
 
     expect(parseBedrockResponse(JSON.stringify({ bills }))).toEqual(expected);
@@ -492,7 +498,7 @@ describe("billPriorityResolver prompts", () => {
     ["prose", "No bill is in the news today."],
     [
       "an answer cut after its first entry",
-      '{"bills":[{"guid":"BILLS-119hr1ih","isPriority":true,"score":90,"confidence":0.9,"reason":"AP."},{"guid":"BI',
+      '{"bills":[{"guid":"BILLS-119hr1ih","isPriority":true,"score":90,"confidence":0.9,"reason":"Example News."},{"guid":"BI',
     ],
     ["an object without bills", '{"priority":[]}'],
     ["nothing", ""],
@@ -504,7 +510,9 @@ describe("billPriorityResolver prompts", () => {
     const reason = sanitizePriorityReason(`${"Outlets report steady coverage ".repeat(8)}today.`, 2);
     expect(reason.length).toBeLessThanOrEqual(PRIORITY_REASON_MAX_CHARS);
     expect(reason).toMatch(/coverage…$|report…$|steady…$|Outlets…$/);
-    expect(sanitizePriorityReason("  Covered   by AP and Reuters.  ", 2)).toBe("Covered by AP and Reuters.");
+    expect(sanitizePriorityReason("  Covered   by Example News and Example Wire.  ", 2)).toBe(
+      "Covered by Example News and Example Wire.",
+    );
   });
 
   it("replaces empty or loaded-word reasons with a neutral template", () => {
@@ -844,7 +852,7 @@ describe("billPriorityResolver Bedrock answers (LLM-11)", () => {
       ok: true,
       status: 200,
       text: async () =>
-        `<rss><channel><item><title>Congress races to pass H.R. 400 funding bill</title><link>https://example.com/s</link><source>Reuters</source><pubDate>${recentHeadlineDate}</pubDate></item></channel></rss>`,
+        `<rss><channel><item><title>Congress races to pass H.R. 400 funding bill</title><link>https://example.com/s</link><source>Example Wire</source><pubDate>${recentHeadlineDate}</pubDate></item></channel></rss>`,
     } as Response);
 
     mockDynamoSend.mockImplementation(async (command: DynamoCommand) => {
@@ -1594,7 +1602,7 @@ describe("billPriorityResolver activity rule (REL-51)", () => {
     logSpy = jest.spyOn(console, "log").mockImplementation();
     jest.spyOn(console, "warn").mockImplementation();
     jest.spyOn(console, "error").mockImplementation();
-    feedWith(["Chip export rules tighten as Nvidia sales slow - Reuters"]);
+    feedWith(["Chip export rules tighten as Nvidia sales slow - Example Wire"]);
   });
 
   afterEach(() => {
@@ -1650,7 +1658,7 @@ describe("billPriorityResolver activity rule (REL-51)", () => {
 
   it("sends the same bill, in a guaranteed place, when a headline names it by number", async () => {
     useEnv({ MAX_CANDIDATE_BILLS: "1" });
-    feedWith(["Senate to vote on H.R. 4281 chip export curbs - AP News"]);
+    feedWith(["Senate to vote on H.R. 4281 chip export curbs - Example News"]);
     route([row("4281", "Restricts chip exports to China", 200), row("400", "Funds rural hospitals", 0)]);
     modelReturns([]);
 
@@ -1740,8 +1748,8 @@ describe("billPriorityResolver activity rule (REL-51)", () => {
   // date and be renewed, still without one, every hour the model picked it.
   it("does not renew a record from before the rule once its row has left the window: it carries over and expires", async () => {
     feedWith([
-      "House Democrats move to impeach the Defense Secretary - AP News",
-      "Lawmakers weigh a push to impeach the Defense Secretary - Reuters",
+      "House Democrats move to impeach the Defense Secretary - Example News",
+      "Lawmakers weigh a push to impeach the Defense Secretary - Example Wire",
     ]);
     const legacy = record("1177", { expiresInHours: 5 });
     route([row("400", "Funds rural hospitals", 1)], [legacy]);
@@ -1762,7 +1770,7 @@ describe("billPriorityResolver activity rule (REL-51)", () => {
 
   it("still sends such a record, in a guaranteed place, while a headline names it", async () => {
     useEnv({ MAX_CANDIDATE_BILLS: "1" });
-    feedWith(["House to vote on H.R. 1177 this week - AP News"]);
+    feedWith(["House to vote on H.R. 1177 this week - Example News"]);
     route([row("400", "Funds rural hospitals", 0)], [record("1177", { expiresInHours: 5 })]);
     modelReturns(["BILLS-119hr1177"]);
 
