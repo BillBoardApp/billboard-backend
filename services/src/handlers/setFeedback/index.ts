@@ -1,16 +1,24 @@
-import { DynamoDBClient, GetItemCommand, PutItemCommand, type AttributeValue } from "@aws-sdk/client-dynamodb";
+import {
+  DeleteItemCommand,
+  DynamoDBClient,
+  GetItemCommand,
+  PutItemCommand,
+  type AttributeValue,
+} from "@aws-sdk/client-dynamodb";
 import type { APIGatewayProxyEvent, APIGatewayProxyResult } from "aws-lambda";
 import { activeCompanionPairs, BillCompanionDao, type CompanionGroupsState } from "../../adapters/billCompanionDao";
 import {
   FIRST_VOTED_AT_ATTRIBUTE,
   firstVotedAtFor,
   FORMERLY_FAILED_MARKER_PK,
+  holdsEarlierVote,
   isDismissableBillStatus,
   isValidFeedback,
   LEGACY_DISMISS_ATTRIBUTE,
   normalizeFeedbackReasons,
 } from "../../models/feedback";
 import {
+  loadUserEligibility,
   normalizeAdultStatus,
   normalizeDeletionStatus,
   toForbiddenResponse,
@@ -20,6 +28,7 @@ import { companionIndex, plainBillGuid, type CompanionIndex } from "../../shared
 import { evaluateRequestAttestation } from "../../shared/appAttest/evaluate";
 import { sendsAppVersion } from "../../shared/appAttest/wire";
 import { emitEmbeddedMetric } from "../../shared/metrics";
+import { billRowItems, putBillRowsUnlessWatched } from "../../shared/userPreferenceMutations";
 import {
   applyVoteDailyCap,
   emitVoteCast,
@@ -36,6 +45,12 @@ const MANIFEST_TABLE_NAME = process.env.MANIFEST_TABLE_NAME;
 const MANIFEST_PRIMARY_KEY = process.env.MANIFEST_PRIMARY_KEY ?? "pk";
 const MANIFEST_SORT_KEY = process.env.MANIFEST_SORT_KEY ?? "sk";
 const MANIFEST_GUID_LOOKUP_PK = process.env.MANIFEST_GUID_LOOKUP_PK ?? "BILL_GUID";
+// UX-49: where a first vote's Bill row goes (followVotedBill). Unset, only the app's own request follows the bill.
+const PREFERENCES_TABLE_NAME = process.env.PREFERENCES_TABLE_NAME?.trim();
+const PREFERENCES_PARTITION_KEY = process.env.PREFERENCES_PARTITION_KEY ?? "userId";
+const PREFERENCES_SORT_KEY = process.env.PREFERENCES_SORT_KEY ?? "preference";
+// The longest a stored vote's answer waits for its Bill row; the function itself ends at 10 s.
+const FOLLOW_TIME_LIMIT_MS = 1_500;
 // INT-06 (C2 3.2): "watch" counts and never refuses; "enforce" answers 429 over VOTE_DAILY_LIMIT a UTC day.
 const VOTE_DAILY_CAP_MODE = parseVoteDailyCapMode(process.env.VOTE_DAILY_CAP_MODE);
 // 2C (INT-08): every new vote row stores weight 1. The field stays for readers of older rows (some
@@ -225,6 +240,63 @@ async function readEarlierVote(userId: string, billId: string): Promise<Record<s
   return result.Item;
 }
 
+/**
+ * Writes the caller's Bill row on the bill, unless they watch it (putBillRowsUnlessWatched), and takes it back when a
+ * second read of the deletion state shows the account being deleted. That read comes after the write: a deletion that
+ * started while the vote was being stored may have emptied the user's preferences already. One that starts after the
+ * read finds the row itself, as it lists the preferences strongly consistent (accountDeletion.ts). When the state
+ * cannot be read in time, the row stays: most such people are not leaving, and a delete that ran late could remove the
+ * row the app's own request wrote since. Only a deletion started during that same vote would then leave it behind.
+ */
+async function saveBillRow(tableName: string, userId: string, billId: string): Promise<void> {
+  const [row] = billRowItems({
+    userId,
+    partitionKey: PREFERENCES_PARTITION_KEY,
+    sortKey: PREFERENCES_SORT_KEY,
+    guids: [billId],
+  });
+  if ((await putBillRowsUnlessWatched({ db, tableName, items: [row] })) === 0) return;
+
+  const { deletionStatus } = await loadUserEligibility({
+    db,
+    piiTableName: PII_TABLE_NAME,
+    piiPartitionKey: PII_PARTITION_KEY,
+    userId,
+  });
+  if (deletionStatus !== "in_progress" && deletionStatus !== "completed") return;
+  await db.send(
+    new DeleteItemCommand({
+      TableName: tableName,
+      Key: {
+        [PREFERENCES_PARTITION_KEY]: row[PREFERENCES_PARTITION_KEY],
+        [PREFERENCES_SORT_KEY]: row[PREFERENCES_SORT_KEY],
+      },
+    }),
+  );
+}
+
+/**
+ * UX-49: follows the bill of a stored first vote, with the Bill row the apps send in a second request after the
+ * vote. They ignore a failure of that request, so a person whose connection dropped in between got none of the
+ * pushes a vote gives. It is the same row under the same key, so the app's own request changes nothing after it. The
+ * row does not say how the person voted. Never throws and never waits longer than FOLLOW_TIME_LIMIT_MS: the vote is
+ * stored, and the app's own request may still follow the bill.
+ */
+async function followVotedBill(userId: string, billId: string): Promise<void> {
+  if (!PREFERENCES_TABLE_NAME) return;
+  let timer: NodeJS.Timeout | undefined;
+  const timeLimit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`No answer in ${FOLLOW_TIME_LIMIT_MS} ms`)), FOLLOW_TIME_LIMIT_MS);
+  });
+  try {
+    await Promise.race([saveBillRow(PREFERENCES_TABLE_NAME, userId, billId), timeLimit]);
+  } catch (err) {
+    console.warn("The vote is stored, but its Bill row may not be:", err);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 type VerificationSnapshot = {
   verified: boolean;
   verificationStatus: string;
@@ -394,9 +466,9 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
   // write would stamp an old vote as new. That 500 is returned, not thrown, so the alias Errors alarm never counts it:
   // EarlierVoteReadFailed has its own alarm (Billboard-Votes-EarlierVoteReadFailed, RUNBOOK 19.6).
   const votedAt = new Date().toISOString();
-  let firstVotedAt: ReturnType<typeof firstVotedAtFor>;
+  let earlierVote: Awaited<ReturnType<typeof readEarlierVote>>;
   try {
-    firstVotedAt = firstVotedAtFor(await readEarlierVote(userId, String(billId)), votedAt, !legacyDismiss);
+    earlierVote = await readEarlierVote(userId, String(billId));
   } catch (err) {
     console.error("Could not read the caller's earlier vote on the bill; not storing the vote:", err);
     emitEmbeddedMetric(RESULTS_METRIC_NAMESPACE, "EarlierVoteReadFailed", 1);
@@ -406,6 +478,8 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
       body: JSON.stringify({ error: "Internal server error" }),
     };
   }
+
+  const firstVotedAt = firstVotedAtFor(earlierVote, votedAt, !legacyDismiss);
 
   const item: Record<string, AttributeValue> = {
     [PARTITION_KEY]: { S: userId },
@@ -466,6 +540,11 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
   emitVoteCast({ userId, mode: VOTE_DAILY_CAP_MODE, voteDay: cap.voteDay, voteDayCount: cap.voteDayCount });
   if (legacyDismiss) {
     emitEmbeddedMetric(RESULTS_METRIC_NAMESPACE, "LegacyDismissStored", 1);
+  }
+  // UX-49: only the first vote on the bill follows it, and a dismissal is not a vote. After that a missing row can be
+  // one the person removed, and the apps send new reasons as the same vote again, which must not bring it back.
+  if (!legacyDismiss && !holdsEarlierVote(earlierVote)) {
+    await followVotedBill(userId, String(billId));
   }
 
   return {

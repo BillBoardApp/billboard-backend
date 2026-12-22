@@ -395,6 +395,25 @@ describe("deleteUserData", () => {
     expect(commands(dbSend, "QueryCommand")[0].input.ProjectionExpression).toBe("#pk, #sk");
   });
 
+  // A row written just before the deletion was claimed must be found: setFeedback takes back only a later one (UX-49).
+  it("lists the rows to delete with strongly consistent reads, page after page", async () => {
+    const { context, dbSend } = fakeContext(
+      { feedback: ["b1", "b2"], preferences: ["b1", "b2"], weeklyDigests: ["2026-07-01"] },
+      { pageSize: 1 },
+    );
+
+    await deleteUserData(context, "u1");
+
+    const reads = commands(dbSend, "QueryCommand").filter((c) => c.input.TableName !== "UserDevices");
+    expect(reads.map((c) => [c.input.TableName, c.input.ConsistentRead])).toEqual([
+      ["UserFeedback", true],
+      ["UserFeedback", true],
+      ["UserPreferences", true],
+      ["UserPreferences", true],
+      ["UserWeeklyDigests", true],
+    ]);
+  });
+
   it("pages through large partitions, chunks deletes by 25 and retries unprocessed items", async () => {
     const feedback = Array.from({ length: 60 }, (_, i) => `hr-${i}`);
     const { context, dbSend } = fakeContext({ feedback }, { pageSize: 40, unprocessedOnce: "UserFeedback" });

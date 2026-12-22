@@ -22,7 +22,10 @@ export type PushAudienceSource =
   | "interests"
   /** Followers of the bill's topics only (under either spelling of a renamed topic, LLM-10). */
   | "topics"
-  /** The bill's voters and watchers: a `Bill` row (both apps write one with each stored vote) or a `Watch` row. */
+  /**
+   * The bill's voters and watchers: a `Bill` row (SetFeedback writes one with a stored first vote, and the apps send one
+   * with each stored vote) or a `Watch` row.
+   */
   | "billFollowers"
   /** The voters and watchers of the bill and of the other members of its companion group (APPF-23), each user once. */
   | "groupFollowers"

@@ -199,7 +199,9 @@ type DeleteRequest = { DeleteRequest: { Key: Record<string, { S: string }> } };
 /**
  * Walks one user's partition page by page, keys only, and hands each page's sort-key values to
  * `onPage`. Rows without a sort-key value are skipped, as the deletion always did. `partitionValue`
- * is the user's `sub` in the user tables and `USER#<sub>` in the AppAttest table.
+ * is the user's `sub` in the user tables and `USER#<sub>` in the AppAttest table. The reads are
+ * strongly consistent, so a deletion finds a row written just before it was claimed (setFeedback's
+ * Bill row relies on it, UX-49).
  */
 async function forEachPartitionPage(
   context: AccountDeletionContext,
@@ -221,6 +223,7 @@ async function forEachPartitionPage(
           ":pk": { S: partitionValue },
         },
         ProjectionExpression: "#pk, #sk",
+        ConsistentRead: true,
         ExclusiveStartKey: startKey,
       }),
     );

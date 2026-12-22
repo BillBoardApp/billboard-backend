@@ -645,6 +645,10 @@ export class UserAPIServiceStack extends cdk.Stack {
         ...piiTableReferenceEnvironment,
         MANIFEST_TABLE_NAME: BILLS_MANIFEST_TABLE_NAME,
         MANIFEST_PRIMARY_KEY: BILLS_MANIFEST_TABLE_PRIMARY_KEY,
+        // UX-49: a stored first vote also writes the voter's Bill row, which follows the bill.
+        PREFERENCES_TABLE_NAME: USER_PREFERENCES_TABLE_NAME,
+        PREFERENCES_PARTITION_KEY: USER_PARTITION_KEY,
+        PREFERENCES_SORT_KEY: USER_PREFERENCES_SORT_KEY,
         // INT-06: the daily vote cap per account per UTC day (see the constant).
         VOTE_DAILY_CAP_MODE,
         // INT-04 (C3 3.4): the vote's App Attest check, before the INT-06 counter. Under watch every vote is
@@ -663,6 +667,13 @@ export class UserAPIServiceStack extends cdk.Stack {
       grantee: this.setFeedback,
       actions: ['dynamodb:GetItem'],
       resourceArns: [feedbackTable.tableArn],
+    });
+    // UX-49: the voter's Bill row is one conditional PutItem, taken back with one DeleteItem when the account turns
+    // out to be in deletion. No read of UserPreferences.
+    iam.Grant.addToPrincipal({
+      grantee: this.setFeedback,
+      actions: ['dynamodb:PutItem', 'dynamodb:DeleteItem'],
+      resourceArns: [preferencesTable.tableArn],
     });
     piiTable.grantReadData(this.setFeedback);
     // INT-06: the daily counter (voteDay, voteDayCount) is one conditional UpdateItem on the caller's UserPII
