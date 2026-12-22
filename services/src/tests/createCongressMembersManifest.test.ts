@@ -312,6 +312,32 @@ describe("createCongressMembersManifest handler", () => {
       jest.restoreAllMocks();
     });
 
+    it("copies the office's website and phone into the row, and writes neither for a member without them", async () => {
+      const contact = { officialWebsiteUrl: "https://example.house.gov/", officePhoneNumber: "202-225-0001" };
+      const { setupS3MockRequestAware } = require("./s3RequestMock");
+      setupS3MockRequestAware(mockSend, (cmd: FakeS3Command) => {
+        if (cmd.input?.Key === "processed-congress-members/A000001.json") {
+          const { member } = processedMember("A000001", "Alice Example", 1);
+          return { Body: jsonReadable({ member: { ...member, ...contact } }) };
+        }
+        return { Body: jsonReadable(processedMember("B000002", "Bob Example", 2)) };
+      });
+
+      await handler(
+        s3Event([
+          { messageId: "m1", key: "processed-congress-members/A000001.json" },
+          { messageId: "m2", key: "processed-congress-members/B000002.json" },
+        ]),
+      );
+
+      expect(ddbItems.A000001).toMatchObject({
+        officialWebsiteUrl: { S: "https://example.house.gov/" },
+        officePhoneNumber: { S: "202-225-0001" },
+      });
+      expect(ddbItems.B000002).not.toHaveProperty("officialWebsiteUrl");
+      expect(ddbItems.B000002).not.toHaveProperty("officePhoneNumber");
+    });
+
     it("reports a record whose S3 read failed and still applies the rest of the batch", async () => {
       const { setupS3MockRequestAware } = require("./s3RequestMock");
       setupS3MockRequestAware(mockSend, (cmd: FakeS3Command) => {

@@ -121,6 +121,77 @@ describe("congressMemberSummarizer", () => {
     });
   });
 
+  describe("the office's website and phone", () => {
+    const memberWith = (fields: Record<string, unknown>) =>
+      summarizeCongressMemberPayload({ member: { ...rawCongressMemberPayload.member, ...fields } })!.member;
+
+    it.each([
+      ["https://vanepps.house.gov/", "https://vanepps.house.gov/"],
+      ["https://www.example.senate.gov", "https://www.example.senate.gov/"],
+      ["  https://www.house.gov/example/contact ", "https://www.house.gov/example/contact"],
+      ["HTTP://Example.House.gov/Contact", "https://example.house.gov/Contact"],
+      ["http://example.senate.gov:80/", "https://example.senate.gov/"],
+    ])("keeps the official website %j as %j", (officialWebsiteUrl, kept) => {
+      expect(memberWith({ officialWebsiteUrl }).officialWebsiteUrl).toBe(kept);
+    });
+
+    /** The address with a user name and a password in front of its host. */
+    const withUserName = (address: string): string =>
+      Object.assign(new URL(address), { username: "user", password: "pass" }).href;
+
+    it.each([
+      ["no address", undefined],
+      ["null", null],
+      ["a number", 7],
+      ["an empty address", "  "],
+      ["no scheme", "example.house.gov"],
+      ["another site", "https://www.example.com/"],
+      ["another .gov site", "https://www.congress.gov/member/V000139"],
+      ["a host that only ends in the letters", "https://examplehouse.gov/"],
+      ["an official host inside another", "https://example.house.gov.example.com/"],
+      ["an official host as the user name", "https://example.house.gov@example.com/"],
+      ["a user name on an official host", withUserName("https://example.house.gov/")],
+      ["an official host in the path", "https://example.com/example.house.gov"],
+      ["another port", "https://example.house.gov:8443/"],
+      ["a script", "javascript:alert('example.house.gov')"],
+      ["another scheme", "ftp://example.house.gov/"],
+    ])("leaves the website out for %s", (_label, officialWebsiteUrl) => {
+      expect(memberWith({ officialWebsiteUrl })).not.toHaveProperty("officialWebsiteUrl");
+    });
+
+    it.each([
+      ["(202) 225-2811", "202-225-2811"],
+      ["202-225-2811", "202-225-2811"],
+      ["202.225.2811", "202-225-2811"],
+      ["2022252811", "202-225-2811"],
+      [" +1 (202) 225-2811 ", "202-225-2811"],
+      ["1-202-225-2811", "202-225-2811"],
+    ])("keeps the phone number %j as %j", (phoneNumber, kept) => {
+      expect(memberWith({ addressInformation: { phoneNumber } }).officePhoneNumber).toBe(kept);
+    });
+
+    it.each([
+      ["no number", undefined],
+      ["null", null],
+      ["a number that is not text", 2022252811],
+      ["an empty number", ""],
+      ["no area code", "225-2811"],
+      ["a digit too many", "202-225-28110"],
+      ["an extension", "202-225-2811 ext. 3"],
+      ["two numbers", "202-225-2811 / 202-225-2812"],
+      ["letters", "202-CALL-NOW"],
+      ["an area code that cannot be one", "102-225-2811"],
+      ["an exchange that cannot be one", "202-125-2811"],
+      ["another country's number", "+44 20 7219 3000"],
+    ])("leaves the phone number out for %s", (_label, phoneNumber) => {
+      expect(memberWith({ addressInformation: { phoneNumber } })).not.toHaveProperty("officePhoneNumber");
+    });
+
+    it("leaves the phone number out of a member with no address", () => {
+      expect(memberWith({ addressInformation: undefined })).not.toHaveProperty("officePhoneNumber");
+    });
+  });
+
   // REL-52: congress.gov lists Senate service per Congress; the processed member has one entry per real term.
   describe("Senate terms (REL-52)", () => {
     const yearOf = (congress: number) => 2 * congress + 1787;

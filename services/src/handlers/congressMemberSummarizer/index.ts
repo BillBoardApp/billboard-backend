@@ -20,6 +20,7 @@ import {
   resolveCurrentSenateSeat,
   type SenateSeat,
 } from "../../shared/senateTerms";
+import { officialWebsite, usPhoneNumber } from "./contactDetails";
 import { plainPhotoAttribution } from "./photoAttribution";
 
 const BUCKET_NAME = process.env.BUCKET_NAME!;
@@ -93,6 +94,8 @@ export const summarizeCongressMemberPayload = (
   const depictionImageUrl = toTrimmedStringOrNull(member.depiction?.imageUrl);
   // The photo's credit, only with a photo to credit.
   const photoAttribution = depictionImageUrl ? plainPhotoAttribution(member.depiction?.attribution) : null;
+  const officialWebsiteUrl = officialWebsite(member.officialWebsiteUrl);
+  const officePhoneNumber = usPhoneNumber(member.addressInformation?.phoneNumber);
   const directOrderName = toTrimmedStringOrNull(member.directOrderName);
   const firstName = toTrimmedStringOrNull(member.firstName) ?? toTrimmedStringOrNull(member.firstname);
   const lastName = toTrimmedStringOrNull(member.lastName) ?? toTrimmedStringOrNull(member.lastname);
@@ -135,6 +138,8 @@ export const summarizeCongressMemberPayload = (
     sponsoredLegislationCount,
     depictionImageUrl,
     ...(photoAttribution ? { photoAttribution } : {}),
+    ...(officialWebsiteUrl ? { officialWebsiteUrl } : {}),
+    ...(officePhoneNumber ? { officePhoneNumber } : {}),
     directOrderName,
     firstName,
     lastName,

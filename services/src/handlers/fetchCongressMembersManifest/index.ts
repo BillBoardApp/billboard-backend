@@ -35,6 +35,8 @@ const toEntry = (item: Record<string, AttributeValue> | undefined): CongressMemb
 
   const district = item.district?.NULL ? null : (item.district?.S ?? null);
   const depictionImageUrl = item.depictionImageUrl?.NULL ? null : (item.depictionImageUrl?.S ?? null);
+  const officialWebsiteUrl = item.officialWebsiteUrl?.S;
+  const officePhoneNumber = item.officePhoneNumber?.S;
   const updatedAt = item.updatedAt?.S ?? "";
 
   return {
@@ -45,6 +47,8 @@ const toEntry = (item: Record<string, AttributeValue> | undefined): CongressMemb
     party,
     district,
     depictionImageUrl,
+    ...(officialWebsiteUrl ? { officialWebsiteUrl } : {}),
+    ...(officePhoneNumber ? { officePhoneNumber } : {}),
     updatedAt,
   };
 };

@@ -159,6 +159,31 @@ describe("fetchCongressMembersManifest handler", () => {
     billsSupported: { N: supported },
   });
 
+  it("serves the office's website and phone of a member whose row has them", async () => {
+    mockSend
+      .mockResolvedValueOnce({
+        Items: [
+          {
+            ...manifestItem("A1"),
+            officialWebsiteUrl: { S: "https://example.house.gov/" },
+            officePhoneNumber: { S: "202-225-0001" },
+          },
+          manifestItem("B2"),
+        ],
+      })
+      .mockResolvedValueOnce({ Responses: { "congress-member-stats-table": [] } });
+
+    const [a1, b2] = JSON.parse((await handler()).body).members;
+
+    expect(a1).toMatchObject({
+      officialWebsiteUrl: "https://example.house.gov/",
+      officePhoneNumber: "202-225-0001",
+    });
+    // A row written before the fields existed, or a member without them.
+    expect(b2).not.toHaveProperty("officialWebsiteUrl");
+    expect(b2).not.toHaveProperty("officePhoneNumber");
+  });
+
   // REL-46, a project decision of 2026-11-12: no stats row means no tracked 119th bill (every member new in the 120th Congress), so the
   // member gets none of the three counts and apps 1.1 and 1.2 hide "Tracked by Billboard". A row keeps its counts.
   it("omits the counts of a member with no stats row and keeps a row's counts, zeros included", async () => {

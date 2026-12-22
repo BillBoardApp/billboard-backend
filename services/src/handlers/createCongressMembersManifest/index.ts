@@ -144,6 +144,8 @@ const upsertManifestEntry = async (entry: CongressMemberManifestEntry, nowIso: s
           party: { S: entry.party ?? "" },
           district: entry.district == null ? { NULL: true } : { S: String(entry.district) },
           depictionImageUrl: entry.depictionImageUrl == null ? { NULL: true } : { S: entry.depictionImageUrl },
+          ...(entry.officialWebsiteUrl ? { officialWebsiteUrl: { S: entry.officialWebsiteUrl } } : {}),
+          ...(entry.officePhoneNumber ? { officePhoneNumber: { S: entry.officePhoneNumber } } : {}),
           updatedAt: { S: entry.updatedAt ?? nowIso },
         },
         ConditionExpression: "attribute_not_exists(#pk) OR #updatedAt < :updatedAt",
