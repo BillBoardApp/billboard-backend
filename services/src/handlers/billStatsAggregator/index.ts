@@ -1,4 +1,4 @@
-import { DynamoDBClient, GetItemCommand, UpdateItemCommand } from "@aws-sdk/client-dynamodb";
+import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import type { APIGatewayProxyEvent, APIGatewayProxyResult, DynamoDBStreamEvent } from "aws-lambda";
 import { activeCompanionPairs, BillCompanionDao, type CompanionGroupsState } from "../../adapters/billCompanionDao";
 import type { CompanionGroupV1 } from "../../contracts";
@@ -9,13 +9,7 @@ import {
   plainBillGuid,
   type CompanionIndex,
 } from "../../shared/billCompanions";
-import {
-  computeRawBillStats,
-  computeRawCompanionStats,
-  isCountedVote,
-  MANIFEST_VOTE_COUNT_COMPUTED_FROM_ATTRIBUTE,
-  writeCachedStats,
-} from "../../shared/billStats";
+import { computeRawBillStats, computeRawCompanionStats, isCountedVote, writeCachedStats } from "../../shared/billStats";
 import { mapWithConcurrency } from "../../shared/concurrency";
 import { logger } from "../../shared/logger";
 import { emitEmbeddedMetric } from "../../shared/metrics";
@@ -28,10 +22,6 @@ const BILL_ID_INDEX_NAME = process.env.BILL_ID_INDEX_NAME!;
 const STATS_TABLE_NAME = process.env.STATS_TABLE_NAME;
 const STATS_PARTITION_KEY = process.env.STATS_PARTITION_KEY ?? SORT_KEY;
 const MANIFEST_TABLE_NAME = process.env.MANIFEST_TABLE_NAME;
-const MANIFEST_PRIMARY_KEY = process.env.MANIFEST_PRIMARY_KEY ?? "pk";
-const MANIFEST_SORT_KEY = process.env.MANIFEST_SORT_KEY ?? "sk";
-const MANIFEST_PK_VALUE = process.env.MANIFEST_PK_VALUE ?? "BILL";
-const MANIFEST_GUID_LOOKUP_PK = process.env.MANIFEST_GUID_LOOKUP_PK ?? `${MANIFEST_PK_VALUE}_GUID`;
 // Distinct bills recomputed at once. Each holds one 1 MB query page at a time, so memory stays flat.
 const BILL_STATS_CONCURRENCY = Math.max(1, Number.parseInt(process.env.BILL_STATS_CONCURRENCY ?? "4", 10) || 4);
 
@@ -158,88 +148,9 @@ function isApiInvocation(event: EventFields): boolean {
   return Boolean(event?.requestContext);
 }
 
-// One retry covers createBillsManifest moving the row between the lookup read and the update.
-const MANIFEST_VOTE_COUNT_ATTEMPTS = 2;
-
-/** "superseded": a computation that started later already wrote the row's count; nothing was written. */
-export type ManifestVoteCountOutcome = "updated" | "superseded" | "missing" | "failed" | "disabled";
-
-/**
- * Sets `voteCount` on the bill's manifest row, with `voteCountComputedFrom` = computationStartedAt
- * (when the computation began reading votes). Recomputes of one bill can run at once and finish in
- * any order; the update is conditional on no later-started computation having written first, so
- * the count never goes backwards. Never throws: a failure is logged and reported in the outcome
- * (scripts/backfillManifestVoteCounts.ts counts them).
- */
-export async function updateManifestVoteCount(
-  billId: string,
-  voteCount: number,
-  computationStartedAt: string,
-): Promise<ManifestVoteCountOutcome> {
-  if (!MANIFEST_TABLE_NAME) return "disabled";
-
-  try {
-    for (let attempt = 1; attempt <= MANIFEST_VOTE_COUNT_ATTEMPTS; attempt += 1) {
-      const lookup = await db.send(
-        new GetItemCommand({
-          TableName: MANIFEST_TABLE_NAME,
-          Key: {
-            [MANIFEST_PRIMARY_KEY]: { S: MANIFEST_GUID_LOOKUP_PK },
-            [MANIFEST_SORT_KEY]: { S: billId },
-          },
-          ProjectionExpression: "manifestSk",
-          ConsistentRead: true,
-        }),
-      );
-
-      const manifestSk = lookup.Item?.manifestSk?.S;
-      if (!manifestSk) return "missing";
-
-      try {
-        await db.send(
-          new UpdateItemCommand({
-            TableName: MANIFEST_TABLE_NAME,
-            Key: {
-              [MANIFEST_PRIMARY_KEY]: { S: MANIFEST_PK_VALUE },
-              [MANIFEST_SORT_KEY]: { S: manifestSk },
-            },
-            UpdateExpression: "SET voteCount = :voteCount, #computedFrom = :computedFrom",
-            // attribute_exists: an update racing a manifest rewrite must not recreate a bare row at the old key.
-            ConditionExpression:
-              "attribute_exists(#pk) AND (attribute_not_exists(#computedFrom) OR #computedFrom <= :computedFrom)",
-            ExpressionAttributeNames: {
-              "#pk": MANIFEST_PRIMARY_KEY,
-              "#computedFrom": MANIFEST_VOTE_COUNT_COMPUTED_FROM_ATTRIBUTE,
-            },
-            ExpressionAttributeValues: {
-              ":voteCount": { N: String(Math.max(0, Math.trunc(voteCount))) },
-              ":computedFrom": { S: computationStartedAt },
-            },
-            // The row comes back on a failed condition: present means a later computation won,
-            // absent means the row moved.
-            ReturnValuesOnConditionCheckFailure: "ALL_OLD",
-          }),
-        );
-        return "updated";
-      } catch (err) {
-        if ((err as { name?: unknown } | null)?.name !== "ConditionalCheckFailedException") throw err;
-        if ((err as { Item?: unknown }).Item) {
-          console.log("billStatsAggregator kept a manifest voteCount from a later-started recompute:", billId);
-          return "superseded";
-        }
-      }
-    }
-    console.warn("billStatsAggregator could not find the manifest row to update voteCount:", billId);
-    return "missing";
-  } catch (err) {
-    console.warn("billStatsAggregator failed to update manifest voteCount:", billId, err);
-    return "failed";
-  }
-}
-
 /**
  * Recomputes one bill from all of its votes and stores the result. A computation that another,
- * later-started one has already superseded stores nothing and leaves the manifest count alone.
+ * later-started one has already superseded stores nothing.
  */
 async function recomputeBill(billId: string): Promise<void> {
   const computationStartedAt = new Date().toISOString();
@@ -262,12 +173,7 @@ async function recomputeBill(billId: string): Promise<void> {
   });
   if (outcome === "superseded") {
     console.log("billStatsAggregator skipped a stale recompute; a later one already stored the stats:", billId);
-    return;
   }
-
-  // The feed ranks on verified Yea/Nay votes only, so self-attested votes cannot reorder it.
-  // The unfloored count is used: a count discloses nobody's choice, and the floor would zero it.
-  await updateManifestVoteCount(billId, stats.segments.verified.decisionVotes, computationStartedAt);
 }
 
 /**
@@ -302,8 +208,7 @@ async function companionGroupsOf(billIds: readonly string[]): Promise<CompanionG
 /**
  * Recomputes a companion group's combined stats from every member's votes (the primary's row wins
  * per user) and stores them under companionStatsKey(group), with the same computationStartedAt
- * ordering as a bill. The manifest voteCount is never touched for a group: each member's row keeps
- * its own count.
+ * ordering as a bill.
  */
 async function recomputeCompanionGroup(group: CompanionGroupV1): Promise<void> {
   const statsKey = companionStatsKey(group);

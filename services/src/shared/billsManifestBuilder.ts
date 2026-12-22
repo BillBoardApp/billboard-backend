@@ -23,8 +23,8 @@ import { logger } from "./logger";
  *
  * INT-11: no entry carries voteCount, and nothing is ordered by it. A bill's vote count is an aggregate
  * of other users' votes, which nobody may see before voting on that bill, and the manifest goes to every
- * signed-in user (and, as the S3 snapshot, to anyone holding a pointer). The manifest row keeps its
- * voteCount attribute (BillStatsAggregator writes it); this builder no longer reads it.
+ * signed-in user (and, as the S3 snapshot, to anyone holding a pointer). Rows no longer get a voteCount
+ * attribute (UX-40), but one last written before that may still have it; this builder never reads it.
  *
  * The bill facts (isCommemorative, introducedDate, passedHouseOn, passedSenateOn, latestAction, shortTitles; UX-29,
  * UX-38, UX-39l) are added only when the caller asks for them (`withFacts`). PublishBillsManifest always asks, so the
@@ -174,8 +174,8 @@ const toManifestFacts = (item: ManifestItem): Partial<BillManifestEntry> => {
 };
 
 /**
- * A manifest table item as a manifest entry, or null when it has no guid or billType. The item's
- * voteCount is left out (INT-11); clients decode the field as optional. The bill facts come only
+ * A manifest table item as a manifest entry, or null when it has no guid or billType. The voteCount of
+ * an older item is left out (INT-11); clients decode the field as optional. The bill facts come only
  * with `withFacts`, after vetoed and before civicProfile; without it the entry has the fields, in
  * the order, it had before the facts.
  */

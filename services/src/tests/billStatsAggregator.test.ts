@@ -1,10 +1,4 @@
-import type {
-  AttributeValue,
-  GetItemCommandInput,
-  PutItemCommandInput,
-  QueryCommandInput,
-  UpdateItemCommandInput,
-} from "@aws-sdk/client-dynamodb";
+import type { GetItemCommandInput, PutItemCommandInput, QueryCommandInput } from "@aws-sdk/client-dynamodb";
 
 jest.mock("@aws-sdk/client-dynamodb", () => {
   const actual = jest.requireActual("@aws-sdk/client-dynamodb");
@@ -27,7 +21,7 @@ process.env.VERIFIED_VOTE_WEIGHT = "1.25";
 process.env.SELF_ATTESTED_VOTE_WEIGHT = "1.0";
 
 /** The input of any DynamoDB command these tests read back, in the SDK's own field names. */
-type FakeInput = Partial<GetItemCommandInput & PutItemCommandInput & QueryCommandInput & UpdateItemCommandInput>;
+type FakeInput = Partial<GetItemCommandInput & PutItemCommandInput & QueryCommandInput>;
 
 interface FakeCommand {
   constructor: { name: string };
@@ -376,7 +370,7 @@ describe("billStatsAggregator handler", () => {
     expect(comparison.verified).toEqual({ votes: 6, yea: 5, nay: 0, abstain: 1, decisionVotes: 5, yeaPct: 100 });
   });
 
-  it("writes manifest voteCount when manifest env is configured", async () => {
+  it("writes no vote count on the bill's manifest row, and reads only the companion groups there (UX-40)", async () => {
     jest.resetModules();
     process.env.TABLE_NAME = "UserFeedback";
     process.env.PARTITION_KEY = "userId";
@@ -388,9 +382,6 @@ describe("billStatsAggregator handler", () => {
     process.env.SELF_ATTESTED_VOTE_WEIGHT = "1.0";
     process.env.MANIFEST_TABLE_NAME = "BillsManifest";
     process.env.MANIFEST_PRIMARY_KEY = "pk";
-    process.env.MANIFEST_SORT_KEY = "sk";
-    process.env.MANIFEST_PK_VALUE = "BILL";
-    process.env.MANIFEST_GUID_LOOKUP_PK = "BILL_GUID";
 
     const { __mockSend: manifestMockSend } = jest.requireMock("@aws-sdk/client-dynamodb");
     manifestMockSend.mockClear();
@@ -440,12 +431,7 @@ describe("billStatsAggregator handler", () => {
         ],
       })
       .mockResolvedValueOnce({})
-      .mockResolvedValueOnce({
-        Item: {
-          manifestSk: { S: "2026-01-05T00:00:00.000Z#BILL-11" },
-        },
-      })
-      .mockResolvedValueOnce({});
+      .mockResolvedValueOnce({ Item: undefined });
 
     const response = await handlerWithManifest({
       requestContext: { authorizer: { jwt: { claims: { sub: "user-1" } } } },
@@ -454,30 +440,13 @@ describe("billStatsAggregator handler", () => {
 
     expect(response.statusCode).toBe(200);
 
-    const manifestUpdateCall = manifestMockSend.mock.calls.find(
-      ([command]: [FakeCommand]) =>
-        command?.input?.TableName === "BillsManifest" &&
-        command?.input?.UpdateExpression === "SET voteCount = :voteCount, #computedFrom = :computedFrom",
-    );
-    expect(manifestUpdateCall).toBeDefined();
-    // INT-07: only verified Yea/Nay votes rank the feed (2 of 4 decision votes here, abstain excluded).
-    // The count is not floored, although the cached payload's verified segment is.
-    expect(manifestUpdateCall[0].input.ExpressionAttributeValues[":voteCount"].N).toBe("2");
-    expect(manifestUpdateCall[0].input.ConditionExpression).toBe(
-      "attribute_exists(#pk) AND (attribute_not_exists(#computedFrom) OR #computedFrom <= :computedFrom)",
-    );
-    expect(manifestUpdateCall[0].input.ExpressionAttributeNames).toEqual({
-      "#pk": "pk",
-      "#computedFrom": "voteCountComputedFrom",
-    });
-    expect(manifestUpdateCall[0].input.ReturnValuesOnConditionCheckFailure).toBe("ALL_OLD");
-    // The same instant the stats write was conditioned on.
-    const statsPut = manifestMockSend.mock.calls.find(
-      ([command]: [FakeCommand]) => command?.input?.TableName === "BillStats",
-    );
-    expect(manifestUpdateCall[0].input.ExpressionAttributeValues[":computedFrom"]).toEqual(
-      statsPut[0].input.Item.computedFrom,
-    );
+    const manifestCalls = manifestMockSend.mock.calls
+      .map(([command]: [FakeCommand]) => command)
+      .filter((command: FakeCommand) => command.input.TableName === "BillsManifest");
+    expect(manifestCalls.map((command: FakeCommand) => [command.constructor.name, command.input.Key])).toEqual([
+      ["GetItemCommand", { pk: { S: "BILL_COMPANION_GROUPS" }, sk: { S: "CURRENT" } }],
+    ]);
+    expect(manifestMockSend).toHaveBeenCalledTimes(3);
 
     const statsWriteCall = manifestMockSend.mock.calls.find(
       ([command]: [FakeCommand]) => command?.input?.TableName === "BillStats",
@@ -488,133 +457,20 @@ describe("billStatsAggregator handler", () => {
     expect(cached.rollups).toEqual({ byState: {}, byDistrict: {} });
   });
 
-  describe("manifest voteCount and stats write failures", () => {
+  describe("stats write failures", () => {
     const loadWithManifest = () => {
       jest.resetModules();
       process.env.MANIFEST_TABLE_NAME = "BillsManifest";
       process.env.MANIFEST_PRIMARY_KEY = "pk";
-      process.env.MANIFEST_SORT_KEY = "sk";
-      process.env.MANIFEST_PK_VALUE = "BILL";
-      process.env.MANIFEST_GUID_LOOKUP_PK = "BILL_GUID";
       const { __mockSend: send } = jest.requireMock("@aws-sdk/client-dynamodb");
       send.mockReset();
       const { handler: loaded } = require("../handlers/billStatsAggregator");
       return { send, loaded };
     };
 
-    const conditionalFailure = () =>
-      Object.assign(new Error("The conditional request failed"), { name: "ConditionalCheckFailedException" });
-
     afterEach(() => {
       delete process.env.MANIFEST_TABLE_NAME;
       jest.restoreAllMocks();
-    });
-
-    it("re-reads the lookup once when the manifest row moved under the update", async () => {
-      const { send, loaded } = loadWithManifest();
-      send
-        .mockResolvedValueOnce({ Items: [] })
-        .mockResolvedValueOnce({})
-        .mockResolvedValueOnce({ Item: { manifestSk: { S: "2026-01-01T00:00:00.000Z#BILL-12" } } })
-        .mockRejectedValueOnce(conditionalFailure())
-        .mockResolvedValueOnce({ Item: { manifestSk: { S: "2026-02-01T00:00:00.000Z#BILL-12" } } })
-        .mockResolvedValueOnce({});
-
-      await loaded({ billId: "BILL-12" });
-
-      const updates = send.mock.calls.filter(([command]: [FakeCommand]) => command?.input?.UpdateExpression);
-      expect(updates.map(([command]: [FakeCommand]) => command.input.Key!.sk.S)).toEqual([
-        "2026-01-01T00:00:00.000Z#BILL-12",
-        "2026-02-01T00:00:00.000Z#BILL-12",
-      ]);
-    });
-
-    it("gives up quietly when the row keeps moving, without recreating it", async () => {
-      const { send, loaded } = loadWithManifest();
-      const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
-      send
-        .mockResolvedValueOnce({ Items: [] })
-        .mockResolvedValueOnce({})
-        .mockResolvedValueOnce({ Item: { manifestSk: { S: "a#BILL-13" } } })
-        .mockRejectedValueOnce(conditionalFailure())
-        .mockResolvedValueOnce({ Item: { manifestSk: { S: "b#BILL-13" } } })
-        .mockRejectedValueOnce(conditionalFailure());
-
-      await expect(loaded({ billId: "BILL-13" })).resolves.toEqual({ processedBillIds: ["BILL-13"], updatedCount: 1 });
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining("could not find the manifest row"), "BILL-13");
-    });
-
-    // The manifest table in memory: the lookup row and the bill's row, conditions evaluated as DynamoDB does.
-    const manifestTable = (row: Record<string, AttributeValue> | undefined) => {
-      const { evaluateCondition, conditionalCheckFailed } = require("./fixtures/dynamoCondition");
-      const state = { row };
-      const { send } = loadWithManifest();
-      send.mockImplementation(async (command: FakeCommand) => {
-        const input = command.input;
-        if (input.Key?.pk?.S === "BILL_GUID") {
-          return state.row ? { Item: { manifestSk: { S: "2026-01-01T00:00:00.000Z#BILL-20" } } } : {};
-        }
-        if (input.UpdateExpression) {
-          if (!evaluateCondition(state.row, input)) {
-            throw conditionalCheckFailed(
-              input.ReturnValuesOnConditionCheckFailure === "ALL_OLD" ? state.row : undefined,
-            );
-          }
-          state.row = {
-            ...state.row,
-            voteCount: input.ExpressionAttributeValues![":voteCount"],
-            voteCountComputedFrom: input.ExpressionAttributeValues![":computedFrom"],
-          };
-          return {};
-        }
-        throw new Error(`Unexpected call: ${JSON.stringify(input)}`);
-      });
-      const { updateManifestVoteCount } = require("../handlers/billStatsAggregator");
-      return { state, send, updateManifestVoteCount };
-    };
-    const billRow = (fields: Record<string, AttributeValue> = {}) => ({
-      pk: { S: "BILL" },
-      sk: { S: "2026-01-01T00:00:00.000Z#BILL-20" },
-      voteCount: { N: "3" },
-      ...fields,
-    });
-
-    it("never lets an earlier-started recompute overwrite a later one's count", async () => {
-      const log = jest.spyOn(console, "log").mockImplementation(() => undefined);
-      const { state, send, updateManifestVoteCount } = manifestTable(billRow());
-
-      // Started 10:00:02 with 7 votes, finished first.
-      await expect(updateManifestVoteCount("BILL-20", 7, "2026-09-25T10:00:02.000Z")).resolves.toBe("updated");
-      // Started 10:00:01 with 6 votes, finished last.
-      await expect(updateManifestVoteCount("BILL-20", 6, "2026-09-25T10:00:01.000Z")).resolves.toBe("superseded");
-
-      expect(state.row).toMatchObject({
-        voteCount: { N: "7" },
-        voteCountComputedFrom: { S: "2026-09-25T10:00:02.000Z" },
-      });
-      // A superseded update is not mistaken for a moved row: one lookup read for it, no retry.
-      const lookups = send.mock.calls.filter(([command]: [FakeCommand]) => command.input.Key?.pk?.S === "BILL_GUID");
-      expect(lookups).toHaveLength(2);
-      expect(log).toHaveBeenCalledWith(
-        "billStatsAggregator kept a manifest voteCount from a later-started recompute:",
-        "BILL-20",
-      );
-    });
-
-    it("updates a row written before voteCountComputedFrom existed, and a recompute that started at the same instant", async () => {
-      const { state, updateManifestVoteCount } = manifestTable(billRow());
-
-      await expect(updateManifestVoteCount("BILL-20", 4, "2026-09-25T10:00:00.000Z")).resolves.toBe("updated");
-      await expect(updateManifestVoteCount("BILL-20", 5, "2026-09-25T10:00:00.000Z")).resolves.toBe("updated");
-
-      expect(state.row).toMatchObject({ voteCount: { N: "5" } });
-    });
-
-    it("reports a missing lookup without writing", async () => {
-      const { send, updateManifestVoteCount } = manifestTable(undefined);
-
-      await expect(updateManifestVoteCount("BILL-20", 4, "2026-09-25T10:00:00.000Z")).resolves.toBe("missing");
-      expect(send.mock.calls.filter(([command]: [FakeCommand]) => command.input.UpdateExpression)).toHaveLength(0);
     });
 
     it("throws a stats write failure for stream invocations so the mapping retries", async () => {
@@ -825,7 +681,7 @@ describe("billStatsAggregator handler", () => {
         await expect(
           loaded({ Records: [streamRecord("MODIFY", { Keys: { billId: { S: "BILL-S" } } })] }),
         ).resolves.toEqual({ processedBillIds: ["BILL-S"], updatedCount: 1 });
-        // Only the read of the published companion groups; no voteCount lookup or update.
+        // Only the read of the published companion groups.
         const manifestCalls = send.mock.calls.filter(
           ([command]: [FakeCommand]) =>
             command?.input?.TableName === "BillsManifest" && command.input.Key?.pk?.S !== "BILL_COMPANION_GROUPS",
@@ -949,7 +805,6 @@ describe("billStatsAggregator handler", () => {
       jest.resetModules();
       process.env.MANIFEST_TABLE_NAME = "BillsManifest";
       process.env.MANIFEST_PRIMARY_KEY = "pk";
-      process.env.MANIFEST_GUID_LOOKUP_PK = "BILL_GUID";
       ({ __mockSend: send } = jest.requireMock("@aws-sdk/client-dynamodb"));
       send.mockReset();
       send.mockImplementation(async (command: FakeCommand) => {
@@ -958,11 +813,7 @@ describe("billStatsAggregator handler", () => {
         if (input.IndexName) {
           return { Items: (options.votes ?? votesByBill)[input.ExpressionAttributeValues![":billId"].S!] ?? [] };
         }
-        if (input.Key?.pk?.S === "BILL_GUID") {
-          return { Item: { manifestSk: { S: `2026-01-01T00:00:00.000Z#${input.Key!.sk.S}` } } };
-        }
         if (input.TableName === "BillStats") return options.statsWrite ? options.statsWrite(input) : {};
-        if (input.UpdateExpression) return {};
         throw new Error(`Unexpected call: ${JSON.stringify(input)}`);
       });
       jest.spyOn(console, "log").mockImplementation(() => undefined);
@@ -987,11 +838,10 @@ describe("billStatsAggregator handler", () => {
 
     afterEach(() => {
       delete process.env.MANIFEST_TABLE_NAME;
-      delete process.env.MANIFEST_GUID_LOOKUP_PK;
       jest.restoreAllMocks();
     });
 
-    it("recomputes the group once per batch, one vote per person, and never touches a manifest voteCount for it", async () => {
+    it("recomputes the group once per batch, one vote per person, and writes nothing to the manifest", async () => {
       const handler = load();
 
       const result = await handler({
@@ -1026,14 +876,11 @@ describe("billStatsAggregator handler", () => {
       );
       expect(groupQueries[0].ExpressionAttributeNames).toEqual({ "#billId": "billId", "#userId": "userId" });
 
-      const manifestWrites = send.mock.calls
+      const manifestKeys = send.mock.calls
         .map(([command]: [FakeCommand]) => command.input)
-        .filter((input: FakeInput) => input.UpdateExpression);
-      expect(manifestWrites.map((input: FakeInput) => input.Key!.sk.S!.split("#")[1])).toEqual([HOUSE, SENATE]);
-      const lookups = send.mock.calls
-        .map(([command]: [FakeCommand]) => command.input)
-        .filter((input: FakeInput) => input.Key?.pk?.S === "BILL_GUID");
-      expect(lookups.map((input: FakeInput) => input.Key!.sk.S)).toEqual([HOUSE, SENATE]);
+        .filter((input: FakeInput) => input.TableName === "BillsManifest")
+        .map((input: FakeInput) => input.Key!.pk.S);
+      expect(manifestKeys).toEqual(["BILL_COMPANION_GROUPS"]);
     });
 
     it("leaves 1.0 and 1.1 dismissals out of the members and the group, and lets a dismissal hide no vote (INT-11)", async () => {

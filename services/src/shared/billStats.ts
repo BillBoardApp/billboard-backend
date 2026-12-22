@@ -11,12 +11,6 @@ const STATS_PAYLOAD_ATTRIBUTE = "payload";
 const STATS_UPDATED_AT_ATTRIBUTE = "updatedAt";
 // When the stored computation started reading votes; orders concurrent recomputes (see writeCachedStats).
 const STATS_COMPUTED_FROM_ATTRIBUTE = "computedFrom";
-/**
- * On a BillsManifest row: the computationStartedAt of the recompute that wrote its voteCount.
- * billStatsAggregator only overwrites a count written by a computation that started no later, and
- * createBillsManifest carries the attribute along with voteCount when it rewrites the row.
- */
-export const MANIFEST_VOTE_COUNT_COMPUTED_FROM_ATTRIBUTE = "voteCountComputedFrom";
 // Kept at "4" through 2C (INT-08): payloads cached at the old 1.25 weight are normalized on read by
 // toServedStats, so no cached row is invalidated or rewritten.
 const STATS_SCHEMA_VERSION = "4";

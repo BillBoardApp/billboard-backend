@@ -5,8 +5,8 @@
  * The Brief is generated on the server (generateWeeklyDigests inline, or weeklyDigestWorker for the
  * planner's messages), stored as one snapshot per user and served as is by GET /weekly-digest/latest.
  * The server sends no push and no email for it: its only texts are the snapshot's. Generation reads
- * the BillsManifest rows in full, and every production row still carries the voteCount
- * BillStatsAggregator writes, so these tests seed it there, and seed the bills' BillStats rows and
+ * the BillsManifest rows in full, and a production row last written before UX-40 still carries the voteCount
+ * BillStatsAggregator stored, so these tests seed it there, and seed the bills' BillStats rows and
  * other users' UserFeedback rows too (with the environment names the results code reads), then
  * generate and serve the Brief for readers who have not voted on any of its bills: one with no rows,
  * one with only 1.0 and 1.1 Updates dismissals. The decided bills (Passed, Failed, Became law) are
@@ -254,7 +254,7 @@ const buildWorld = (): InMemoryDynamo => {
       sponsors: list(bill.sponsors),
       cosponsors: list([]),
       billStatus: { S: bill.billStatus },
-      // As BillStatsAggregator writes it on every bill's row (prod rows carry it).
+      // As BillStatsAggregator stored it on every bill's row before UX-40 (prod rows may still carry it).
       voteCount: { N: String(results.manifestVoteCount) },
       voteCountComputedFrom: { S: "2026-03-12T09:30:00.000Z" },
     });

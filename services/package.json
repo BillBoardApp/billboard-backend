@@ -15,7 +15,6 @@
         "backfill:bill-status": "node -r ts-node/register/transpile-only scripts/backfillBillStatus.ts",
         "backfill:bill-companions": "node -r ts-node/register/transpile-only scripts/backfillBillCompanions.ts",
         "backfill:congress-member-stats": "node scripts/backfillCongressMemberStats.cjs",
-        "backfill:manifest-vote-counts": "node -r ts-node/register/transpile-only scripts/backfillManifestVoteCounts.ts",
         "repair:official-vote-tallies": "node -r ts-node/register/transpile-only scripts/repairOfficialVoteTallies.ts",
         "repair:house-vote-counts": "node -r ts-node/register/transpile-only scripts/repairHouseVoteCounts.ts",
         "repair:failed-status": "node -r ts-node/register/transpile-only scripts/repairFailedStatus.ts",
