@@ -14,6 +14,7 @@ import {
   BILLS_MANIFEST_TABLE_SORT_KEY,
   BILLS_MANIFEST_TABLE_PK_VALUE,
   BILLS_MANIFEST_BATCH_SIZE,
+  CREATE_BILLS_MANIFEST_MEMORY_MB,
   CONGRESS_MEMBERS_MANIFEST_TABLE_PRIMARY_KEY,
   CONGRESS_MEMBERS_MANIFEST_TABLE_NAME,
   CONGRESS_MEMBERS_MANIFEST_BATCH_SIZE,
@@ -129,6 +130,7 @@ export class CongressStoreStack extends cdk.Stack {
           CONGRESS_MEMBER_STATS_QUEUE_URL: props.congressMemberStatsQueue.queueUrl,
         },
         timeout: cdk.Duration.seconds(120),
+        memorySize: CREATE_BILLS_MANIFEST_MEMORY_MB,
       },
     );
     billStoreBucket.grantRead(createBillsManifestFn);
