@@ -80,6 +80,7 @@ describe('data store grants (CQ-15)', () => {
     const groupsOnly = 'table/BillsManifest if {"ForAllValues:StringEquals":{"dynamodb:LeadingKeys":["BILL_COMPANION_GROUPS"]}}';
     expect(scoped.sort()).toEqual([
       'fn:BillDiffer table/BillsManifest if {"ForAllValues:StringEquals":{"dynamodb:LeadingKeys":["BILL_COMPANION_DECL"]}} -> dynamodb:DeleteItem,dynamodb:GetItem,dynamodb:PutItem',
+      `fn:BillStatsAggregator ${groupsOnly} -> dynamodb:GetItem`,
       `fn:FetchBillStats ${groupsOnly} -> dynamodb:GetItem`,
       `fn:FetchCivicScore ${groupsOnly} -> dynamodb:GetItem`,
       'fn:FetchCongressMemberRecord table/BillsManifest if {"ForAllValues:StringEquals":{"dynamodb:LeadingKeys":["BILL","BILL_GUID"]}} -> dynamodb:BatchGetItem',

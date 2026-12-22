@@ -8,10 +8,6 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import { SqsDlq, SqsEventSource } from 'aws-cdk-lib/aws-lambda-event-sources';
 import {
   BILL_STORE_BUCKET_NAME,
-  BILLS_MANIFEST_TABLE_NAME,
-  BILLS_MANIFEST_TABLE_PK_VALUE,
-  BILLS_MANIFEST_TABLE_PRIMARY_KEY,
-  BILLS_MANIFEST_TABLE_SORT_KEY,
   CONGRESS_MEMBERS_MANIFEST_TABLE_NAME,
 } from '../config/congress-store-constants';
 import {
@@ -58,7 +54,7 @@ import {
 } from './helpers/lambda-utils';
 import { addProdAliasWithDeployment } from './helpers/codedeploy-utils';
 import { storeBucket, storeTable } from './helpers/data-store-refs';
-import { BILL_COMPANION_ENVIRONMENT } from './helpers/bill-companions';
+import { BILL_COMPANION_ENVIRONMENT, grantCompanionGroupsRead } from './helpers/bill-companions';
 
 export interface AnalyticsServiceStackProps extends cdk.StackProps {
   readonly lambdaArtifactsBucket: s3.IBucket;
@@ -94,7 +90,6 @@ export class AnalyticsServiceStack extends cdk.Stack {
     const deploymentConfig = codedeploy.LambdaDeploymentConfig.ALL_AT_ONCE;
     // The store tables and bucket, referenced by their fixed names (CQ-15).
     const billStoreBucket = storeBucket(this, 'billStore');
-    const billsManifestTable = storeTable(this, 'billsManifest');
 
     // ── CongressMemberStats ───────────────────────────────────────────────────
 
@@ -183,19 +178,15 @@ export class AnalyticsServiceStack extends cdk.Stack {
         STATS_PARTITION_KEY: USER_BILL_STATS_PARTITION_KEY,
         BILL_STATS_CONCURRENCY: BILL_STATS_AGGREGATOR_CONCURRENCY.toString(),
         // APPF-23: a recompute of a grouped bill also writes the group's COMPANIONS#... stats document
-        // to BillStats. Its manifest and BillStats grants below cover the groups row and that write.
+        // to BillStats. The groups row is all it reads in BillsManifest, and it writes nothing there (UX-40).
         ...BILL_COMPANION_ENVIRONMENT,
-        MANIFEST_TABLE_NAME: BILLS_MANIFEST_TABLE_NAME,
-        MANIFEST_PRIMARY_KEY: BILLS_MANIFEST_TABLE_PRIMARY_KEY,
-        MANIFEST_SORT_KEY: BILLS_MANIFEST_TABLE_SORT_KEY,
-        MANIFEST_PK_VALUE: BILLS_MANIFEST_TABLE_PK_VALUE,
-        MANIFEST_GUID_LOOKUP_PK: `${BILLS_MANIFEST_TABLE_PK_VALUE}_GUID`,
       },
       memorySize: BILL_STATS_AGGREGATOR_MEMORY_MB,
       timeout: cdk.Duration.seconds(BILL_STATS_AGGREGATOR_TIMEOUT_SECONDS),
     });
     storeTable(this, 'userFeedback').grantReadData(this.billStatsAggregator);
     storeTable(this, 'billStats').grantWriteData(this.billStatsAggregator);
+    grantCompanionGroupsRead(this, this.billStatsAggregator);
 
     const { alias: billStatsAggregatorAlias } = addProdAliasWithDeployment(
       this, 'BillStatsAggregator', this.billStatsAggregator, codeDeployApp, deploymentConfig, [],
@@ -240,6 +231,5 @@ export class AnalyticsServiceStack extends cdk.Stack {
         onFailure: new SqsDlq(billStatsAggregatorStreamDLQ),
       });
     }
-    billsManifestTable.grantReadWriteData(this.billStatsAggregator);
   }
 }

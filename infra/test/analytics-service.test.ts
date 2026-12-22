@@ -3,7 +3,13 @@ import * as ddb from "aws-cdk-lib/aws-dynamodb";
 import { Match, Template } from "aws-cdk-lib/assertions";
 import { AnalyticsServiceStack } from "../lib/stacks/analytics-service";
 import { SharedInfraStack } from "../lib/stacks/shared-infra";
-import { isDataWrite, partitionScopedGrants, roleStatementsOf, storeActions } from "./helpers/cdk-test-helpers";
+import {
+  isDataWrite,
+  leadingKeysCondition,
+  partitionScopedGrants,
+  roleStatementsOf,
+  storeActions,
+} from "./helpers/cdk-test-helpers";
 import { synthesizeStacks } from "./helpers/synth-stacks";
 import { BILL_STORE_BUCKET_NAME } from "../lib/config/deployment-identity";
 
@@ -202,7 +208,8 @@ describe("AnalyticsServiceStack", () => {
     expect(aggregator["table/UserFeedback"].filter(isDataWrite)).toEqual([]);
     expect(aggregator["table/BillStats"]).toEqual(expect.arrayContaining(["dynamodb:PutItem"]));
     expect(aggregator["table/BillStats"]).not.toContain("dynamodb:GetItem");
-    expect(aggregator["table/BillsManifest"]).toEqual(expect.arrayContaining(["dynamodb:GetItem", "dynamodb:PutItem"]));
+    // UX-40: only the published companion groups are read there; nothing is written.
+    expect(aggregator["table/BillsManifest"]).toEqual(["dynamodb:GetItem"]);
 
     // The stream grant names the ARN passed in.
     const streamStatement = roleStatementsOf(streamTemplate(), "BillStatsAggregator")
@@ -210,24 +217,9 @@ describe("AnalyticsServiceStack", () => {
     expect(streamStatement).toBeDefined();
   });
 
-  test("BillStatsAggregator knows the bills manifest keys", () => {
-    templates.analyticsTemplate.hasResourceProperties("AWS::Lambda::Function", {
-      FunctionName: "BillStatsAggregator",
-      Environment: {
-        Variables: Match.objectLike({
-          MANIFEST_TABLE_NAME: "BillsManifest",
-          MANIFEST_PRIMARY_KEY: "pk",
-          MANIFEST_SORT_KEY: "sk",
-          MANIFEST_PK_VALUE: "BILL",
-          MANIFEST_GUID_LOOKUP_PK: "BILL_GUID",
-        }),
-      },
-    });
-  });
-
-  // APPF-23: a recompute of a grouped bill also stores the group's COMPANIONS#... document in BillStats.
-  // The existing BillStats write and BillsManifest grants cover it and the groups row, so nothing new.
-  test("BillStatsAggregator knows the companion keys and needs no new grant for group stats", () => {
+  // APPF-23: a recompute of a grouped bill also stores the group's COMPANIONS#... document in BillStats, which the
+  // BillStats write covers. In BillsManifest it may read the groups row and nothing else (UX-40).
+  test("BillStatsAggregator knows the companion keys and may only read the companion groups in BillsManifest", () => {
     templates.analyticsTemplate.hasResourceProperties("AWS::Lambda::Function", {
       FunctionName: "BillStatsAggregator",
       Environment: {
@@ -239,13 +231,21 @@ describe("AnalyticsServiceStack", () => {
           MANIFEST_COMPANION_GROUPS_PK: "BILL_COMPANION_GROUPS",
           GUID_LOOKUP_PK: "BILL_GUID",
           COMPANION_GROUPS_ENABLED: Match.absent(),
+          MANIFEST_SORT_KEY: Match.absent(),
+          MANIFEST_PK_VALUE: Match.absent(),
+          MANIFEST_GUID_LOOKUP_PK: Match.absent(),
         }),
       },
     });
     const statements = roleStatementsOf(templates.analyticsTemplate, "BillStatsAggregator");
-    expect(partitionScopedGrants(statements)).toEqual([]);
+    expect(partitionScopedGrants(statements)).toEqual([
+      {
+        resource: "table/BillsManifest",
+        actions: ["dynamodb:GetItem"],
+        condition: leadingKeysCondition("BILL_COMPANION_GROUPS"),
+      },
+    ]);
     expect(storeActions(statements)["table/BillStats"]).toEqual(expect.arrayContaining(["dynamodb:PutItem"]));
-    expect(storeActions(statements)["table/BillsManifest"]).toEqual(expect.arrayContaining(["dynamodb:GetItem"]));
     // CongressMemberStats reads PRIMARY_KEY for its own table, so it must never get the companion keys.
     templates.analyticsTemplate.hasResourceProperties("AWS::Lambda::Function", {
       FunctionName: "CongressMemberStats",
