@@ -417,6 +417,21 @@ const MEMBER_MUST_ACCEPT = [
   ],
 ];
 
+// ── Photo credit ──
+// photoAttribution is congress.gov's credit for the photo as plain text: absent without one (and from a server that
+// predates it), never empty, never with an angle bracket (no markup reaches a client) and at most 200 characters.
+const withPhotoAttribution = (credit) => (member) => ({ ...member, photoAttribution: credit });
+const PHOTO_CREDIT_MUST_ACCEPT = [
+  [PROCESSED_MEMBER, "a member without photoAttribution", ({ photoAttribution, ...member }) => member],
+  [PROCESSED_MEMBER, "a photoAttribution of 200 characters", withPhotoAttribution("a".repeat(200))],
+];
+const PHOTO_CREDIT_MUST_REJECT = [
+  [PROCESSED_MEMBER, "an empty photoAttribution", withPhotoAttribution("")],
+  [PROCESSED_MEMBER, "a null photoAttribution", withPhotoAttribution(null)],
+  [PROCESSED_MEMBER, "a photoAttribution with HTML", withPhotoAttribution("<b>Image</b> courtesy of the Member")],
+  [PROCESSED_MEMBER, "a photoAttribution of 201 characters", withPhotoAttribution("a".repeat(201))],
+];
+
 // ── Sponsor details (REL-46 5.3) ──
 // The processed bill's sponsors' names and seats, so a client can name a sponsor who left the members manifest. Optional
 // (bills not rewritten since have none); a senator's district is null; a party congress.gov codes otherwise than D, R,
@@ -1012,6 +1027,7 @@ const MUST_REJECT = [
   [SNAPSHOT_POINTER, "the manifest's bills inline", (pointer) => ({ ...pointer, bills: [] })],
   ...VETOED_MUST_REJECT,
   ...MEMBER_MUST_REJECT,
+  ...PHOTO_CREDIT_MUST_REJECT,
   ...SPONSOR_MUST_REJECT,
   ...RECORD_MUST_REJECT,
   ...YOUR_BILLS_MUST_REJECT,
@@ -1118,6 +1134,7 @@ const MUST_ACCEPT = [
   ...RECENT_ACTIONS_MUST_ACCEPT,
   ...ROW_FACTS_MUST_ACCEPT,
   ...MEMBER_MUST_ACCEPT,
+  ...PHOTO_CREDIT_MUST_ACCEPT,
   ...SPONSOR_MUST_ACCEPT,
   ...RECORD_MUST_ACCEPT,
   ...LABEL_MUST_ACCEPT,
