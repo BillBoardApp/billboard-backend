@@ -18,6 +18,7 @@
         "backfill:manifest-vote-counts": "node -r ts-node/register/transpile-only scripts/backfillManifestVoteCounts.ts",
         "repair:official-vote-tallies": "node -r ts-node/register/transpile-only scripts/repairOfficialVoteTallies.ts",
         "repair:house-vote-counts": "node -r ts-node/register/transpile-only scripts/repairHouseVoteCounts.ts",
+        "repair:senate-vote-members": "node -r ts-node/register/transpile-only scripts/repairSenateVoteMembers.ts",
         "repair:failed-status": "node -r ts-node/register/transpile-only scripts/repairFailedStatus.ts",
         "repair:finalized-status": "node -r ts-node/register/transpile-only scripts/repairFinalizedStatus.ts",
         "reconcile:processed-bills": "node -r ts-node/register/transpile-only scripts/reconcileProcessedBills.ts",
