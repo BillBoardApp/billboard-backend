@@ -2177,6 +2177,9 @@ exports[`data store grants (CQ-15) every role keeps the same normalized permissi
       "s3:GetObject",
       "s3:PutObject",
     ],
+    "<UserAPIServiceStack/BillsManifestSnapshotBucketDD018F1A.Arn>/bills/manifest-v1.last-run.json": [
+      "s3:PutObject",
+    ],
     "arn:aws:dynamodb:\${Region}:\${Account}:table/BillPriority": [
       "dynamodb:BatchGetItem",
       "dynamodb:ConditionCheckItem",

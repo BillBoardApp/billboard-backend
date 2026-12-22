@@ -131,6 +131,7 @@ describe("publishBillsManifest handler", () => {
     PK_VALUE: "BILL",
     MANIFEST_SNAPSHOT_BUCKET: "manifest-snapshots",
     MANIFEST_SNAPSHOT_KEY: undefined,
+    MANIFEST_LAST_RUN_KEY: undefined,
     PRIORITY_TABLE_NAME: undefined,
     PRIORITY_ACTIVE_INDEX_NAME: undefined,
     COMPANION_GROUPS_ENABLED: undefined,
@@ -142,6 +143,7 @@ describe("publishBillsManifest handler", () => {
   let s3Send: jest.Mock;
   let putMetrics: jest.Mock;
   let infoSpy: jest.SpyInstance;
+  let warnSpy: jest.SpyInstance;
   let publish: PublishModule;
 
   // The manifest table: BILL pages queued per run, companion link lists, and the CURRENT groups row.
@@ -186,13 +188,18 @@ describe("publishBillsManifest handler", () => {
     manifestPages.push(...pages);
   };
 
-  const putCalls = () => s3Send.mock.calls.map(([command]) => command).filter((c) => c.__type === "PutObjectCommand");
+  const LAST_RUN_KEY = "bills/manifest-v1.last-run.json";
+  const allPuts = () => s3Send.mock.calls.map(([command]) => command).filter((c) => c.__type === "PutObjectCommand");
+  /** The writes of the list; the last-run file, written after every good run, has its own tests below. */
+  const putCalls = () => allPuts().filter((c) => c.input.Key !== LAST_RUN_KEY);
+  const lastRunPuts = () => allPuts().filter((c) => c.input.Key === LAST_RUN_KEY);
   const ddbCalls = (type: string) =>
     ddbSend.mock.calls.map(([command]: [FakeDdbCommand]) => command).filter((c) => c.__type === type);
 
   beforeEach(() => {
     jest.useFakeTimers({ now: FIRST_RUN, doNotFake: ["nextTick", "setImmediate", "queueMicrotask"] });
     infoSpy = jest.spyOn(console, "log").mockImplementation(() => undefined);
+    warnSpy = jest.spyOn(console, "warn").mockImplementation(() => undefined);
     manifestPages = [];
     declRows = [];
     current = undefined;
@@ -216,7 +223,8 @@ describe("publishBillsManifest handler", () => {
     expect(ddbCalls("QueryCommand").filter((c) => c.input.ExpressionAttributeValues![":pk"].S === "BILL")).toHaveLength(
       2,
     );
-    expect(s3Send).toHaveBeenCalledTimes(2);
+    // The current list's hash, the list, and the last-run file.
+    expect(s3Send).toHaveBeenCalledTimes(3);
     expect(s3Send.mock.calls[0][0]).toEqual({
       __type: "HeadObjectCommand",
       input: { Bucket: "manifest-snapshots", Key: "bills/manifest-v1.json" },
@@ -284,7 +292,7 @@ describe("publishBillsManifest handler", () => {
 
     const summary = await publish.handler();
 
-    expect(s3Send).toHaveBeenCalledTimes(1);
+    expect(s3Send).toHaveBeenCalledTimes(2);
     expect(putCalls()).toHaveLength(0);
     expect(summary).toMatchObject({
       outcome: "unchanged",
@@ -468,6 +476,109 @@ describe("publishBillsManifest handler", () => {
     ddbSend.mockRejectedValueOnce(new Error("ProvisionedThroughputExceededException"));
     await expect(publish.handler()).rejects.toThrow("ProvisionedThroughputExceededException");
     expect(s3Send).not.toHaveBeenCalled();
+  });
+
+  // The list keeps its old time when nothing changed, so this file is what tells "nothing new" from "the job stopped".
+  describe("the last-run file", () => {
+    const lastRunPut = (finishedAt: string) => ({
+      __type: "PutObjectCommand",
+      input: {
+        Bucket: "manifest-snapshots",
+        Key: LAST_RUN_KEY,
+        Body: JSON.stringify({ finishedAt }),
+        ContentType: "application/json",
+      },
+    });
+
+    it("has the time of a run that wrote the list, and is written after it", async () => {
+      queuePages();
+      s3Send.mockRejectedValueOnce(notFound());
+
+      await publish.handler();
+
+      expect(allPuts().map((c) => c.input.Key)).toEqual(["bills/manifest-v1.json", LAST_RUN_KEY]);
+      expect(lastRunPuts()).toEqual([lastRunPut("2026-09-25T12:00:00.000Z")]);
+    });
+
+    it("moves on a run that found nothing new, while the list stays as it was", async () => {
+      queuePages();
+      s3Send.mockRejectedValueOnce(notFound());
+      await publish.handler();
+      const firstMetadata = putCalls()[0].input.Metadata;
+
+      jest.setSystemTime(new Date("2026-09-25T12:10:00.000Z"));
+      s3Send.mockReset();
+      queuePages();
+      s3Send.mockResolvedValueOnce({ Metadata: firstMetadata });
+
+      const summary = await publish.handler();
+
+      expect(summary).toMatchObject({ outcome: "unchanged", generatedAt: "2026-09-25T12:00:00.000Z" });
+      expect(allPuts()).toEqual([lastRunPut("2026-09-25T12:10:00.000Z")]);
+    });
+
+    it("never fails the run: when it cannot be written, the list has gone out and the run ends as it would have", async () => {
+      queuePages();
+      s3Send
+        .mockRejectedValueOnce(notFound())
+        .mockResolvedValueOnce({})
+        .mockRejectedValueOnce(Object.assign(new Error("Access Denied"), { name: "AccessDenied" }));
+
+      const summary = await publish.handler();
+
+      expect(summary).toMatchObject({ outcome: "written", count: 3 });
+      expect(putCalls()).toHaveLength(1);
+      expect(putMetrics).toHaveBeenCalledTimes(1);
+      expect(logLinesWithMessage(infoSpy, "Bills manifest snapshot written")).toHaveLength(1);
+      expect(logLinesWithMessage(warnSpy, "Could not write the bills manifest's last-run time")).toHaveLength(1);
+    });
+
+    it("gives up after 5 seconds on a write that hangs, and the run ends as it would have", async () => {
+      // The fake timers do not reach AbortSignal.timeout, so the fake write below ends the 5 seconds itself.
+      const timeLimit = new AbortController();
+      const timeoutSpy = jest.spyOn(AbortSignal, "timeout").mockReturnValue(timeLimit.signal);
+      queuePages();
+      s3Send
+        .mockRejectedValueOnce(notFound())
+        .mockResolvedValueOnce({})
+        // Like S3 when it never answers: only the caller's own signal ends it.
+        .mockImplementationOnce((_command, options?: { abortSignal?: AbortSignal }) => {
+          setImmediate(() => timeLimit.abort());
+          return new Promise((_resolve, reject) => {
+            options?.abortSignal?.addEventListener("abort", () => reject(new Error("Request aborted")));
+          });
+        });
+
+      const summary = await publish.handler();
+
+      expect(timeoutSpy.mock.calls).toEqual([[5_000]]);
+      expect(summary).toMatchObject({ outcome: "written", count: 3 });
+      expect(logLinesWithMessage(warnSpy, "Could not write the bills manifest's last-run time")).toHaveLength(1);
+    });
+
+    it.each([
+      ["the bills cannot be read", () => ddbSend.mockRejectedValueOnce(new Error("Throttled"))],
+      ["the current list cannot be checked", () => s3Send.mockRejectedValueOnce(new Error("Access Denied"))],
+      [
+        "the list cannot be written",
+        () => s3Send.mockRejectedValueOnce(notFound()).mockRejectedValueOnce(new Error("SlowDown")),
+      ],
+    ])("keeps its old time when %s", async (_label, fail) => {
+      queuePages();
+      fail();
+      await expect(publish.handler()).rejects.toThrow();
+      expect(lastRunPuts()).toEqual([]);
+    });
+
+    it("is written to MANIFEST_LAST_RUN_KEY when set", async () => {
+      load({ MANIFEST_LAST_RUN_KEY: "bills/other-last-run.json" });
+      queuePages();
+      s3Send.mockRejectedValueOnce(notFound());
+
+      await publish.handler();
+
+      expect(allPuts().map((c) => c.input.Key)).toEqual(["bills/manifest-v1.json", "bills/other-last-run.json"]);
+    });
   });
 
   describe("companion groups (APPF-23)", () => {

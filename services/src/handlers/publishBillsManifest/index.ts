@@ -36,6 +36,12 @@ import { putMetrics, type MetricUnit } from "../../shared/metrics";
 // build that last changed it. Errors are thrown so the invocation fails and the Lambda error alarm
 // sees it.
 //
+// The last-run file: "the bills did not change" and "this job has stopped" look the same in the snapshot, whose time
+// stays put in both. So each run that ends well, written or unchanged, also writes the time it finished to a small file
+// beside the snapshot, {"finishedAt": "..."}; a run that throws leaves the old time. The snapshot is out by then, so
+// when this write fails the run only logs a warning and ends as it would have. Nothing reads the file yet: it is for the
+// planned job that will publish public bill files, which have to say when the bills were last checked.
+//
 // Companion groups (APPF-23): each run also reads every companion link list, pairs the bills held
 // in this manifest (shared/billCompanions.ts) and, only when the pairs or the flag changed, writes
 // them as the versioned CURRENT row the API readers serve. With COMPANION_GROUPS_ENABLED other than
@@ -46,11 +52,15 @@ import { putMetrics, type MetricUnit } from "../../shared/metrics";
 
 export const METRIC_NAMESPACE = "BillBoard/BillsManifest";
 export const DEFAULT_SNAPSHOT_KEY = "bills/manifest-v1.json";
+export const DEFAULT_LAST_RUN_KEY = "bills/manifest-v1.last-run.json";
 export const SNAPSHOT_CACHE_CONTROL = "private, max-age=60";
 
 // JSON is fed to the hash and gzip in pieces of about this many characters, so the full
 // manifest never exists as one string or one uncompressed buffer.
 const CHUNK_CHARS = 64 * 1024;
+
+// The S3 client has no time limit of its own, and a write that hangs must not hold the run until Lambda ends it.
+const LAST_RUN_WRITE_TIMEOUT_MS = 5_000;
 
 const ddb = new DynamoDBClient({});
 const manifestSource = billsManifestSourceFromEnv(ddb);
@@ -147,6 +157,24 @@ const currentSnapshotMetadata = async (bucket: string, key: string): Promise<Rec
   } catch (error) {
     if (isNotFound(error)) return null;
     throw error;
+  }
+};
+
+/** Writes the time this run finished to the last-run file. Never throws. */
+const recordLastRun = async (bucket: string): Promise<void> => {
+  const key = process.env.MANIFEST_LAST_RUN_KEY?.trim() || DEFAULT_LAST_RUN_KEY;
+  try {
+    await s3Client().send(
+      new PutObjectCommand({
+        Bucket: bucket,
+        Key: key,
+        Body: JSON.stringify({ finishedAt: new Date().toISOString() }),
+        ContentType: "application/json",
+      }),
+      { abortSignal: AbortSignal.timeout(LAST_RUN_WRITE_TIMEOUT_MS) },
+    );
+  } catch (error) {
+    logger.warn("Could not write the bills manifest's last-run time", { key, error });
   }
 };
 
@@ -355,5 +383,6 @@ export const handler = async (_event?: unknown, context?: LambdaContextLike): Pr
     ...companions.metrics,
   ]);
   logger.info(unchanged ? "Bills manifest snapshot unchanged" : "Bills manifest snapshot written", { ...summary });
+  await recordLastRun(bucket);
   return summary;
 };
