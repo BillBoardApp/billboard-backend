@@ -13,6 +13,8 @@ import {
   deriveBillStatusFromActions,
   latestNewBillOutcomeAction,
   newBillActions,
+  normalizeBillActionKey,
+  printedHearings,
 } from "../../shared/billOutcomes";
 import { actionTextWithoutCitations } from "../../shared/congressionalRecordCitations";
 import {
@@ -72,17 +74,20 @@ const arraysEqual = (a: unknown[], b: unknown[]): boolean => {
 };
 
 /**
- * The actions as an alert compares them: each text without its Congressional Record citations, as
- * normalizeBillActionKey knows it (shared/billOutcomes.ts). A version whose actions differ from the previous one's only
- * by citations added, changed or removed sends no alert (project decision 2026-11-12, docs/RUNBOOK.md 18.1); any other
- * difference still does, a line repeated or removed included.
+ * The actions as an alert compares them: without the lines of the hearings in `printed` (printedHearings), and each text
+ * without its Congressional Record citations, as normalizeBillActionKey knows it (shared/billOutcomes.ts). A version
+ * whose actions differ from the previous one's only by citations added, changed or removed (project decision 2026-11-12,
+ * docs/RUNBOOK.md 18.1), or by the lines of a hearing whose transcript is printed (REL-60, project decision 2026-12-22),
+ * sends no alert; any other difference still does, a line repeated or removed included.
  */
-const actionsWithoutCitations = (actions: RawBillAction[]): unknown[] =>
-  actions.map((action) =>
-    action && typeof action === "object" && typeof action.text === "string"
-      ? { ...action, text: actionTextWithoutCitations(action.text) }
-      : action,
-  );
+const comparableActions = (actions: RawBillAction[], printed: ReadonlySet<string>): unknown[] =>
+  actions
+    .filter((action) => !printed.has(normalizeBillActionKey(action)))
+    .map((action) =>
+      action && typeof action === "object" && typeof action.text === "string"
+        ? { ...action, text: actionTextWithoutCitations(action.text) }
+        : action,
+    );
 
 const truncate = (s: string, maxLen: number): string => {
   if (s.length <= maxLen) return s;
@@ -159,8 +164,8 @@ const toBillAlertDetails = (previous: BillDoc | null, current: BillDoc | null): 
   const currActionsNewestFirst = sortActionsMostRecentFirst(currActions);
 
   // Prefer the newest action that is present in current but not previous, and is not a vote previous recorded. An
-  // action that only gained, changed or lost a Congressional Record citation is not new (newBillActions), so a version
-  // that also brings one names the real new action.
+  // action that only gained, changed or lost a Congressional Record citation or a printed-hearing note is not new
+  // (newBillActions), so a version that also brings one names the real new action.
   const added = newBillActions(prevActions, currActions);
   const isRepeatedVote = repeatsAPreviousVote(prevActions);
   for (const a of currActionsNewestFirst) {
@@ -236,11 +241,13 @@ const classifyBill = (previous: BillDoc | null, current: BillDoc | null): Notifi
 
   // An alert for a new title or changed actions, but not when every new action is a vote the previous version already
   // recorded in the same plain words on the same day (repeatsAPreviousVote: the coded twin of a floor line), and not
-  // when the actions differ only by Congressional Record citations (actionsWithoutCitations, newBillActions).
+  // when the actions differ only by Congressional Record citations or the lines of a printed hearing (comparableActions,
+  // newBillActions).
   const added = newBillActions(prevActions, currActions);
   const newActions: RawBillAction[] = currActions.filter((action: RawBillAction) => added.has(action));
   const onlyRepeatedVotes = newActions.length > 0 && newActions.every(repeatsAPreviousVote(prevActions));
-  const actionsChanged = !arraysEqual(actionsWithoutCitations(prevActions), actionsWithoutCitations(currActions));
+  const printed = printedHearings(prevActions, currActions);
+  const actionsChanged = !arraysEqual(comparableActions(prevActions, printed), comparableActions(currActions, printed));
   if (prevTitle !== currTitle || (actionsChanged && !onlyRepeatedVotes)) {
     types.push("alert");
   }

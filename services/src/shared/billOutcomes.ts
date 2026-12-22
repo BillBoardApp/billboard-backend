@@ -1,6 +1,6 @@
 import type { BillStatusValue } from "../models/bill";
 import { calendarDay } from "./calendarDay";
-import { actionTextWithoutCitations } from "./congressionalRecordCitations";
+import { actionTextWithoutNotes, hasPrintedHearingNote } from "./congressionalRecordCitations";
 
 // Passed and Failed (docs/RUNBOOK.md 4.11), and Finalized (4.13). A bill's status is Finalized once an action records
 // it becoming law (REL-44, below), else it comes from its most recent outcome action: a passage or a failure of the
@@ -178,17 +178,17 @@ const sortMostRecentFirst = (actions: RawBillAction[]): RawBillAction[] =>
     .map((entry) => entry.action);
 
 /**
- * An action without its Congressional Record citations: its date, code and type, and its text without the citations at
- * its end, with spaces collapsed and case ignored (actionTextWithoutCitations, as the manifest date knows it).
- * newBillActions pairs a line with the one it replaced by this key: a passage line that gains "(text: CR H6104)" is no
- * new passage. Only the key drops them; a push names the action by its own text.
+ * An action without its Congressional Record citations and printed-hearing note: its date, code and type, and its text
+ * without those at its end, with spaces collapsed and case ignored (actionTextWithoutNotes, as the manifest date knows
+ * it). newBillActions pairs a line with the one it replaced by this key: a passage line that gains "(text: CR H6104)"
+ * is no new passage. Only the key drops them; a push names the action by its own text.
  */
 export const normalizeBillActionKey = (action: unknown): string => {
   const record = (action ?? {}) as RawBillAction;
   const actionDate = toTrimmedString(record.actionDate);
   const actionCode = toTrimmedString(record.actionCode);
   const actionType = toTrimmedString(record.type);
-  const text = actionTextWithoutCitations(toTrimmedString(record.text));
+  const text = actionTextWithoutNotes(toTrimmedString(record.text));
   return `${actionDate}|${actionCode}|${actionType}|${text}`;
 };
 
@@ -199,9 +199,24 @@ const billActionKeyAsWritten = (action: unknown): string => {
 };
 
 /**
+ * The hearings (normalizeBillActionKey) that both versions list and either shows with its printed-hearing note
+ * (REL-60). A transcript is printed months after its hearing, so no line of such a hearing is news: not one that gained
+ * the note, and not one listed once more, with the note or without it.
+ */
+export const printedHearings = (previous: readonly unknown[], current: readonly unknown[]): Set<string> => {
+  const keysOf = (actions: readonly unknown[]): Set<string> => new Set(actions.map(normalizeBillActionKey));
+  const noted = [...previous, ...current].filter((action) =>
+    hasPrintedHearingNote(toTrimmedString(asAction(action).text)),
+  );
+  const [inPrevious, inCurrent] = [keysOf(previous), keysOf(current)];
+  return new Set([...keysOf(noted)].filter((key) => inPrevious.has(key) && inCurrent.has(key)));
+};
+
+/**
  * The actions of `current` that `previous` does not have: what notificationType's alert counts and names, and where
  * latestNewBillOutcomeAction looks for a passage or failure. An action is new when `previous` has no action of its
- * date, code, type and text as written (as before 2026-11-12), unless it takes the place of a previous action that
+ * date, code, type and text as written (as before 2026-11-12), unless it is a line of a hearing `previous` has, whose
+ * transcript is printed (printedHearings; project decision 2026-12-22), or takes the place of a previous action that
  * differs from it only by Congressional Record citations (normalizeBillActionKey) and that `current` no longer has as
  * written. congress.gov adds, changes and drops citations on actions it already lists, days or months later, and such
  * an edit is not news (project decision 2026-11-12, docs/RUNBOOK.md 18.1). Each replaced action takes the place of one,
@@ -219,11 +234,13 @@ export const newBillActions = <T>(previous: readonly unknown[], current: readonl
     replaced.set(key, (replaced.get(key) ?? 0) + 1);
   }
 
+  const printed = printedHearings(previous, current);
   const added = new Set<T>();
   for (let index = current.length - 1; index >= 0; index -= 1) {
     const action = current[index];
     if (previousAsWritten.has(billActionKeyAsWritten(action))) continue;
     const key = normalizeBillActionKey(action);
+    if (printed.has(key)) continue;
     const places = replaced.get(key) ?? 0;
     if (places > 0) replaced.set(key, places - 1);
     else added.add(action);
@@ -339,7 +356,7 @@ export const latestBillOutcomeAction = (
 
 /**
  * The most recent outcome action of `currentActions` that `previousActions` did not have (newBillActions: an action
- * that only gained, changed or lost a Congressional Record citation is not new), or null.
+ * that only gained, changed or lost a citation or a printed-hearing note is not new), or null.
  */
 export const latestNewBillOutcomeAction = (
   previousActions: unknown[] | null | undefined,

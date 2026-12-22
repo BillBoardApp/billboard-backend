@@ -1,8 +1,11 @@
 // Congressional Record citations (project decision 2026-11-12, docs/RUNBOOK.md 4.9 and 18.1). congress.gov adds a
 // citation to an action it already lists, often days or months later, and sometimes changes or drops its pages; such an
-// edit is not news. The manifest date (shared/billVersionChange.ts, since the d2 basis) and the pushes
-// (shared/billOutcomes.ts newBillActions: notificationType's alert, passed and failed) know an action without them.
-// This module imports nothing, so any module can use it.
+// edit is not news. Nor is the note it adds to a hearing once its transcript is printed (REL-60, at the end of this
+// file). The manifest date (shared/billVersionChange.ts, since the d3 basis) and the pushes (shared/billOutcomes.ts
+// newBillActions: notificationType's alert, passed and failed) know an action without either, by one rule,
+// actionTextWithoutNotes, so neither takes such an edit for a new action. On a printed hearing listed once more they
+// agree too. They part on a step repeated that day with a citation of its own, which is news to the pushes only
+// (newBillActions). This module imports nothing, so any module can use it.
 //
 // The citations as congress.gov writes them at the end of an action's text, matched in the lower-case text with spaces
 // collapsed. Every form below is congress.gov's, found in every processed bill and a sixth of the raw bills on
@@ -33,8 +36,29 @@ const TRAILING_CR_CITATIONS = new RegExp(String.raw`(?: ?\(${CR_PART}(?:; ?${CR_
 
 /**
  * An action's text (trimmed, spaces collapsed, lower case) without the Congressional Record citations at its end, as
- * the d2 basis and the pushes know it (the d3 basis also leaves out a printed-hearing note). Applied twice it changes
- * nothing more.
+ * the d2 basis knows it. Applied twice it changes nothing more.
  */
 export const actionTextWithoutCitations = (text: string): string =>
   text.replace(/\s+/g, " ").trim().toLowerCase().replace(TRAILING_CR_CITATIONS, "").trim();
+
+/**
+ * The note congress.gov adds at the end of a "Hearings held." action, months after the hearing, when the transcript is
+ * printed (lower case, spaces collapsed): BILLS-119s1088, 2026-11-13. It writes "With printed Hearing: S.Hrg.
+ * 119-238.", "With printed Hearing: S.Hrg. 119-75, pt. 8." for one part of a transcript, and "Hearings printed: S.Hrg.
+ * 119-86."; only these, whole and at the end.
+ */
+const TRAILING_PRINTED_HEARING_NOTE = / (?:with printed hearing|hearings printed): s\.hrg\. \d+-\d+(?:, pt\. \d+)?\.$/;
+
+/**
+ * An action's text (trimmed, spaces collapsed, lower case) as the d3 basis and the pushes know it: without the
+ * Congressional Record citations and the printed-hearing note at its end, in any order. Applied twice it changes
+ * nothing more, which sameDayActions (billVersionChange.ts) needs.
+ */
+export const actionTextWithoutNotes = (text: string): string => {
+  const shorter = actionTextWithoutCitations(text).replace(TRAILING_PRINTED_HEARING_NOTE, "");
+  return shorter === text ? text : actionTextWithoutNotes(shorter);
+};
+
+/** Whether an action's text has the printed-hearing note at its end, before or after any citations. */
+export const hasPrintedHearingNote = (text: string): boolean =>
+  actionTextWithoutNotes(text) !== actionTextWithoutCitations(text);

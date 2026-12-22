@@ -19,6 +19,7 @@ import {
   textVersionDigest,
   type ManifestDateBasis,
 } from "../shared/billVersionChange";
+import { newBillActions } from "../shared/billOutcomes";
 import { actionTextWithoutCitations } from "../shared/congressionalRecordCitations";
 
 interface Member {
@@ -1349,6 +1350,51 @@ describe("manifest dates: only news moves a row (2026-10-28)", () => {
     ])("leaves out only the exact note at the end of an action's text, not %s", (_name, text) => {
       expect(manifestDateMoves(basis(HEARING.plain), basis(onHearingDay(text)))).toEqual(["newActionEntry"]);
       expect(manifestDateMoves(basis(onHearingDay(text)), basis(onHearingDay(text)))).toEqual([]);
+    });
+
+    it("is judged alike by the alerts: they find a new action exactly where the date does (newBillActions)", () => {
+      const texts = [
+        ...Object.values(HEARING).map((doc) => doc.actions[1].text!),
+        ANOTHER,
+        `${HELD} With printed Hearing: S.Hrg. 119-238. Reported favorably.`,
+        `${HELD} Hearings printed.`,
+        "With printed Hearing: S.Hrg. 119-238.",
+      ];
+      let news = 0;
+      for (const from of texts) {
+        for (const to of texts) {
+          const [before, after] = [onHearingDay(from), onHearingDay(to)];
+          const dated = manifestDateMoves(basis(before), basis(after)).includes("newActionEntry");
+          const alerted = newBillActions(before.actions, after.actions).size > 0;
+          expect({ from, to, alerted }).toEqual({ from, to, alerted: dated });
+          news += Number(dated);
+        }
+      }
+      // The eight ways to write one hearing are one action; each of the other four texts is another.
+      expect(news).toBe(8 * 4 + 4 * 11);
+
+      // The same for a line listed beside the one before it, wherever it is listed. They part on one thing only: a step
+      // repeated that day with a citation of its own is news to the alerts (H.R. 8800, 2026-11-12), not to the date.
+      const parted: string[][] = [];
+      for (const from of texts) {
+        for (const to of texts) {
+          for (const lines of [
+            [to, from],
+            [from, to],
+          ]) {
+            const [before, after] = [onHearingDay(from), onHearingDay(...lines)];
+            const dated = manifestDateMoves(basis(before), basis(after)).includes("newActionEntry");
+            if (newBillActions(before.actions, after.actions).size > 0 !== dated) parted.push([from, ...lines]);
+          }
+        }
+      }
+      const cited = `${HELD} (text: CR S1745)`;
+      expect(parted).toEqual([
+        [HELD, cited, HELD],
+        [HELD, HELD, cited],
+        [cited, HELD, cited],
+        [cited, cited, HELD],
+      ]);
     });
 
     it("still knows an action by the note when more text follows it", () => {

@@ -1265,6 +1265,135 @@ describe("notificationType", () => {
     });
   });
 
+  describe("a printed-hearing note is not news (REL-60, project decision 2026-12-22)", () => {
+    // S. 1088: congress.gov added the note on 2026-11-13 to a hearing held on 2025-12-09.
+    const key = "processed-bills/BILLS-119s1088.json";
+    const summary = {
+      guid: "BILLS-119s1088",
+      title: "Studies Adding a Site to the National Park System",
+      billBreakdown: { who: "T", what: "T", how: "T", when: "T", where: "Not Applicable", why: "T" },
+      soWhat: "W",
+    };
+    const introduced = {
+      actionCode: "10000",
+      actionDate: "2025-03-14",
+      text: "Introduced in Senate",
+      type: "IntroReferral",
+    };
+    const held = {
+      actionDate: "2025-12-09",
+      text: "Committee on Energy and Natural Resources Subcommittee on National Parks. Hearings held.",
+      type: "Committee",
+    };
+    const withText = (ending: string) => ({ ...held, text: `${held.text} ${ending}` });
+    const noted = withText("With printed Hearing: S.Hrg. 119-238.");
+    const reported = {
+      actionCode: "14000",
+      actionDate: "2025-12-09",
+      text: "Committee on Energy and Natural Resources. Ordered to be reported without amendment favorably.",
+      type: "Committee",
+    };
+
+    const body = (doc: unknown) => ({ Body: { transformToString: jest.fn().mockResolvedValue(JSON.stringify(doc)) } });
+    /** Judges the version with `current` against the one with `previous`; answers what was sent. */
+    const sentFor = async (current: object, previous: object): Promise<SentBody[]> => {
+      mockS3Send.mockResolvedValueOnce(body({ ...summary, ...current }));
+      mockS3Send.mockResolvedValueOnce({
+        IsTruncated: false,
+        Versions: [
+          { Key: key, VersionId: "v2", IsLatest: true, LastModified: "2026-11-13T09:12:54Z" },
+          { Key: key, VersionId: "v1", IsLatest: false, LastModified: "2025-12-10T05:08:56Z" },
+        ],
+        DeleteMarkers: [],
+      });
+      mockS3Send.mockResolvedValueOnce(body({ ...summary, ...previous }));
+      mockSQSSend.mockResolvedValue({ Failed: [] });
+      await require("../handlers/notificationType").handler(sqsWrappedS3Keys([key], { versionId: "v2" }));
+      return mockSQSSend.mock.calls.flatMap(([cmd]) =>
+        cmd.input.Entries.map((entry: SqsEntry) => JSON.parse(entry.MessageBody) as SentBody),
+      );
+    };
+
+    const typeAndText = ({ notificationType, alert }: SentBody) => [
+      notificationType,
+      (alert as { text?: string } | undefined)?.text,
+    ];
+
+    it.each([
+      ["added", noted, held],
+      ["added in the other form", withText("Hearings printed: S.Hrg. 119-86."), held],
+      ["added for one part of a transcript", withText("With printed Hearing: S.Hrg. 119-75, pt. 8."), held],
+      ["added with a citation", withText("With printed Hearing: S.Hrg. 119-238. (text: CR S1745)"), held],
+      ["given another number", withText("With printed Hearing: S.Hrg. 119-305."), noted],
+      ["removed", held, noted],
+    ])("sends nothing for the note %s", async (_name, line, before) => {
+      expect(await sentFor({ actions: [line, introduced] }, { actions: [before, introduced] })).toEqual([]);
+    });
+
+    // congress.gov could also list the hearing once more with the note, beside the line without it. The hearing is as old.
+    const otherPart = withText("With printed Hearing: S.Hrg. 119-75, pt. 8.");
+    it.each([
+      ["a second line with the note, listed first", [noted, held], [held]],
+      ["a second line with the note, listed last", [held, noted], [held]],
+      ["a line for each part of the transcript", [noted, otherPart], [held]],
+      ["a second line without the note", [noted, held], [noted]],
+      ["the second line removed again", [held], [noted, held]],
+      ["the note on one of two hearings held that day", [noted, held], [held, held]],
+    ])("sends nothing for %s", async (_name, lines, before) => {
+      expect(await sentFor({ actions: [...lines, introduced] }, { actions: [...before, introduced] })).toEqual([]);
+    });
+
+    it("still alerts for a line repeated or removed when no line has the note", async () => {
+      const sent = await sentFor({ actions: [held, held, introduced] }, { actions: [held, introduced] });
+
+      expect(sent.map(typeAndText)).toEqual([["alert", "Bill updated"]]);
+    });
+
+    it.each([
+      ["before it in the list", [reported, noted, introduced]],
+      ["after it in the list", [noted, reported, introduced]],
+      ["after a second line for the hearing", [noted, held, reported, introduced]],
+    ])("still alerts for a new action of the same day %s, and names that action", async (_name, actions) => {
+      expect(await sentFor({ actions }, { actions: [held, introduced] })).toEqual([
+        {
+          domain: "bill",
+          objectId: "BILLS-119s1088",
+          notificationType: "alert",
+          sourceRevision: "v2",
+          alert: { text: reported.text, actionDate: "2025-12-09", actionCode: "14000", actionType: "Committee" },
+        },
+      ]);
+    });
+
+    it("still alerts for an action that says more after the note", async () => {
+      const more = withText("With printed Hearing: S.Hrg. 119-238. Reported favorably.");
+
+      const sent = await sentFor({ actions: [more, introduced] }, { actions: [held, introduced] });
+
+      expect(sent.map(typeAndText)).toEqual([["alert", more.text]]);
+    });
+
+    it("still alerts for a new hearing, and quotes its text with the note", async () => {
+      const second = { ...noted, actionDate: "2026-02-03" };
+
+      const sent = await sentFor({ actions: [second, held, introduced] }, { actions: [held, introduced] });
+
+      expect(sent.map(typeAndText)).toEqual([["alert", second.text]]);
+    });
+
+    it("still sends a new title and a new summary that come with the note", async () => {
+      const sent = await sentFor(
+        { actions: [noted, introduced], title: "Studies a New Park Site", soWhat: "Another reason" },
+        { actions: [held, introduced] },
+      );
+
+      expect(sent.map(typeAndText)).toEqual([
+        ["updated", undefined],
+        ["alert", "Title updated: Studies a New Park Site"],
+      ]);
+    });
+  });
+
   describe("Congressional Record citations are not news (project decision 2026-11-12)", () => {
     // H.R. 9614 as stored on 2026-11-10 at 18:29Z: passed by voice vote on 2026-11-09, no citation yet. congress.gov
     // added the citations over the next day, then the Senate received the bill.
