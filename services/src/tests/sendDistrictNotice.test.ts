@@ -9,7 +9,6 @@ import {
   CONGRESS_START,
   INTERRUPTED,
   MARKER_ATTRIBUTE,
-  NEW_MAP_STATES,
   NOTICE_BODY,
   NOTICE_TITLE,
   USER_PACE_MS,
@@ -29,6 +28,7 @@ import {
   type NoticeConfig,
   type NoticeDeps,
 } from "../../scripts/sendDistrictNotice";
+import { NEW_MAP_STATES } from "../shared/districtLines";
 import { isInQuietHours, timeZoneForState } from "../shared/quietHours";
 import { conditionalCheckFailed, evaluateCondition } from "./fixtures/dynamoCondition";
 

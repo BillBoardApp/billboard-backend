@@ -9,9 +9,12 @@ import type { APIGatewayProxyEvent, APIGatewayProxyResult } from "aws-lambda";
 import type {
   CongressMemberManifestItemV1 as CongressMemberManifestEntry,
   CongressMembersManifestV1 as CongressMembersManifest,
+  CongressSeatHistoryV1 as CongressSeatHistory,
 } from "../../contracts";
 import { memberCountsFromItem, memberCountsProjection, type MemberCounts } from "../../shared/memberCounters";
 import { sleep } from "../../shared/retry";
+import { parseSeatHistory, seatHistoryPart } from "./seatHistory";
+import seatHoldersFile from "./seatHolders.json";
 
 const TABLE_NAME = process.env.TABLE_NAME!;
 const MANIFEST_PRIMARY_KEY = process.env.MANIFEST_PRIMARY_KEY;
@@ -112,6 +115,16 @@ const getMemberCountsByBioguideId = async (bioguideIds: string[]): Promise<Map<s
   return counts;
 };
 
+/** The seat history for today's full member list, or undefined when the file is invalid: the list never depends on it. */
+const seatHistoryFor = (members: readonly CongressMemberManifestEntry[]): CongressSeatHistory | undefined => {
+  try {
+    return seatHistoryPart(parseSeatHistory(seatHoldersFile), members);
+  } catch (error) {
+    console.error("Seat history left out of the members manifest", { error });
+    return undefined;
+  }
+};
+
 /** An API Gateway GET, or a direct invoke that may pass `updatedAfter` at the top level. */
 type ManifestRequestEvent = Partial<APIGatewayProxyEvent> & { updatedAfter?: string };
 
@@ -183,10 +196,15 @@ export async function handler(event?: ManifestRequestEvent): Promise<APIGatewayP
       };
     });
 
+    // An answer to updatedAfter lists only the members that changed. The seats to send are worked out against the full
+    // list and hold for that list alone, so that answer has none.
+    const seatHistory = updatedAfter ? undefined : seatHistoryFor(enrichedMembers);
+
     const manifest: CongressMembersManifest = {
       generatedAt: new Date().toISOString(),
       count: enrichedMembers.length,
       members: enrichedMembers.sort((a, b) => (a.bioguideId ?? "").localeCompare(b.bioguideId ?? "")),
+      ...(seatHistory ? { seatHistory } : {}),
     };
 
     return {
