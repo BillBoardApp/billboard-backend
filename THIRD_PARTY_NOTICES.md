@@ -10,6 +10,9 @@ lockfiles when the repository was published; update this list when a runtime dep
 - `services/src/handlers/preSignUp/disposableDomains.generated.ts`: the domain list of
   [disposable-email-domains](https://github.com/disposable-email-domains/disposable-email-domains), dedicated to the
   public domain under CC0 1.0 Universal. The file header records the upstream commit and checksums.
+- `services/src/shared/senateMemberIds.generated.ts`: the Senate member IDs and Bioguide IDs of senators, from
+  [congress-legislators](https://unitedstates.github.io/congress-legislators/), which is in the public domain. The file
+  records the day and the checksums of the two source files.
 - Public-domain U.S. government material (bill text, titles and roll-call data from Congress.gov, GovInfo, the House
   Clerk and the Senate) appears in test fixtures. It is not subject to copyright in the United States (17 U.S.C. 105).
 
