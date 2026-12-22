@@ -24,6 +24,7 @@ export const rawCongressMemberPayload = {
     honorificName: "Mr.",
     invertedOrderName: "Van Epps, Matt",
     lastName: "Van Epps",
+    officialWebsiteUrl: "https://vanepps.house.gov/",
     partyHistory: [
       {
         partyAbbreviation: "R",
@@ -70,6 +71,8 @@ export const processedCongressMemberPayload = {
     sponsoredLegislationCount: 0,
     depictionImageUrl: "https://www.congress.gov/img/member/6931b7d5f478c0f1228e9abe_200.jpg",
     photoAttribution: "Image courtesy of the Member",
+    officialWebsiteUrl: "https://vanepps.house.gov/",
+    officePhoneNumber: "202-225-2811",
     directOrderName: "Matt Van Epps",
     firstName: "Matt",
     lastName: "Van Epps",

@@ -179,6 +179,19 @@ covers. All of it is optional and additive; builds 1.1 and 1.2 keep decoding bot
 - `check-contracts.mjs` accepts a member without it and rejects an empty or `null` one, one with a tag and one over 200
   characters (`PHOTO_CREDIT_*`).
 
+## A member's office website and phone (UX-41)
+
+- `officialWebsiteUrl` and `officePhoneNumber`, both optional and additive, on `ProcessedCongressMember` and on each of
+  the members manifest's `members`; clients that predate them ignore them. They are congress.gov's
+  `officialWebsiteUrl` and `addressInformation.phoneNumber` (the Washington office's), checked when
+  CongressMemberSummarizer writes the member (`services/src/handlers/congressMemberSummarizer/contactDetails.ts`).
+- A website is an `https` address on `house.gov`, `senate.gov` or a host under one of them; one listed as `http` is
+  sent as `https`. A phone number is one US number, always written `202-225-0001`, which also works after `tel:`.
+- A value that is missing or anything else is left out, never sent as `null` or as listed: show the one there is, and
+  nothing for the other. The weekly members refresh adds both to each member.
+- `check-contracts.mjs` accepts both shapes without them and rejects another host, `http`, a number in another form and
+  `null` (`CONTACT_*`).
+
 ## Sponsor names on processed bills (REL-46 5.3)
 
 A bill keeps naming its sponsor after the sponsor leaves the members manifest (the 119th's departing members, from

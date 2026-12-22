@@ -432,6 +432,34 @@ const PHOTO_CREDIT_MUST_REJECT = [
   [PROCESSED_MEMBER, "a photoAttribution of 201 characters", withPhotoAttribution("a".repeat(201))],
 ];
 
+// ── The office's website and phone ──
+// Both are optional on a processed member and on a manifest member (congress.gov can list neither, and a server that
+// predates them sends none). A website is an https address on house.gov or senate.gov or a host under one of them; a
+// phone number is ten digits in one form.
+const withContact = (contact) => (member) => ({ ...member, ...contact });
+const withoutContact = ({ officialWebsiteUrl, officePhoneNumber, ...member }) => member;
+const onBothMemberShapes = (label, edit) => [
+  [PROCESSED_MEMBER, `a member with ${label}`, edit],
+  [MEMBERS_MANIFEST, `a manifest member with ${label}`, withManifestMembers(edit)],
+];
+const CONTACT_MUST_ACCEPT = [
+  ...onBothMemberShapes("no website or phone number", withoutContact),
+  ...onBothMemberShapes("a senate.gov website", withContact({ officialWebsiteUrl: "https://www.example.senate.gov/" })),
+  ...onBothMemberShapes("a page on house.gov itself", withContact({ officialWebsiteUrl: "https://house.gov/example" })),
+];
+const CONTACT_MUST_REJECT = [
+  ["an http website", { officialWebsiteUrl: "http://example.house.gov/" }],
+  ["a website on another host", { officialWebsiteUrl: "https://example.com/example.house.gov/" }],
+  ["a website whose host only ends in the letters", { officialWebsiteUrl: "https://examplehouse.gov/" }],
+  ["a website that puts house.gov before another host", { officialWebsiteUrl: "https://house.gov.example.com/" }],
+  ["a website that puts house.gov before an @", { officialWebsiteUrl: "https://house.gov@example.com/" }],
+  ["a null website", { officialWebsiteUrl: null }],
+  ["a phone number in another form", { officePhoneNumber: "(202) 225-0001" }],
+  ["a phone number with an extension", { officePhoneNumber: "202-225-0001 x3" }],
+  ["a phone number that is a number", { officePhoneNumber: 2022250001 }],
+  ["a null phone number", { officePhoneNumber: null }],
+].flatMap(([label, contact]) => onBothMemberShapes(label, withContact(contact)));
+
 // ── Sponsor details (REL-46 5.3) ──
 // The processed bill's sponsors' names and seats, so a client can name a sponsor who left the members manifest. Optional
 // (bills not rewritten since have none); a senator's district is null; a party congress.gov codes otherwise than D, R,
@@ -1028,6 +1056,7 @@ const MUST_REJECT = [
   ...VETOED_MUST_REJECT,
   ...MEMBER_MUST_REJECT,
   ...PHOTO_CREDIT_MUST_REJECT,
+  ...CONTACT_MUST_REJECT,
   ...SPONSOR_MUST_REJECT,
   ...RECORD_MUST_REJECT,
   ...YOUR_BILLS_MUST_REJECT,
@@ -1135,6 +1164,7 @@ const MUST_ACCEPT = [
   ...ROW_FACTS_MUST_ACCEPT,
   ...MEMBER_MUST_ACCEPT,
   ...PHOTO_CREDIT_MUST_ACCEPT,
+  ...CONTACT_MUST_ACCEPT,
   ...SPONSOR_MUST_ACCEPT,
   ...RECORD_MUST_ACCEPT,
   ...LABEL_MUST_ACCEPT,

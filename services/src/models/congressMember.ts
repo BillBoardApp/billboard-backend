@@ -181,6 +181,20 @@ export const toCongressMemberManifestEntryFromProcessed = (
     toNonEmptyString(member?.depictionImageUrl) ??
     toNonEmptyString((member as ProcessedCongressMember & Pick<RawCongressMember, "depiction">)?.depiction?.imageUrl) ??
     null;
+  // Checked when the processed member was written (congressMemberSummarizer/contactDetails.ts).
+  const officialWebsiteUrl = toNonEmptyString(member.officialWebsiteUrl);
+  const officePhoneNumber = toNonEmptyString(member.officePhoneNumber);
 
-  return { bioguideId, name, chamber, state, party, district, depictionImageUrl, updatedAt };
+  return {
+    bioguideId,
+    name,
+    chamber,
+    state,
+    party,
+    district,
+    depictionImageUrl,
+    ...(officialWebsiteUrl ? { officialWebsiteUrl } : {}),
+    ...(officePhoneNumber ? { officePhoneNumber } : {}),
+    updatedAt,
+  };
 };

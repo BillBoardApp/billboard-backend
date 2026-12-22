@@ -10,6 +10,8 @@
       "party": "D",
       "district": "12",
       "depictionImageUrl": "https://example.com/members/D000001.jpg",
+      "officialWebsiteUrl": "https://example.house.gov/",
+      "officePhoneNumber": "202-225-0001",
       "updatedAt": "2026-03-05T12:00:00.000Z",
       "currentCongressBillsSupportedCount": 7,
       "trackedSponsoredCount": 2,
