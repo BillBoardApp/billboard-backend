@@ -19,6 +19,7 @@ at `billboard-project.com` and `share.billboard-project.com`.
 | `roadmap.html` | Roadmap page |
 | `robots.txt` | `Disallow: /public/`, so crawlers do not call the bill API. `/b/` stays open, because some link previewers obey `robots.txt`; `app.js` keeps share views out of search with a `noindex` instead |
 | `.well-known/security.txt` | How to report a security problem, in the RFC 9116 format: the private GitHub report and contact@billboard-project.com as contacts, the security policy, the canonical URLs and an Expires date that has to be renewed every year ("security.txt", below) |
+| `.well-known/apple-app-site-association` | Apple's file that lets an iPhone open a shared bill's link in the app ("Links that open the app", below) |
 | `favicon.ico`, `apple-touch-icon.png` | The 1.2 app icon at 16, 32 and 48 px (on its rounded navy tile) and at 180 px (full-bleed navy, which iOS rounds itself), drawn from the same layers as `assets/favicon.svg` |
 | `assets/favicon.svg` | Favicon, and the app icon beside the App Store button: the 1.2 app icon's layers (`AppIcon.icon/Assets/*.svg` in the app repository), drawn flat |
 | `assets/share-preview.png` | Social preview image (1200 × 630): the app icon's artwork alone, centred on the masthead navy. It sets no type, so it carries no font licence |
@@ -168,6 +169,24 @@ fields and fails from 30 days before `Expires`, with a message that says how to 
 
 `node scripts/ci/check-security-txt.mjs --now=<date-time>` runs the check as if it were that time, to try the message.
 
+## Links that open the app
+
+`.well-known/apple-app-site-association` tells Apple which app may open this site's links, and which links. It names
+the app (`<team ID>.<bundle ID>`, the App ID in `services/src/shared/appAttest/config.ts`) and one path, `/b/BILLS-*`:
+the link the app shares. The app reads no other page, so list no other path: `/share/<guid>` and `/?guid=<guid>` show
+a bill here too, but the app would open on nothing. `infra/test/share-site.test.ts` checks both.
+
+The file alone changes nothing. A link opens the app once the installed version also claims the site's address
+(`applinks:share.billboard-project.com`, the Associated Domains entitlement in billboard-ios). Older versions, and
+everyone without the app, get the web page as before, so keep the page's "Open in app" link.
+
+CloudFront serves the file at both of the site's addresses, as `application/json` that may be kept for an hour (its own
+behavior in `share-site.ts`). An iPhone does not fetch it from here: Apple's servers do, and phones ask Apple. So a
+change can take a day or more to reach phones, whatever the hour says. After a deploy that changes it, check
+https://share.billboard-project.com/.well-known/apple-app-site-association, then Apple's copy at
+https://app-site-association.cdn-apple.com/a/v1/share.billboard-project.com. The site's firewall rules apply to Apple's
+request as to any other; if Apple's copy stays missing, look there first.
+
 ## Content Security Policy
 
 CloudFront serves every page with `SHARE_SITE_CONTENT_SECURITY_POLICY` from `infra/lib/stacks/share-site.ts`:
@@ -196,6 +215,7 @@ policy in `share-site.ts` in the same pull request.
   CloudFront distribution, so new or renamed pages and assets need no infra change. The bucket deployment sets each
   file's content type from its extension (`robots.txt` text, `favicon.ico` an icon). `.well-known/security.txt` has its
   own CloudFront behavior, whose response headers policy adds `charset=utf-8` to its `text/plain` (RFC 9116 asks for
-  it); the CloudFront function passes it, like any path with a dot, unchanged. An extensionless route such as
-  `/support` needs a line in the CloudFront function in `share-site.ts` and its test; a path the function does not
-  know is served the landing page.
+  it); the CloudFront function passes it, like any path with a dot, unchanged.
+  `.well-known/apple-app-site-association` has no extension, so its own behavior sets its type too. An extensionless
+  route such as `/support` needs a line in the CloudFront function in `share-site.ts` and its test; a path the function
+  does not know is served the landing page.

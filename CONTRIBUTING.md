@@ -182,7 +182,7 @@ service, not a condition of the licence: Apache-2.0 lets you use the code freely
    push notifications and App Attest) and your own domain.
 2. In `services/src/shared/appAttest/config.ts`, set `APPLE_TEAM_ID` and `APP_BUNDLE_ID` to your own, and set
    `APP_ID_HASH` to the SHA-256 of your App ID (`<team ID>.<bundle ID>`). Use the same team and bundle ID in the
-   Xcode project.
+   Xcode project, and put that App ID in `website/.well-known/apple-app-site-association`.
 3. In the app, replace the values in `Billboard/Billboard/amplifyconfiguration.json` with your stack outputs
    `UserPoolId`, `UserPoolClientId` and `UserApiUrl`. Set `WEBSITE_BASE_URL` and `SHARE_SITE_BASE_URL` in
    `Billboard/Info.plist` to your own domain.
