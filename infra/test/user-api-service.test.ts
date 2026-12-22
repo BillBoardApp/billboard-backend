@@ -742,6 +742,9 @@ describe("UserAPIServiceStack", () => {
   const snapshotObjectArn = () => ({
     "Fn::Join": ["", [{ "Fn::GetAtt": [snapshotBucketId(), "Arn"] }, "/bills/manifest-v1.json"]],
   });
+  const lastRunObjectArn = () => ({
+    "Fn::Join": ["", [{ "Fn::GetAtt": [snapshotBucketId(), "Arn"] }, "/bills/manifest-v1.last-run.json"]],
+  });
   const s3StatementsOf = (functionName: string) =>
     roleStatements(functionName).filter((statement) => actionsOf(statement).some((action) => action.startsWith("s3:")));
 
@@ -797,6 +800,7 @@ describe("UserAPIServiceStack", () => {
       PRIORITY_ACTIVE_STATUS_VALUE: "ACTIVE",
       MANIFEST_SNAPSHOT_BUCKET: { Ref: snapshotBucketId() },
       MANIFEST_SNAPSHOT_KEY: "bills/manifest-v1.json",
+      MANIFEST_LAST_RUN_KEY: "bills/manifest-v1.last-run.json",
       // APPF-23
       MANIFEST_TABLE_NAME: "BillsManifest",
       MANIFEST_PRIMARY_KEY: "pk",
@@ -807,15 +811,21 @@ describe("UserAPIServiceStack", () => {
     });
     expect(publisher).toEqual(expect.objectContaining(companionEnvironment));
     // Inline answers and the snapshot must be byte-identical, so the source settings match exactly.
-    // Only the publisher reads the companion kill switch; FetchBillsManifest follows the groups row.
-    const { COMPANION_GROUPS_ENABLED: publisherSwitch, ...publisherSource } = publisher;
+    // Only the publisher reads the companion kill switch; FetchBillsManifest follows the groups row. Only the
+    // publisher writes the last-run file.
+    const {
+      COMPANION_GROUPS_ENABLED: publisherSwitch,
+      MANIFEST_LAST_RUN_KEY: _lastRunKey,
+      ...publisherSource
+    } = publisher;
     expect(publisherSwitch).toBe("true");
     expect(functionEnvironment("FetchBillsManifest")).toEqual(publisherSource);
   });
 
-  test("PublishBillsManifest may read and write only the snapshot object, and list the bucket", () => {
+  test("PublishBillsManifest may read and write only the snapshot object, write the last-run file, and list the bucket", () => {
     expect(s3StatementsOf("PublishBillsManifest")).toEqual([
       { Action: ["s3:GetObject", "s3:PutObject"], Effect: "Allow", Resource: snapshotObjectArn() },
+      { Action: "s3:PutObject", Effect: "Allow", Resource: lastRunObjectArn() },
       { Action: "s3:ListBucket", Effect: "Allow", Resource: { "Fn::GetAtt": [snapshotBucketId(), "Arn"] } },
     ]);
     expect(roleStatements("PublishBillsManifest")).toEqual(expect.arrayContaining([
