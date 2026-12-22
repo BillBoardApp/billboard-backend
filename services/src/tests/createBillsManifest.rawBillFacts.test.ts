@@ -188,7 +188,6 @@ const seedRow = (doc: ReturnType<typeof processedDoc>, at = STORED_AT, facts: It
     lifeAreas: strings(doc.lifeAreas),
     sponsors: strings(doc.sponsors),
     cosponsors: strings(doc.cosponsors),
-    voteCount: { N: "0" },
     contentHash: { S: billContentHash(doc) },
     dateBasis: { S: formatDateBasis(manifestDateBasis(doc, TEXT["source-text-hash"])) },
     documentStoredAt: { S: doc.storedAt },

@@ -14,7 +14,6 @@ import { parseProcessedBillLookupFromS3Key, processedBillGuid } from "../../adap
 import { buildRawBillRootGuidKey } from "../../adapters/rawBillKeys";
 import type { BillManifestEntry, RawBill } from "../../models/bill";
 import { FORMERLY_FAILED_MARKER_PK, isDismissableBillStatus } from "../../models/feedback";
-import { MANIFEST_VOTE_COUNT_COMPUTED_FROM_ATTRIBUTE } from "../../shared/billStats";
 import {
   MANIFEST_CONTENT_HASH_ATTRIBUTE,
   MANIFEST_DATE_BASIS_ATTRIBUTE,
@@ -65,7 +64,7 @@ const ddb = new DynamoDBClient({});
 const storage = new BillStorage(s3, BUCKET_NAME);
 
 const SQS_BATCH_SIZE = 10;
-// An upsert whose conditions fail (a concurrent voteCount update or manifest write) re-reads and retries.
+// An upsert whose conditions fail (a concurrent manifest write) re-reads and retries.
 const MAX_UPSERT_ATTEMPTS = 3;
 const UPSERT_RETRY_BACKOFF = { baseMs: 50, maxMs: 500 };
 // A row was dated by a document when the document's storedAt is the row's updatedAt or at most this much before it:
@@ -201,15 +200,13 @@ const getLookupManifestSkByGuid = async (guid: string): Promise<string | null> =
   return typeof manifestSk === "string" && manifestSk.length > 0 ? manifestSk : null;
 };
 
-/** What billStatsAggregator owns on a manifest row, raw; each undefined when the row or attribute is absent. */
-type ManifestVoteState = { voteCount?: string; computedFrom?: string };
-
 /**
- * The vote state, plus what dates the row: its date and status, and the contentHash, date basis and storedAt of the
- * document it reflects (each absent on older rows: the hash before 2026-10-14, the basis and storedAt before
- * 2026-10-28); and the facts it has from the raw bill, which a write that cannot read the raw bill carries over.
+ * What dates the row: its date and status, and the contentHash, date basis and storedAt of the document it reflects
+ * (each absent on older rows: the hash before 2026-10-14, the basis and storedAt before 2026-10-28); and the facts it
+ * has from the raw bill, which a write that cannot read the raw bill carries over. Each undefined when the row or the
+ * attribute is absent.
  */
-type ManifestRowState = ManifestVoteState & {
+type ManifestRowState = {
   updatedAt?: string;
   billStatus?: string;
   contentHash?: string;
@@ -226,10 +223,8 @@ const readManifestRowState = async (manifestSk: string): Promise<ManifestRowStat
       TableName: TABLE_NAME,
       Key: manifestRowKey(manifestSk),
       ProjectionExpression:
-        "voteCount, #computedFrom, #updatedAt, #billStatus, #contentHash, #dateBasis, #documentStoredAt, " +
-        "#introducedDate, #shortTitles",
+        "#updatedAt, #billStatus, #contentHash, #dateBasis, #documentStoredAt, #introducedDate, #shortTitles",
       ExpressionAttributeNames: {
-        "#computedFrom": MANIFEST_VOTE_COUNT_COMPUTED_FROM_ATTRIBUTE,
         "#updatedAt": "updatedAt",
         "#billStatus": "billStatus",
         "#contentHash": MANIFEST_CONTENT_HASH_ATTRIBUTE,
@@ -242,8 +237,6 @@ const readManifestRowState = async (manifestSk: string): Promise<ManifestRowStat
     }),
   );
 
-  const voteCount = response.Item?.voteCount?.N;
-  const computedFrom = response.Item?.[MANIFEST_VOTE_COUNT_COMPUTED_FROM_ATTRIBUTE]?.S;
   const updatedAt = response.Item?.updatedAt?.S;
   const billStatus = response.Item?.billStatus?.S;
   const contentHash = response.Item?.[MANIFEST_CONTENT_HASH_ATTRIBUTE]?.S;
@@ -252,8 +245,6 @@ const readManifestRowState = async (manifestSk: string): Promise<ManifestRowStat
   const introducedDate = response.Item?.introducedDate?.S;
   const shortTitles = response.Item?.shortTitles;
   return {
-    ...(typeof voteCount === "string" ? { voteCount } : {}),
-    ...(typeof computedFrom === "string" ? { computedFrom } : {}),
     ...(typeof updatedAt === "string" ? { updatedAt } : {}),
     ...(typeof billStatus === "string" ? { billStatus } : {}),
     ...(typeof contentHash === "string" ? { contentHash } : {}),
@@ -265,19 +256,13 @@ const readManifestRowState = async (manifestSk: string): Promise<ManifestRowStat
 };
 
 /**
- * A condition that the row still holds exactly what was read of it, each attribute equal or absent as read: the vote
- * state billStatsAggregator owns, and the contentHash, date basis and storedAt of the document it reflects and the
- * facts from the raw bill, which only a manifest write changes. A count written in between, or another write of the row
- * (even a kept one, which leaves the lookup where it was), cancels the transaction, and the upsert reads again.
+ * A condition that the row still holds exactly what was read of it, each attribute equal or absent as read: the
+ * contentHash, date basis and storedAt of the document it reflects, and the facts from the raw bill. Another write of
+ * the row in between (even a kept one, which leaves the lookup where it was) cancels the transaction, and the upsert
+ * reads again.
  */
 const rowStateUnchanged = (observed: ManifestRowState) => {
   const attributes: Array<[alias: string, attribute: string, observed: AttributeValue | undefined]> = [
-    ["VoteCount", "voteCount", observed.voteCount === undefined ? undefined : { N: observed.voteCount }],
-    [
-      "ComputedFrom",
-      MANIFEST_VOTE_COUNT_COMPUTED_FROM_ATTRIBUTE,
-      observed.computedFrom === undefined ? undefined : { S: observed.computedFrom },
-    ],
     [
       "ContentHash",
       MANIFEST_CONTENT_HASH_ATTRIBUTE,
@@ -317,12 +302,6 @@ const rowStateUnchanged = (observed: ManifestRowState) => {
     ExpressionAttributeNames: names,
     ...(Object.keys(values).length > 0 ? { ExpressionAttributeValues: values } : {}),
   };
-};
-
-const toVoteCount = (raw: string | undefined): number => {
-  const parsed = Number.parseInt(raw ?? "", 10);
-  if (!Number.isFinite(parsed) || parsed < 0) return 0;
-  return parsed;
 };
 
 const findLookupByGuidPrefix = async (
@@ -366,7 +345,6 @@ const buildManifestItem = (
   entry: BillManifestEntry,
   manifestSk: string,
   updatedAt: string,
-  voteState: ManifestVoteState,
   contentHash: string,
   dateBasis: ManifestDateBasis,
   documentStoredAt: string,
@@ -383,7 +361,6 @@ const buildManifestItem = (
     lifeAreas: { L: (entry.lifeAreas ?? []).map((v) => ({ S: String(v) })) },
     sponsors: { L: (entry.sponsors ?? []).map((v) => ({ S: String(v) })) },
     cosponsors: { L: (entry.cosponsors ?? []).map((v) => ({ S: String(v) })) },
-    voteCount: { N: String(toVoteCount(voteState.voteCount)) },
     // The document this row reflects, so the next version can be judged against it without reading S3
     // (billVersionChange.ts; a move for the text alone also reads two raw copies, textVersionEvidence.ts). Never
     // served: the manifest builders pick their attributes by name.
@@ -391,10 +368,6 @@ const buildManifestItem = (
     [MANIFEST_DATE_BASIS_ATTRIBUTE]: { S: formatDateBasis(dateBasis) },
     [DOCUMENT_STORED_AT_ATTRIBUTE]: { S: documentStoredAt },
   };
-  // Kept with the count, so a recompute that started before the one that wrote it still loses.
-  if (voteState.computedFrom !== undefined) {
-    ddbItem[MANIFEST_VOTE_COUNT_COMPUTED_FROM_ATTRIBUTE] = { S: voteState.computedFrom };
-  }
   if (entry.billStatus) {
     ddbItem.billStatus = { S: entry.billStatus };
   }
@@ -749,15 +722,11 @@ const formerlyFailedMarkerUpdate = (guid: string, toStatus: string | undefined, 
 /**
  * Writes one manifest entry and its guid lookup row in a single transaction.
  *
- * billStatsAggregator owns `voteCount` and `voteCountComputedFrom` and updates them in place on the
- * row the lookup points to. The rewritten row carries the values read here, and the transaction is
- * conditional on the row still holding exactly those values (and on the lookup still pointing where
- * it did), so a count written in between cancels the transaction and the upsert re-reads instead of
- * losing it.
- *
- * The same transaction deletes the old row, puts the new one and moves the lookup, conditional on
- * the lookup still naming the old row (or not existing), so two writers of one bill cannot both
- * commit: the loser is cancelled whole and re-reads. A bill therefore never gains a second row.
+ * The transaction deletes the old row, puts the new one and moves the lookup, conditional on the
+ * lookup still naming the old row (or not existing), so two writers of one bill cannot both commit:
+ * the loser is cancelled whole and re-reads. A bill therefore never gains a second row. A rewritten
+ * row also loses the vote count (`voteCount`, `voteCountComputedFrom`) that billStatsAggregator
+ * stored on rows before UX-40: nothing reads it, and the row is put whole without it.
  *
  * A document newer than the row moves the row to the document's date only when it brings news: a status, a newer
  * action or another action on the latest date, another text version or title (decideManifestDate). Any other keeps the
@@ -868,7 +837,6 @@ const upsertManifestEntry = async (read: ManifestRead, nowIso: string): Promise<
       withRawBillFacts(entry, observedRow, await rawBillFacts()),
       targetSk,
       targetUpdatedAt,
-      observedRow,
       read.contentHash,
       read.dateBasis,
       updatedAt,
