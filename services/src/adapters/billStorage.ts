@@ -16,7 +16,8 @@ interface ReadableBody {
   [Symbol.asyncIterator]?: () => AsyncIterator<unknown>;
 }
 
-const readBodyToString = async (body: unknown): Promise<string | null> => {
+/** The body of a GetObject answer as text, or null when it has none. */
+export const readBodyToString = async (body: unknown): Promise<string | null> => {
   if (!body) return null;
 
   const candidate = body as ReadableBody;

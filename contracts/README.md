@@ -228,7 +228,7 @@ and `cursor`) it serves only the member's votes on those bills. New and additive
   `CongressMemberRecordVote`, `CongressMemberRecordBill` and `CongressMemberRecordCongressCount` in Swift (`position` and
   `chamber` are `String`).
 
-## Bill facts on manifest rows (UX-29, UX-38)
+## Bill facts on manifest rows (UX-29, UX-38, UX-39l)
 
 Facts the apps rank and label a bill by before they open it, on `BillsManifest.bills[]`, optional and additive;
 clients that predate them ignore them. Which answers carry them (a project decision, 2026-11-26):
@@ -241,18 +241,19 @@ clients that predate them ignore them. Which answers carry them (a project decis
   would pass the limit (26 weeks fit without them; measured on production rows, 2026-11-26), so app 1.3 reads
   windows wider than 8 weeks from the snapshot.
 
-CreateBillsManifest derives each from the processed bill on every row write and writes it only when the document gives
-it. None of them is part of what dates a row, so a rows-only replay adds them to a row that reflects its document
-without moving it. A row whose document has news it never got moves, as at any write, and a row at a key newer than its
-document (unless written from it) is skipped and gets none.
+CreateBillsManifest derives each on every row write and writes it only when its source gives it: `shortTitles` and
+`introducedDate` from the raw bill (the only copy with them), the others from the processed bill. None of them is part
+of what dates a row, so a rows-only replay adds them to a row that reflects its document without moving it. A row whose
+document has news it never got moves, as at any write, and a row at a key newer than its document (unless written from
+it) is skipped and gets none. When the raw bill cannot be read, or is over 40 MB, the row keeps the short titles and the
+introduced day it has.
 
 - `isCommemorative`: `{"type": "boolean", "const": true}`, like `vetoed`, for a ceremonial resolution
   (`services/src/shared/commemorativeResolutions.ts`, the rule that also empties its topics and life areas).
-- `introducedDate` (`format: date`): the earliest dated action the processed bill stores
-  (`services/src/shared/billManifestFacts.ts` `billIntroducedDate`). No processed bill carries congress.gov's
-  introducedDate yet; one that does gives that day. A fetch stores only the newest 250 actions, so a bill with a full
-  page of them gets none: its earliest stored action may be long after the introduction. Its absence never means the
-  bill is new.
+- `introducedDate` (`format: date`): congress.gov's introducedDate, from the raw bill. A row that never got it has the
+  earliest dated action the processed bill stores (`services/src/shared/billManifestFacts.ts` `billIntroducedDate`), or
+  none for a bill with a full page of them: a fetch stores only the newest 250 actions, whose earliest may be long after
+  the introduction. Its absence never means the bill is new.
 - `passedHouseOn`, `passedSenateOn` (`format: date`): the earliest action coded 8000 or 17000
   (`services/src/shared/billOutcomes.ts` `chamberPassageDates`), whatever the status says. A bill reaches the second
   chamber only once the chamber it began in passed it, so the second chamber's day alone (the first passage older than
@@ -262,9 +263,15 @@ document (unless written from it) is skipped and gets none.
   show as Latest action (UX-43; `billManifestFacts.ts` `latestManifestAction`, the rule of `timelineActions` in both):
   of the greatest day, the first listed (congress.gov lists the newest first). `actionTime` is not read: the Library of
   Congress's lines have none, and by time the day a bill became law named a House procedural step.
+- `shortTitles` (`array` of 1 or 2 strings of 1 to 120 characters): congress.gov's short and popular titles for the
+  whole bill, the latest version's first (`services/src/shared/billTitles.ts` `titlesFromRawBill`, the reader "In the
+  news" matches headlines with), so a client can find a bill by the name news coverage uses. `title` stays Billboard's
+  headline. Two titles of 120 characters add about 265 bytes to a row's JSON; over 498 saved raw bills the
+  field added 50 bytes a row on average and 173 at most (70% of the bills had a short title).
 - `check-contracts.mjs` accepts an item without any of them and a `latestAction` without `text`, and rejects an
   `isCommemorative` other than `true`, a day that is not a calendar day (`2026-02-30`, `2026-3-5`, a timestamp, `""`),
-  a `latestAction` without `actionDate`, with empty `text` or an undeclared field (`ROW_FACTS_*`). The fixture's
+  a `latestAction` without `actionDate`, with empty `text` or an undeclared field, and `shortTitles` that is empty, has
+  three titles, an empty one or one over 120 characters (`ROW_FACTS_*`). The fixture's
   H.R. 2207 and H.Res. 826 carry them, so `check:swift` decodes them.
 - Generated: optional fields in both languages (`isCommemorative?: true` and `Bool?`, the days as `string` and
   `String?`, `BillsManifestLatestActionV1` and `UserAPIContractsV1.BillsManifestLatestAction`).

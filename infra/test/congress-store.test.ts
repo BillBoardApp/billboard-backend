@@ -46,6 +46,15 @@ const buildCongressStore = (
 };
 
 describe("CongressStoreStack", () => {
+  test("gives CreateBillsManifest the memory to read one raw bill of the largest size it reads", () => {
+    // About 270 MB for a 39 MB body, over the function's own: 512 MB is too close when two follow each other.
+    templates.congressStoreTemplate.hasResourceProperties("AWS::Lambda::Function", {
+      FunctionName: "CreateBillsManifest",
+      MemorySize: 1024,
+      Timeout: 120,
+    });
+  });
+
   test("creates the bill storage bucket with processed-object notifications into the manifest queues", () => {
     templates.congressStoreTemplate.hasResourceProperties("AWS::S3::Bucket", {
       BucketName: BILL_STORE_BUCKET_NAME,

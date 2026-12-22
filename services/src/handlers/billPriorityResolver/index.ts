@@ -17,10 +17,11 @@ import {
 } from "../../shared/bedrockMessages";
 import { companionIndex, plainBillGuid, type CompanionIndex } from "../../shared/billCompanions";
 import { buildPrioritySortKey, isPriorityRecordActive, parseIsoDate } from "../../shared/billPriority";
+import { capTitle, titlesFromRawBill, type BillTitles } from "../../shared/billTitles";
 import { logger, type LambdaContextLike } from "../../shared/logger";
 import { emitEmbeddedMetric, emitEmbeddedMetrics } from "../../shared/metrics";
+import { discardBody, RAW_BILL_MAX_BODY_BYTES } from "../../shared/rawBillBody";
 import { activityOf, calendarDay, daysSince, utcDayOf, type Activity } from "./activity";
-import { capTitle, titlesFromRawBill, type BillTitles } from "./billTitles";
 import {
   candidateExclusion,
   candidateTypeOf,
@@ -98,13 +99,11 @@ const TITLE_LOOKUP_CONCURRENCY = Number(process.env.TITLE_LOOKUP_CONCURRENCY ?? 
 // Bedrock call its time.
 const TITLE_LOOKUP_BUDGET_MS = Number(process.env.TITLE_LOOKUP_BUDGET_MS ?? "15000");
 const TITLE_READ_TIMEOUT_MS = Number(process.env.TITLE_READ_TIMEOUT_MS ?? "5000");
-// A raw bill holds the bill's full text (billXML) and member votes, and only its titles are read: reading one costs
-// about three times its size in memory while it is parsed (the bytes, the string, the parsed copy). Most are under
-// 200 KB; a defense authorization or an omnibus runs to megabytes. A body over TITLE_LARGE_BODY_BYTES is read one at a
-// time, so six large ones never sit in the 512 MB function at once; one over TITLE_MAX_BODY_BYTES is not read at all
-// (titleLookups.tooLarge) and keeps Billboard's headline only.
+// Reading a raw bill costs several times its size in memory (shared/rawBillBody.ts), and only its titles are read.
+// A body over TITLE_LARGE_BODY_BYTES is read one at a time, so six large ones never sit in the 512 MB function at once;
+// one over TITLE_MAX_BODY_BYTES is not read at all (titleLookups.tooLarge) and keeps Billboard's headline only.
 const TITLE_LARGE_BODY_BYTES = Number(process.env.TITLE_LARGE_BODY_BYTES ?? String(2 * 1024 * 1024));
-const TITLE_MAX_BODY_BYTES = Number(process.env.TITLE_MAX_BODY_BYTES ?? String(40 * 1024 * 1024));
+const TITLE_MAX_BODY_BYTES = Number(process.env.TITLE_MAX_BODY_BYTES ?? String(RAW_BILL_MAX_BODY_BYTES));
 
 const ddb = new DynamoDBClient({});
 const s3 = BILL_STORE_BUCKET_NAME ? new S3Client({}) : null;
@@ -665,11 +664,6 @@ type RawBillRead =
   | { outcome: "read"; titles: BillTitles | null }
   | { outcome: "tooLarge"; bytes: number }
   | { outcome: "skipped" };
-
-/** Lets a stream go without reading it; an unread body would hold its connection. */
-const discardBody = (body: unknown): void => {
-  (body as { destroy?: () => void } | undefined)?.destroy?.();
-};
 
 /**
  * One raw bill's titles (null when the raw bill does not exist). Throws on a failed read, or one that takes longer

@@ -17,6 +17,11 @@ export const BILLS_MANIFEST_GUID_LOOKUP_PK_VALUE = `${BILLS_MANIFEST_TABLE_PK_VA
 export const BILLS_MANIFEST_COMPANION_DECL_PK_VALUE = 'BILL_COMPANION_DECL';
 export const BILLS_MANIFEST_COMPANION_GROUPS_PK_VALUE = 'BILL_COMPANION_GROUPS';
 export const BILLS_MANIFEST_BATCH_SIZE = 10;
+// CreateBillsManifest reads each bill's raw copy for its short titles and introduced date, one at a time, up to
+// RAW_BILL_MAX_BODY_BYTES (services/src/shared/rawBillBody.ts, 40 MB). Parsing a 39 MB body takes about 270 MB, and
+// running out of memory would fail the whole batch, so this leaves room for one that follows another before the first
+// is collected.
+export const CREATE_BILLS_MANIFEST_MEMORY_MB = 1024;
 
 // Congress Member Manifest
 export const CONGRESS_MEMBERS_MANIFEST_TABLE_NAME = 'CongressMembersManifest';

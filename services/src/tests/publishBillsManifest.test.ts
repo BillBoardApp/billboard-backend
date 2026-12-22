@@ -369,6 +369,7 @@ describe("publishBillsManifest handler", () => {
       passedHouseOn: { S: "2025-06-04" },
       passedSenateOn: { S: "2025-07-15" },
       latestAction: { M: { actionDate: { S: "2026-09-20" }, text: { S: "Vetoed by President." } } },
+      shortTitles: { L: [{ S: "Rural Water Systems Act" }] },
       civicProfile: { M: { localVsFederal: { N: "0.5" } } },
     };
     queuePages([PAGES[0], { Items: [factsRow] }]);
@@ -389,9 +390,10 @@ describe("publishBillsManifest handler", () => {
       passedHouseOn: "2025-06-04",
       passedSenateOn: "2025-07-15",
       latestAction: { actionDate: "2026-09-20", text: "Vetoed by President." },
+      shortTitles: ["Rural Water Systems Act"],
       civicProfile: { localVsFederal: 0.5 },
     });
-    expect(Object.keys(written.bills[0]).slice(-8)).toEqual([
+    expect(Object.keys(written.bills[0]).slice(-9)).toEqual([
       "billStatus",
       "vetoed",
       "isCommemorative",
@@ -399,6 +401,7 @@ describe("publishBillsManifest handler", () => {
       "passedHouseOn",
       "passedSenateOn",
       "latestAction",
+      "shortTitles",
       "civicProfile",
     ]);
     // The other rows carry none, so their entries are as before.

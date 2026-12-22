@@ -6,6 +6,9 @@
  * when the text has none), so the resolver reads them from the raw bill: congress.gov's `/titles` list
  * (`content.titles.titles`, every title of every version, with its `titleType`), then the display title
  * (`metadata.title`, the bill list's title; the bill's `content.bill.bill.title`) and the text's `<official-title>`.
+ *
+ * CreateBillsManifest puts the same short titles on the manifest row (UX-39l), so the apps can find a bill by them; the
+ * contract's shortTitles field has these two caps as its limits.
  */
 
 export interface BillTitles {
@@ -15,9 +18,9 @@ export interface BillTitles {
   officialTitle?: string;
 }
 
-/** Short titles sent per bill: a bill can carry dozens (one per division of an omnibus). */
+/** Short titles sent to the model, or kept on the row, per bill: one can carry dozens (one per division of an omnibus). */
 export const MAX_SHORT_TITLES = 2;
-/** Characters of one short title sent to the model; longer ones are cut at a word. */
+/** Characters of one of those short titles; longer ones are cut at a word. */
 export const SHORT_TITLE_MAX_CHARS = 120;
 /** Characters of the official title sent to the model; longer ones are cut at a word. */
 export const OFFICIAL_TITLE_MAX_CHARS = 300;
