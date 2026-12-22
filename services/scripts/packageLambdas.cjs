@@ -3,6 +3,7 @@
 const { spawnSync } = require("child_process");
 const fs = require("fs");
 const path = require("path");
+const { NOTICES_FILE } = require("./licenceNotices.cjs");
 
 const repoRoot = path.resolve(__dirname, "..");
 const fixedZipDate = new Date("1980-01-01T00:00:00Z");
@@ -100,6 +101,9 @@ function packageLambda({ distDir, lambdaName, outDir, version }) {
   if (files.length === 0) {
     console.log(`No files found for ${lambdaName}, skipping`);
     return null;
+  }
+  if (!files.includes(NOTICES_FILE)) {
+    throw new Error(`${lambdaName} has no ${NOTICES_FILE} in its dist: run \`npm run build\` first`);
   }
 
   touchTree(distDir);
