@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { stableStringify, visibleVotes } from "./billSourceReconcile";
-import { actionTextWithoutCitations } from "./congressionalRecordCitations";
+import { actionTextWithoutCitations, actionTextWithoutNotes } from "./congressionalRecordCitations";
 
 // Manifest "updated" dates (docs/RUNBOOK.md 4.9). A BillsManifest row's updatedAt, and the sort key built from it,
 // says when something last happened to the bill: the apps' "recently updated" windows and Bills list order, the weekly
@@ -265,7 +265,7 @@ export interface ManifestDateBasis {
   /**
    * The actions on that date, each as 8 hex of the SHA-256 of its date and text (trimmed, spaces collapsed, lower case;
    * from d2 without its Congressional Record citations, actionTextWithoutCitations; from d3 also without a
-   * printed-hearing note, actionTextForDates); sorted, without repeats.
+   * printed-hearing note, actionTextWithoutNotes); sorted, without repeats.
    */
   latestActionKeys: string[];
   /**
@@ -315,24 +315,6 @@ const legacyActionText = (action: Doc): string =>
   typeof action.text === "string" ? action.text.replace(/\s+/g, " ").trim().toLowerCase() : "";
 
 /**
- * The note congress.gov adds at the end of a "Hearings held." action, months after the hearing, when the transcript is
- * printed (lower case, spaces collapsed): BILLS-119s1088, 2026-11-13. It writes "With printed Hearing: S.Hrg.
- * 119-238.", "With printed Hearing: S.Hrg. 119-75, pt. 8." for one part of a transcript, and "Hearings printed: S.Hrg.
- * 119-86."; only these, whole and at the end. The pushes know an action with the note (billOutcomes.ts
- * newBillActions), so this is not part of actionTextWithoutCitations.
- */
-const TRAILING_PRINTED_HEARING_NOTE = / (?:with printed hearing|hearings printed): s\.hrg\. \d+-\d+(?:, pt\. \d+)?\.$/;
-
-/**
- * An action's text (legacyActionText) as the d3 basis knows it: without the Congressional Record citations and the
- * printed-hearing note at its end, in any order. Applied twice it changes nothing more, which sameDayActions needs.
- */
-const actionTextForDates = (text: string): string => {
-  const shorter = actionTextWithoutCitations(text).replace(TRAILING_PRINTED_HEARING_NOTE, "");
-  return shorter === text ? text : actionTextForDates(shorter);
-};
-
-/**
  * The date basis of a processed bill and the source-text-hash S3 metadata it was stored with. An action is known by
  * its date and its text without citations or a printed-hearing note only, so a refetch that adds an actionCode, a time,
  * a source system, a Congressional Record citation or such a note to it changes nothing.
@@ -352,7 +334,7 @@ export const manifestDateBasis = (doc: unknown, sourceTextHash?: string | null):
       const keys: [string, string, string] = [
         keyOf(legacyText),
         keyOf(actionTextWithoutCitations(legacyText)),
-        keyOf(actionTextForDates(legacyText)),
+        keyOf(actionTextWithoutNotes(legacyText)),
       ];
       keysByVersion.set(keys.join("."), keys);
     }
