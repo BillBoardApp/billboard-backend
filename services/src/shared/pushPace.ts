@@ -7,13 +7,14 @@ import { quietHoursEndAfter } from "./quietHours";
  * the user's pending rows the way the quiet hours do (shared/quietHours.ts): it keeps them, extends the dispatcher's
  * claim to the end of the window, and the first dispatch after it sends everything then pending, folded into one push
  * (plus the "updated" push, which is never folded into another; see userNotifier). Pending rows live 24 hours, so a
- * row held for at most 3 hours, or until 8 AM when the window ends in the quiet hours (at most 3 + 12 hours), is never
- * lost.
+ * row held for at most 3 hours, or until morning when the window ends in the quiet hours (at most 3 + 12 hours, or
+ * 3 + 15 for a user whose state is not known), is never lost.
  */
 
 /**
- * A row that arrives just after a push waits out the window and, when it ends at night, the quiet hours too (up to 12
- * hours on the night clocks fall back): 8 + 12 hours, plus the dispatch, still fits a pending row's 24 with room.
+ * A row that arrives just after a push waits out the window and, when it ends at night, the quiet hours too (on the
+ * night clocks fall back up to 12 hours, or 15 for a user whose state is not known): 8 + 15 hours, plus the dispatch,
+ * still fits a pending row's 24.
  */
 const MAX_PUSH_PACE_HOURS = 8;
 const HOUR_MS = 3_600_000;
@@ -48,18 +49,23 @@ export interface PushHold {
 }
 
 /**
- * Whether a user's pending rows wait at `nowMs`, and until when. `timeZone` is the user's quiet-hours zone, or null
- * when the quiet hours are off; `paceEndMs` is when their last push's pace window ends, or null without one.
+ * Whether a user's pending rows wait at `nowMs`, and until when. `timeZones` are the user's quiet-hours zones
+ * (shared/quietHours.ts timeZonesForState), or null when the quiet hours are off; `paceEndMs` is when their last push's
+ * pace window ends, or null without one.
  *
- * - In the quiet hours: until 8 AM (reason `quiet_hours`), or until the pace window ends when that is later.
- * - Otherwise, in a pace window: until it ends (reason `pace`); when it ends in the quiet hours, until 8 AM after it,
- *   so the dispatcher wakes the user once.
+ * - In the quiet hours: until they end (reason `quiet_hours`), or until the pace window ends when that is later.
+ * - Otherwise, in a pace window: until it ends (reason `pace`); when it ends in the quiet hours, until those end, so
+ *   the dispatcher wakes the user once.
  * - Otherwise: null, the rows go out now.
  */
-export const pushHoldAt = (nowMs: number, timeZone: string | null, paceEndMs: number | null): PushHold | null => {
+export const pushHoldAt = (
+  nowMs: number,
+  timeZones: readonly string[] | null,
+  paceEndMs: number | null,
+): PushHold | null => {
   const sendableAfter = (instantMs: number): number =>
-    (timeZone ? quietHoursEndAfter(instantMs, timeZone) : null) ?? instantMs;
-  const quietEndMs = timeZone ? quietHoursEndAfter(nowMs, timeZone) : null;
+    (timeZones ? quietHoursEndAfter(instantMs, timeZones) : null) ?? instantMs;
+  const quietEndMs = timeZones ? quietHoursEndAfter(nowMs, timeZones) : null;
   const paceEnd = paceEndMs !== null && paceEndMs > nowMs ? paceEndMs : null;
   if (quietEndMs !== null) {
     return {

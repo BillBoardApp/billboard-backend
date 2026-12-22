@@ -29,7 +29,7 @@ import {
   type NoticeConfig,
   type NoticeDeps,
 } from "../../scripts/sendDistrictNotice";
-import { isInQuietHours, timeZoneForState } from "../shared/quietHours";
+import { isInQuietHours, timeZonesForState } from "../shared/quietHours";
 import { conditionalCheckFailed, evaluateCondition } from "./fixtures/dynamoCondition";
 
 /*
@@ -586,7 +586,7 @@ describe("the send window", () => {
       const start = Date.parse(`${day}T16:00:00.000Z`);
       for (let minute = 0; minute < 8 * 60; minute += 1) {
         for (const state of states) {
-          expect(isInQuietHours(start + minute * 60_000, timeZoneForState(state))).toBe(false);
+          expect(isInQuietHours(start + minute * 60_000, timeZonesForState(state))).toBe(false);
         }
       }
     }

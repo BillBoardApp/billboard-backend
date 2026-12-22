@@ -39,8 +39,9 @@ export const NOTIFICATION_FANOUT_QUEUE_BATCH_SIZE = 5;
 export const NOTIFICATION_FANOUT_EVENT_SOURCE_MAX_CONCURRENCY = 2;
 
 // S5 (feature review 2026-10-28, project decision the same day): UserNotifier holds pushes from 9 PM to 8 AM in each
-// user's time zone, from the state of their district (UserPII; Eastern time when unknown), and sends them in the
-// first dispatch after 8 AM. true passes QUIET_HOURS=on; false passes 'off', and pushes go out at any hour as before.
+// user's time zone, from the state of their district (UserPII; when unknown, while it is night in Eastern or in Pacific
+// time, so until 11 AM Eastern), and sends them in the first dispatch after the quiet hours. true passes QUIET_HOURS=on;
+// false passes 'off', and pushes go out at any hour as before.
 export const QUIET_HOURS_ENABLED = true;
 
 // UX-33 (feature review 2026-10-28, S5; project decision the same day): at most one push every PUSH_PACE_HOURS per user.

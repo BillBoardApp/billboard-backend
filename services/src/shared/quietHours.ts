@@ -5,15 +5,16 @@
  *
  * The zone comes from the state of the user's district (UserPII `resolvedState`, else `selfAttestedState`), through a
  * fixed state-to-zone map. A state that spans zones gets the zone where most of its residents live. A user with no
- * state, or a value that is not a known state, gets Eastern time.
+ * state, or a value that is not a known state, has two zones, Eastern and Pacific, and a push waits while it is night in
+ * either: Eastern time alone would wake a person in California at 5 AM.
  *
- * The longest hold is 9 PM to 8 AM, 11 hours (12 on the night clocks fall back). A pending row lives 24 hours and its
- * dispatch marker 26 (shared/pendingNotifications.ts), so nothing held overnight expires before morning.
+ * The longest hold is 9 PM to 8 AM, 11 hours (12 on the night clocks fall back); with no known state it is 9 PM Eastern
+ * to 8 AM Pacific, 14 hours (15 on that night). A pending row lives 24 hours and its dispatch marker 26
+ * (shared/pendingNotifications.ts), so nothing held overnight expires before morning.
  */
 
 export const QUIET_HOURS_START_HOUR = 21;
 export const QUIET_HOURS_END_HOUR = 8;
-export const DEFAULT_QUIET_HOURS_TIME_ZONE = "America/New_York";
 
 const EASTERN = "America/New_York";
 const CENTRAL = "America/Chicago";
@@ -86,10 +87,16 @@ export const STATE_TIME_ZONES: Readonly<Record<string, string>> = Object.freeze(
   VI: "America/Puerto_Rico",
 });
 
-/** The zone for a state's postal code (any case, trimmed); Eastern time for anything else, or none. */
-export const timeZoneForState = (state: unknown): string => {
-  if (typeof state !== "string") return DEFAULT_QUIET_HOURS_TIME_ZONE;
-  return STATE_TIME_ZONES[state.trim().toUpperCase()] ?? DEFAULT_QUIET_HOURS_TIME_ZONE;
+/** The zones of a user whose state is not known: a push waits out the night in both. */
+export const UNKNOWN_STATE_TIME_ZONES: readonly string[] = Object.freeze([EASTERN, PACIFIC]);
+
+/**
+ * The zones whose nights hold a user's pushes: the one of their state's postal code (any case, trimmed), or
+ * UNKNOWN_STATE_TIME_ZONES for anything else, or none.
+ */
+export const timeZonesForState = (state: unknown): readonly string[] => {
+  const timeZone = typeof state === "string" ? STATE_TIME_ZONES[state.trim().toUpperCase()] : undefined;
+  return timeZone ? [timeZone] : UNKNOWN_STATE_TIME_ZONES;
 };
 
 interface LocalTime {
@@ -156,17 +163,15 @@ const instantOfLocalHour = (year: number, month: number, day: number, hour: numb
   return second;
 };
 
-/** True when `epochMs` falls in the quiet hours (9:00 PM up to, not including, 8:00 AM) of `timeZone`. */
-export const isInQuietHours = (epochMs: number, timeZone: string): boolean => {
-  const { hour } = localTimeIn(epochMs, timeZone);
-  return hour >= QUIET_HOURS_START_HOUR || hour < QUIET_HOURS_END_HOUR;
-};
+/** True when `epochMs` falls in the quiet hours (9:00 PM up to, not including, 8:00 AM) of any of `timeZones`. */
+export const isInQuietHours = (epochMs: number, timeZones: readonly string[]): boolean =>
+  timeZones.some((timeZone) => {
+    const { hour } = localTimeIn(epochMs, timeZone);
+    return hour >= QUIET_HOURS_START_HOUR || hour < QUIET_HOURS_END_HOUR;
+  });
 
-/**
- * When the quiet hours that hold `epochMs` end in `timeZone` (the next 8:00 AM there), in epoch milliseconds; null
- * when `epochMs` is outside them.
- */
-export const quietHoursEndAfter = (epochMs: number, timeZone: string): number | null => {
+/** The next 8:00 AM in `timeZone` when `epochMs` falls in the quiet hours there, in epoch milliseconds; else null. */
+const quietHoursEndIn = (epochMs: number, timeZone: string): number | null => {
   const local = localTimeIn(epochMs, timeZone);
   if (local.hour < QUIET_HOURS_END_HOUR) {
     return instantOfLocalHour(local.year, local.month, local.day, QUIET_HOURS_END_HOUR, timeZone);
@@ -183,4 +188,19 @@ export const quietHoursEndAfter = (epochMs: number, timeZone: string): number | 
     );
   }
   return null;
+};
+
+/**
+ * When the quiet hours that hold `epochMs` end, in epoch milliseconds: the first instant after it that is quiet in none
+ * of `timeZones`; null when `epochMs` is outside them. Of two zones the night of one can end inside the night of the
+ * other (8 AM Eastern is 5 AM Pacific), so it goes on from each end until no zone is quiet and a user is held once.
+ */
+export const quietHoursEndAfter = (epochMs: number, timeZones: readonly string[]): number | null => {
+  let end: number | null = null;
+  for (;;) {
+    const from: number = end ?? epochMs;
+    const ends = timeZones.flatMap((timeZone) => quietHoursEndIn(from, timeZone) ?? []);
+    if (ends.length === 0) return end;
+    end = Math.max(...ends);
+  }
 };

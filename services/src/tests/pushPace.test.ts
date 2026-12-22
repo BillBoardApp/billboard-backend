@@ -1,4 +1,6 @@
+import { PENDING_ROW_TTL_SECONDS } from "../shared/pendingNotifications";
 import { paceWindowEndMs, parsePushPaceHours, pushHoldAt } from "../shared/pushPace";
+import { UNKNOWN_STATE_TIME_ZONES } from "../shared/quietHours";
 
 /*
  * UX-33 (feature review 2026-10-28, S5; project decision that day): at most one push every 3 hours per user. The hold a
@@ -6,7 +8,7 @@ import { paceWindowEndMs, parsePushPaceHours, pushHoldAt } from "../shared/pushP
  */
 
 const at = (iso: string) => Date.parse(iso);
-const NY = "America/New_York";
+const NY = ["America/New_York"];
 
 describe("parsePushPaceHours", () => {
   it.each([
@@ -96,5 +98,35 @@ describe("pushHoldAt", () => {
     const hold = pushHoldAt(pushedMs, NY, paceWindowEndMs(pushedMs, parsePushPaceHours("8")));
     expect(hold).toEqual({ untilMs: at("2026-11-01T13:00:00Z"), reason: "pace" });
     expect((hold!.untilMs - pushedMs) / 3_600_000).toBeCloseTo(19.98, 2);
+  });
+
+  it("with no known state, holds past 8 AM Eastern until 8 AM Pacific, in one hold", () => {
+    // 10 PM EDT, quiet in Eastern time only; then 8 AM EDT, 5 AM in California. 8 AM PDT is 15:00Z.
+    for (const now of ["2026-10-30T02:00:00Z", "2026-10-30T12:00:00Z"]) {
+      expect(pushHoldAt(at(now), UNKNOWN_STATE_TIME_ZONES, null)).toEqual({
+        untilMs: at("2026-10-30T15:00:00Z"),
+        reason: "quiet_hours",
+      });
+    }
+  });
+
+  it("with no known state, holds until 8 AM Pacific when the window ends in either night", () => {
+    // 1 PM EDT with a window to 9 PM EDT; and noon EDT with one to 4 PM EDT, in neither night.
+    expect(pushHoldAt(at("2026-10-29T17:00:00Z"), UNKNOWN_STATE_TIME_ZONES, at("2026-10-30T01:00:00Z"))).toEqual({
+      untilMs: at("2026-10-30T15:00:00Z"),
+      reason: "pace",
+    });
+    expect(pushHoldAt(at("2026-10-29T16:00:00Z"), UNKNOWN_STATE_TIME_ZONES, at("2026-10-29T20:00:00Z"))).toEqual({
+      untilMs: at("2026-10-29T20:00:00Z"),
+      reason: "pace",
+    });
+  });
+
+  it("with no known state, the longest window and the longest night still end inside the row's 24 hours", () => {
+    // As above, but the night of Oct 31 ends at 8 AM PST (16:00Z): 23 hours, and a dispatch runs every 5 minutes.
+    const pushedMs = at("2026-10-31T17:01:00Z");
+    const hold = pushHoldAt(pushedMs, UNKNOWN_STATE_TIME_ZONES, paceWindowEndMs(pushedMs, parsePushPaceHours("8")));
+    expect(hold).toEqual({ untilMs: at("2026-11-01T16:00:00Z"), reason: "pace" });
+    expect((hold!.untilMs - pushedMs) / 1000 + 5 * 60).toBeLessThan(PENDING_ROW_TTL_SECONDS);
   });
 });
