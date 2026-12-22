@@ -235,6 +235,7 @@ async function loadPreferencesForUser(userId: string): Promise<WeeklyDigestPrefe
   const trackedLifeAreas = new Set<string>();
   const followedMembers = new Set<string>();
   const watchedBillGuids = new Set<string>();
+  const watchRowBillGuids = new Set<string>();
   const selectedBillContentTypes = new Set<BillContentTypePreference>();
 
   for (const item of items) {
@@ -253,7 +254,11 @@ async function loadPreferencesForUser(userId: string): Promise<WeeklyDigestPrefe
         followedMembers.add(value);
         break;
       case "watch":
+        watchedBillGuids.add(value);
+        watchRowBillGuids.add(value);
+        break;
       case "bill":
+        // The row the apps save with a vote: it chooses the bill as a watch does, but nobody asked to watch it.
         watchedBillGuids.add(value);
         break;
       case "contentType": {
@@ -283,6 +288,7 @@ async function loadPreferencesForUser(userId: string): Promise<WeeklyDigestPrefe
     watchedBillGuids: Array.from(watchedBillGuids).sort((left, right) =>
       left.localeCompare(right, undefined, { sensitivity: "base" }),
     ),
+    watchRowBillGuids: Array.from(watchRowBillGuids),
     selectedBillContentTypes: Array.from(selectedBillContentTypes),
   };
 }
