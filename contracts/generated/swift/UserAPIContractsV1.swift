@@ -161,6 +161,16 @@ nonisolated enum UserAPIContractsV1 {
         let party: String
         let district: String?
         let depictionImageUrl: String?
+        /// The member's official website, as congress.gov lists it (officialWebsiteUrl): an https address on house.gov,
+        /// senate.gov or a host under one of them. Absent when congress.gov lists none or another kind of address, as
+        /// it can for a new member, and until the member is next refreshed (weekly) after the server began to send it.
+        /// Clients that predate it ignore it.
+        let officialWebsiteUrl: String?
+        /// The phone number of the member's Washington office, as congress.gov lists it
+        /// (addressInformation.phoneNumber), written 202-225-0001 whatever form congress.gov uses. Absent when
+        /// congress.gov lists none or not one US number, as it can for a new member, and until the member is next
+        /// refreshed (weekly) after the server began to send it. Clients that predate it ignore it.
+        let officePhoneNumber: String?
         let updatedAt: String?
         let currentCongressBillsSupportedCount: Int?
         /// Bills in the 119th Congress that BillBoard tracks and this member sponsored, from BillBoard's own member
@@ -209,6 +219,16 @@ nonisolated enum UserAPIContractsV1 {
         /// and until the member is next refreshed (weekly) after the server began to send it. Clients that predate it
         /// ignore it.
         let photoAttribution: String?
+        /// The member's official website, as congress.gov lists it (officialWebsiteUrl): an https address on house.gov,
+        /// senate.gov or a host under one of them. Absent when congress.gov lists none or another kind of address, as
+        /// it can for a new member, and until the member is next refreshed (weekly) after the server began to send it.
+        /// Clients that predate it ignore it.
+        let officialWebsiteUrl: String?
+        /// The phone number of the member's Washington office, as congress.gov lists it
+        /// (addressInformation.phoneNumber), written 202-225-0001 whatever form congress.gov uses. Absent when
+        /// congress.gov lists none or not one US number, as it can for a new member, and until the member is next
+        /// refreshed (weekly) after the server began to send it. Clients that predate it ignore it.
+        let officePhoneNumber: String?
         let sponsoredLegislationCount: Int?
         let cosponsoredLegislationCount: Int?
         /// The same count as trackedSupportedCount, kept for older app builds. GET /processed-congress-members adds it
@@ -257,6 +277,8 @@ nonisolated enum UserAPIContractsV1 {
             case partyName
             case depictionImageUrl
             case photoAttribution
+            case officialWebsiteUrl
+            case officePhoneNumber
             case sponsoredLegislationCount
             case cosponsoredLegislationCount
             case currentCongressBillsSupportedCount
@@ -288,6 +310,8 @@ nonisolated enum UserAPIContractsV1 {
             partyName = try container.decodeIfPresent(String.self, forKey: .partyName)
             depictionImageUrl = try container.decodeIfPresent(String.self, forKey: .depictionImageUrl)
             photoAttribution = try container.decodeIfPresent(String.self, forKey: .photoAttribution)
+            officialWebsiteUrl = try container.decodeIfPresent(String.self, forKey: .officialWebsiteUrl)
+            officePhoneNumber = try container.decodeIfPresent(String.self, forKey: .officePhoneNumber)
             sponsoredLegislationCount = try container.decodeIfPresent(Int.self, forKey: .sponsoredLegislationCount)
             cosponsoredLegislationCount = try container.decodeIfPresent(Int.self, forKey: .cosponsoredLegislationCount)
             currentCongressBillsSupportedCount = try container.decodeIfPresent(Int.self, forKey: .currentCongressBillsSupportedCount)

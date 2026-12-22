@@ -53,6 +53,17 @@
           "type": ["string", "null"],
           "format": "uri"
         },
+        "officialWebsiteUrl": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://([a-z0-9-]+[.])*(house|senate)[.]gov/",
+          "description": "The member's official website, as congress.gov lists it (officialWebsiteUrl): an https address on house.gov, senate.gov or a host under one of them. Absent when congress.gov lists none or another kind of address, as it can for a new member, and until the member is next refreshed (weekly) after the server began to send it. Clients that predate it ignore it."
+        },
+        "officePhoneNumber": {
+          "type": "string",
+          "pattern": "^[2-9][0-9]{2}-[2-9][0-9]{2}-[0-9]{4}$",
+          "description": "The phone number of the member's Washington office, as congress.gov lists it (addressInformation.phoneNumber), written 202-225-0001 whatever form congress.gov uses. Absent when congress.gov lists none or not one US number, as it can for a new member, and until the member is next refreshed (weekly) after the server began to send it. Clients that predate it ignore it."
+        },
         "updatedAt": {
           "type": ["string", "null"],
           "format": "date-time"

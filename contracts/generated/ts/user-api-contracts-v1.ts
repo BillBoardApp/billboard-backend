@@ -424,6 +424,20 @@ export interface CongressMemberManifestItemV1 {
   party: string;
   district: string | null;
   depictionImageUrl: string | null;
+  /**
+   * The member's official website, as congress.gov lists it (officialWebsiteUrl): an https address on house.gov,
+   * senate.gov or a host under one of them. Absent when congress.gov lists none or another kind of address, as it can
+   * for a new member, and until the member is next refreshed (weekly) after the server began to send it. Clients that
+   * predate it ignore it.
+   */
+  officialWebsiteUrl?: string;
+  /**
+   * The phone number of the member's Washington office, as congress.gov lists it (addressInformation.phoneNumber),
+   * written 202-225-0001 whatever form congress.gov uses. Absent when congress.gov lists none or not one US number, as
+   * it can for a new member, and until the member is next refreshed (weekly) after the server began to send it. Clients
+   * that predate it ignore it.
+   */
+  officePhoneNumber?: string;
   updatedAt: string | null;
   currentCongressBillsSupportedCount?: number | null;
   /**
@@ -485,6 +499,20 @@ export interface ProcessedCongressMemberV1 {
    * next refreshed (weekly) after the server began to send it. Clients that predate it ignore it.
    */
   photoAttribution?: string;
+  /**
+   * The member's official website, as congress.gov lists it (officialWebsiteUrl): an https address on house.gov,
+   * senate.gov or a host under one of them. Absent when congress.gov lists none or another kind of address, as it can
+   * for a new member, and until the member is next refreshed (weekly) after the server began to send it. Clients that
+   * predate it ignore it.
+   */
+  officialWebsiteUrl?: string;
+  /**
+   * The phone number of the member's Washington office, as congress.gov lists it (addressInformation.phoneNumber),
+   * written 202-225-0001 whatever form congress.gov uses. Absent when congress.gov lists none or not one US number, as
+   * it can for a new member, and until the member is next refreshed (weekly) after the server began to send it. Clients
+   * that predate it ignore it.
+   */
+  officePhoneNumber?: string;
   sponsoredLegislationCount?: number;
   cosponsoredLegislationCount?: number;
   /**

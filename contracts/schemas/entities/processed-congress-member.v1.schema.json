@@ -55,6 +55,17 @@
       "pattern": "^[^<>]+$",
       "description": "The credit congress.gov gives with the photo at depictionImageUrl (depiction.attribution), in its words: \"Image courtesy of the Member\". Plain text: its HTML is removed, and a longer credit is cut at a word with \"…\". Show it as text, never as markup. Absent when congress.gov gives none, when the member has no photo, and until the member is next refreshed (weekly) after the server began to send it. Clients that predate it ignore it."
     },
+    "officialWebsiteUrl": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https://([a-z0-9-]+[.])*(house|senate)[.]gov/",
+      "description": "The member's official website, as congress.gov lists it (officialWebsiteUrl): an https address on house.gov, senate.gov or a host under one of them. Absent when congress.gov lists none or another kind of address, as it can for a new member, and until the member is next refreshed (weekly) after the server began to send it. Clients that predate it ignore it."
+    },
+    "officePhoneNumber": {
+      "type": "string",
+      "pattern": "^[2-9][0-9]{2}-[2-9][0-9]{2}-[0-9]{4}$",
+      "description": "The phone number of the member's Washington office, as congress.gov lists it (addressInformation.phoneNumber), written 202-225-0001 whatever form congress.gov uses. Absent when congress.gov lists none or not one US number, as it can for a new member, and until the member is next refreshed (weekly) after the server began to send it. Clients that predate it ignore it."
+    },
     "sponsoredLegislationCount": {
       "type": "integer",
       "minimum": 0
