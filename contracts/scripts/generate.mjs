@@ -1,4 +1,4 @@
-// Generates the TypeScript and Swift contract files under generated/ from the JSON schemas.
+// Generates the TypeScript and Swift contract files under generated/ from the JSON schemas and the shared tables.
 //
 //   node scripts/generate.mjs           write generated/
 //   node scripts/generate.mjs --check   fail when generated/ differs from what the schemas produce
@@ -6,7 +6,9 @@
 // The schemas decide fields, types and optionality. A sub-schema with a `title` becomes a named
 // type (TypeScript `title`, Swift `title` without the trailing V1); an object with properties must
 // have one. Two schemas may share a title only when they generate the same type. The tables below
-// hold the few emission choices a schema cannot express. Dependency-free on purpose.
+// hold the few emission choices a schema cannot express. A shared table (tables/<name>.json) becomes a
+// constant of its schema's type in both languages, so the server and the app hold the same values.
+// Dependency-free on purpose.
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -15,6 +17,14 @@ import { fileURLToPath } from "node:url";
 const contractsRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 const entity = (name) => `schemas/entities/${name}.v1.schema.json`;
+
+// The shared tables: the file with the values, the schema that types it, and the constant's name in each language.
+const BILL_STAGE_TABLE = {
+  file: "tables/bill-stages.v1.json",
+  schema: "schemas/tables/bill-stages.v1.schema.json",
+  tsName: "BILL_STAGE_TABLE_V1",
+  swiftName: "billStageTable",
+};
 
 const OUTPUTS = [
   {
@@ -32,6 +42,7 @@ const OUTPUTS = [
       entity("recent-actions"),
       "openapi/user-api.v1.json#/components/schemas/ApiError",
     ],
+    tables: [BILL_STAGE_TABLE],
   },
   {
     language: "ts",
@@ -53,6 +64,7 @@ const OUTPUTS = [
       entity("processed-bill"),
       entity("recent-actions"),
     ],
+    tables: [BILL_STAGE_TABLE],
   },
 ];
 
@@ -64,6 +76,7 @@ const TS_VALUE_LISTS = new Map([
   ["WeeklyDigestItemKindV1", "WEEKLY_DIGEST_ITEM_KIND_VALUES_V1"],
   ["WeeklyDigestBillStateV1", "WEEKLY_DIGEST_BILL_STATE_VALUES_V1"],
   ["CivicProfileAxisV1", "CIVIC_PROFILE_AXES_V1"],
+  ["BillStageV1", "BILL_STAGE_VALUES_V1"],
 ]);
 // Named string enums exported to Swift as a static value list (Swift types every enum as String).
 const SWIFT_VALUE_LISTS = new Map([["CivicProfileAxisV1", "civicProfileAxes"]]);
@@ -73,8 +86,9 @@ const RECORD_KEY_ENUMS = ["CivicProfileAxisV1"];
 // Enums the schemas enforce but the generated types keep as plain strings, because services build
 // these arrays from untyped DynamoDB and S3 data.
 const PLAIN_STRING_ENUMS = new Set(["BillSubCategoryV1", "LifeAreaV1"]);
-// Swift types that come from these schemas also conform to Equatable (the app compares civic profiles).
-const SWIFT_EQUATABLE_ROOTS = new Set([entity("congress-member-civic-profile")]);
+// Swift types that come from these schemas also conform to Equatable: the app compares civic profiles, and
+// check-swift.mjs compares the generated stage table with its file.
+const SWIFT_EQUATABLE_ROOTS = new Set([entity("congress-member-civic-profile"), BILL_STAGE_TABLE.schema]);
 
 const LINE_WIDTH = 120;
 const SWIFT_KEYWORDS = new Set(
@@ -366,7 +380,16 @@ function tsValueList(constName, values) {
   return [`export const ${constName} = [`, ...values.map((value) => `  ${JSON.stringify(value)},`), "] as const;"];
 }
 
-function renderTypeScript(declarations) {
+/** A shared table as a constant of its schema's type. The file's JSON is a TypeScript expression as it stands. */
+function tsTable(table) {
+  const json = fs.readFileSync(path.join(contractsRoot, table.file), "utf8").trim();
+  return [
+    `/** The values of contracts/${table.file}. */`,
+    `export const ${table.tsName}: ${loadDocument(table.schema).title} = ${json};`,
+  ];
+}
+
+function renderTypeScript(declarations, tables) {
   const all = [...declarations.values()];
   const valueLists = [...TS_VALUE_LISTS.keys()]
     .filter((name) => declarations.has(name))
@@ -400,6 +423,7 @@ function renderTypeScript(declarations) {
     lines.push("}");
     blocks.push(lines);
   }
+  blocks.push(...tables.map(tsTable));
 
   const header = [
     "/*",
@@ -458,11 +482,41 @@ function swiftType(type, declarations, context) {
   }
 }
 
+/** `value`, of the type `type`, as a Swift expression that starts at `indent`: on one line when it fits. */
+function swiftLiteral(value, type, declarations, indent) {
+  const inner = `${indent}    `;
+  const bracketed = (open, parts, close) => {
+    const single = `${open}${parts.join(", ")}${close}`;
+    if (!single.includes("\n") && indent.length + single.length < LINE_WIDTH) return single;
+    return `${open}\n${inner}${parts.join(`,\n${inner}`)}\n${indent}${close}`;
+  };
+  const body = type.kind === "ref" ? declarations.get(type.name).body : type;
+  if (body.kind === "object") {
+    const fields = body.fields.map(
+      (field) => `${field.name}: ${swiftLiteral(value[field.name], field.type, declarations, inner)}`,
+    );
+    return bracketed(`${swiftName(type.name)}(`, fields, ")");
+  }
+  if (body.kind === "array") {
+    return bracketed("[", value.map((item) => swiftLiteral(item, body.items, declarations, inner)), "]");
+  }
+  // A JSON string is a Swift string too, unless it escapes a control character.
+  if ((body.kind === "string" || body.kind === "enum") && /^\P{Cc}*$/u.test(value)) return JSON.stringify(value);
+  throw new Error(`a shared table cannot hold ${JSON.stringify(value)}`);
+}
+
+/** A shared table as a static constant of its schema's type. */
+function swiftTable(table, declarations) {
+  const { title } = loadDocument(table.schema);
+  const literal = swiftLiteral(loadDocument(table.file), { kind: "ref", name: title }, declarations, "    ");
+  return [`    /// The values of contracts/${table.file}.`, `    static let ${table.swiftName} = ${literal}`];
+}
+
 function swiftComment(description, indent) {
   return description ? wrap(description, LINE_WIDTH - indent.length - 4).map((line) => `${indent}/// ${line}`) : [];
 }
 
-function renderSwift(declarations, namespace) {
+function renderSwift(declarations, namespace, tables) {
   const all = [...declarations.values()];
   const valueLists = [...SWIFT_VALUE_LISTS.keys()]
     .filter((name) => declarations.has(name))
@@ -518,6 +572,7 @@ function renderSwift(declarations, namespace) {
     lines.push("    }");
     blocks.push(lines);
   }
+  blocks.push(...tables.map((table) => swiftTable(table, declarations)));
 
   const header = [
     "//",
@@ -565,8 +620,11 @@ function renderSwift(declarations, namespace) {
 // ── Main ───────────────────────────────────────────────────────────────────────────────────────
 
 function render(output) {
-  const declarations = buildModel(output.roots);
-  return output.language === "ts" ? renderTypeScript(declarations) : renderSwift(declarations, output.namespace);
+  const { roots, tables = [] } = output;
+  const declarations = buildModel([...roots, ...tables.map((table) => table.schema)]);
+  return output.language === "ts"
+    ? renderTypeScript(declarations, tables)
+    : renderSwift(declarations, output.namespace, tables);
 }
 
 function listFiles(directory) {

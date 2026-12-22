@@ -1,4 +1,5 @@
-// Compiles generated/swift/UserAPIContractsV1.swift and decodes every entity fixture with it.
+// Compiles generated/swift/UserAPIContractsV1.swift, decodes every entity fixture with it, and checks that its bill
+// stage table holds the values of tables/bill-stages.v1.json.
 // Needs swiftc (Xcode or a Swift toolchain), so it is not part of `npm run check`; run it after
 // changing a schema or the Swift emitter:   npm run check:swift
 // It compiles as the app does (Swift 6 checking, MainActor default isolation) and decodes from a
@@ -13,6 +14,7 @@ import { fileURLToPath } from "node:url";
 const contractsRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const swiftFile = path.join(contractsRoot, "generated/swift/UserAPIContractsV1.swift");
 const fixtureDir = path.join(contractsRoot, "fixtures/entities");
+const stageTableFile = path.join(contractsRoot, "tables/bill-stages.v1.json");
 
 try {
   execFileSync("swiftc", ["--version"], { stdio: "ignore" });
@@ -44,9 +46,18 @@ nonisolated func check<T: Decodable>(_ type: T.Type, _ file: String) -> Bool {
     }
 }
 
+nonisolated func checkStageTable(_ file: String) -> Bool {
+    let table = try? JSONDecoder().decode(
+        UserAPIContractsV1.BillStageTable.self, from: Data(contentsOf: URL(fileURLWithPath: file)))
+    let same = table == UserAPIContractsV1.billStageTable
+    print("\\(same ? "ok   " : "FAIL ") billStageTable == \\((file as NSString).lastPathComponent)")
+    return same
+}
+
 nonisolated func checkAll() -> [Bool] {
     [
 ${cases.map(({ fixture, type }) => `        check(${type}.self, ${JSON.stringify(fixture)}),`).join("\n")}
+        checkStageTable(${JSON.stringify(stageTableFile)}),
     ]
 }
 
@@ -62,7 +73,7 @@ try {
   const flags = ["-swift-version", "6", "-default-isolation", "MainActor"];
   execFileSync("swiftc", [...flags, "-o", binary, swiftFile, path.join(buildDir, "main.swift")], { stdio: "inherit" });
   execFileSync(binary, { stdio: "inherit" });
-  console.log("Swift contract decodes every entity fixture.");
+  console.log("Swift contract decodes every entity fixture and holds the stage table's values.");
 } catch {
   process.exitCode = 1;
 } finally {

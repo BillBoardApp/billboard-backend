@@ -39,6 +39,28 @@ export const CIVIC_PROFILE_AXES_V1 = [
 ] as const;
 export type CivicProfileAxisV1 = (typeof CIVIC_PROFILE_AXES_V1)[number];
 
+/**
+ * How far a bill got, the first of these that fits: law, it became law; vetoed, its veto stands; failed, its latest
+ * vote on the bill failed; adopted, a simple resolution its chamber agreed to; passed_both, both chambers passed the
+ * same text; passed_both_differ, both passed it and have not yet agreed on one text; passed_house and passed_senate,
+ * that chamber alone passed it; calendar, a chamber can take it up; reported, a committee sent it on; committee, none
+ * of these.
+ */
+export const BILL_STAGE_VALUES_V1 = [
+  "law",
+  "vetoed",
+  "passed_both",
+  "adopted",
+  "passed_both_differ",
+  "passed_house",
+  "passed_senate",
+  "failed",
+  "calendar",
+  "reported",
+  "committee",
+] as const;
+export type BillStageV1 = (typeof BILL_STAGE_VALUES_V1)[number];
+
 export type CivicProfileScoresV1 = Partial<Record<CivicProfileAxisV1, number>>;
 
 export type CongressMemberCivicProfileEvidenceTypeV1 = "voteYea" | "voteNay" | "sponsor" | "cosponsor";
@@ -55,6 +77,9 @@ export type RecentActionBillTypeV1 = "hr" | "s" | "hjres" | "sjres" | "hconres" 
 export type RecentActionVoteV1 = "Yea" | "Nay" | "Abstain";
 
 export type RecentActionChamberV1 = "House" | "Senate";
+
+/** A group of stages, as a client lists bills. */
+export type BillStageGroupV1 = "in_committee" | "waiting" | "passed_one" | "approved" | "rejected" | "ended";
 
 export interface ProcessedBillIdentifierV1 {
   congress: string;
@@ -838,3 +863,105 @@ export interface ApiErrorV1 {
   /** Human-readable detail. */
   message?: string;
 }
+
+export interface BillStageEntryV1 {
+  stage: BillStageV1;
+  /** Its group until the bill's Congress ends: one of the table's groups. */
+  group: BillStageGroupV1;
+  /** Its group once the bill's Congress has ended: one of the table's endedGroups. */
+  endedGroup: BillStageGroupV1;
+}
+
+export interface BillStageGroupEntryV1 {
+  group: BillStageGroupV1;
+  /** The group's name, as readers see it. */
+  title: string;
+  /** What the group holds, in a sentence or two. */
+  meaning: string;
+}
+
+/**
+ * How far bills got, for a screen that sorts them (STAGE-VIEW). A manifest row carries the detailed stage; every client
+ * reads the group, the order and the words from this one table, so they cannot disagree, and a stage can change its
+ * group without a new row. The table is contracts/tables/bill-stages.v1.json.
+ */
+export interface BillStageTableV1 {
+  /**
+   * Every stage once, the furthest along first: of a pair of identical bills, the one whose stage comes first here
+   * stands for both.
+   */
+  stages: BillStageEntryV1[];
+  /** The groups of a Congress that has not ended, in the order they are shown. */
+  groups: BillStageGroupEntryV1[];
+  /**
+   * The groups of a Congress that has ended, in the order they are shown. A group can have other words here than in
+   * groups.
+   */
+  endedGroups: BillStageGroupEntryV1[];
+}
+
+/** The values of contracts/tables/bill-stages.v1.json. */
+export const BILL_STAGE_TABLE_V1: BillStageTableV1 = {
+  "stages": [
+    { "stage": "law", "group": "approved", "endedGroup": "approved" },
+    { "stage": "vetoed", "group": "rejected", "endedGroup": "rejected" },
+    { "stage": "passed_both", "group": "approved", "endedGroup": "approved" },
+    { "stage": "adopted", "group": "approved", "endedGroup": "approved" },
+    { "stage": "passed_both_differ", "group": "waiting", "endedGroup": "ended" },
+    { "stage": "passed_house", "group": "passed_one", "endedGroup": "passed_one" },
+    { "stage": "passed_senate", "group": "passed_one", "endedGroup": "passed_one" },
+    { "stage": "failed", "group": "rejected", "endedGroup": "rejected" },
+    { "stage": "calendar", "group": "waiting", "endedGroup": "ended" },
+    { "stage": "reported", "group": "in_committee", "endedGroup": "ended" },
+    { "stage": "committee", "group": "in_committee", "endedGroup": "ended" }
+  ],
+  "groups": [
+    {
+      "group": "in_committee",
+      "title": "In committee",
+      "meaning": "With a committee, or not yet lined up for a vote."
+    },
+    {
+      "group": "waiting",
+      "title": "Waiting for a vote",
+      "meaning": "Ready for the House or Senate to vote on. Includes bills both passed in different forms."
+    },
+    {
+      "group": "passed_one",
+      "title": "Passed one chamber",
+      "meaning": "The House or the Senate said yes. The other has not yet."
+    },
+    {
+      "group": "approved",
+      "title": "Approved",
+      "meaning": "Became law, or passed all the votes it needs."
+    },
+    {
+      "group": "rejected",
+      "title": "Rejected",
+      "meaning": "Voted down or vetoed."
+    }
+  ],
+  "endedGroups": [
+    {
+      "group": "ended",
+      "title": "Ended without passing",
+      "meaning": "The Congress ended before the House or Senate passed it, or before they agreed on one version."
+    },
+    {
+      "group": "passed_one",
+      "title": "Passed one chamber only",
+      "meaning": "The House or the Senate said yes. The other did not before the Congress ended."
+    },
+    {
+      "group": "approved",
+      "title": "Approved",
+      "meaning": "Became law, or passed all the votes it needs."
+    },
+    {
+      "group": "rejected",
+      "title": "Rejected",
+      "meaning": "Voted down or vetoed."
+    }
+  ]
+};

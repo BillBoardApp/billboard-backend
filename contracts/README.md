@@ -6,6 +6,7 @@ into the iOS app's repository (`billboard-ios`) by its sync script.
 This directory owns **wire contracts** only:
 - API request/response payloads
 - Data documents shared across services and clients
+- Tables of values and words that the server, the app and the website must read the same way
 - Event payloads (when added)
 - Release manifest schema used by deploy tooling
 
@@ -16,7 +17,9 @@ It does **not** own app-only or service-internal domain models.
 ```text
 schemas/
   entities/     JSON Schema 2020-12 documents for stored and served payloads
+  tables/       the shape of each shared table
   release/      Lambda release manifest
+tables/         shared tables: bill-stages.v1.json (how far a bill got, STAGE-VIEW)
 openapi/        user-api.v1.json: every route of the user API
 fixtures/
   entities/     one <name>.valid.json per entity schema, validated against it
@@ -33,9 +36,9 @@ scripts/        generate.mjs, check-contracts.mjs, check-swift.mjs, validate-liv
 Run `npm ci` here once (the root `npm run setup` does it), then:
 
 ```bash
-npm run generate      # rewrite generated/ from the schemas
+npm run generate      # rewrite generated/ from the schemas and tables
 npm run check         # the contract checks below, then fail if generated/ is out of date
-npm run check:swift   # optional, needs swiftc: compile the Swift contract and decode every entity fixture
+npm run check:swift   # optional, needs swiftc: compile the Swift contract, decode every entity fixture
 AWS_PROFILE=billboard AWS_REGION=us-east-1 npm run validate:live   # read-only: validate every stored processed bill
 ```
 
@@ -46,7 +49,7 @@ guard). `npm run verify` includes the check.
 
 `scripts/generate.mjs` (no dependencies) writes `generated/ts/user-api-contracts-v1.ts`,
 `generated/ts/release-contracts-v1.ts` and `generated/swift/UserAPIContractsV1.swift`. Never edit them by hand: change
-the schema and regenerate. The check fails when a committed file differs from what the schemas produce, or when
+the schema or table and regenerate. The check fails when a committed file differs from what they produce, or when
 `generated/` holds a file the generator does not write.
 
 How the schemas map to code:
@@ -59,6 +62,9 @@ How the schemas map to code:
   `check:swift` compiles with that isolation and fails if a conformance is main-actor isolated.
 - String enums are string unions in TypeScript and `String` in Swift. A field typed `["integer", "string"]` is a
   `String` in Swift, decoded by a helper that accepts either.
+- A shared table (`tables/<name>.json`, listed at the top of `generate.mjs`) becomes a constant of its schema's type:
+  `BILL_STAGE_TABLE_V1` in TypeScript and `UserAPIContractsV1.billStageTable` in Swift. A table can hold objects, arrays
+  and strings.
 - The few emission choices a schema cannot express are the tables at the top of `generate.mjs`: which enums also get a
   TypeScript value list (`BILL_STATUS_VALUES_V1`), which object is a record keyed by the civic-profile axes, which
   enums stay plain `string` in the types (sub-categories and life areas), and which Swift types are `Equatable`.
@@ -67,8 +73,8 @@ How the schemas map to code:
 
 `scripts/check-contracts.mjs` (ajv with ajv-formats, and swagger-parser):
 - Every schema compiles, has `$id` = `https://contracts.billboard/<path>` and a versioned root `title`.
-- Every schema has a fixture, and every fixture validates against its schema. A few deliberately wrong payloads must
-  be rejected (unknown sub-category or life area, a sponsor name instead of a bioguide ID, an extra field, a committee
+- Every schema has a fixture, and every fixture validates against its schema. A shared table is its schema's sample
+  instead. A few deliberately wrong payloads must be rejected (unknown sub-category or life area, a sponsor name instead of a bioguide ID, an extra field, a committee
   without a chamber, an action without a date, a breakdown without `who`, a relative snapshot URL, a companion group
   with one member or without a `relationship`, a `vetoed` other than `true`), and the shapes seen on live bills must be
   accepted (a committee activity without a date, a committee with only subcommittee activities, an action without
@@ -275,6 +281,26 @@ introduced day it has.
   H.R. 2207 and H.Res. 826 carry them, so `check:swift` decodes them.
 - Generated: optional fields in both languages (`isCommemorative?: true` and `Bool?`, the days as `string` and
   `String?`, `BillsManifestLatestActionV1` and `UserAPIContractsV1.BillsManifestLatestAction`).
+
+## Where bills stand: the stage table (STAGE-VIEW)
+
+`tables/bill-stages.v1.json` (schema `schemas/tables/bill-stages.v1.schema.json`) is the one place that says which group
+a stage belongs to, in what order the groups are shown and with which words. A manifest row carries only the detailed
+`stage`, so a stage can move to another group without a new row, and no client reads Congress's action codes for this.
+
+- `stages`: every `BillStageV1` once, the furthest along first, with its `group` while its Congress sits and its
+  `endedGroup` once that Congress has ended. Of a pair of identical bills, the one whose stage comes first stands for
+  both, in the order of the apps' companion card (`services/src/shared/companionStatusLead.ts`): law, vetoed, passed,
+  failed, then the rest.
+- `groups` and `endedGroups`: the groups before and after a Congress ends, in the order they are shown, each with its
+  `title` and `meaning` as readers see them. The same group can have other words in each.
+- `passed_both_differ` (both chambers passed the bill in different forms) waits for a vote while its Congress sits, and
+  belongs to the bills that ended without passing after it: neither form passed both chambers.
+- `check-contracts.mjs` fails a table that misses a stage or has one twice, names a group its list does not have, or
+  lists one that no stage uses, and tries a broken copy of each kind. `check:swift` compares the generated Swift
+  constant with the file.
+- Newest first in a group means the later of `stageOn` and `lastFloorOn`. A client that gets a stage its copy of the
+  table does not have shows the bill in no group.
 
 ## Stats, verification limits and labels (C2)
 
