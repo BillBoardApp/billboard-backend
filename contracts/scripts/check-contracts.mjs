@@ -302,13 +302,13 @@ const RECENT_ACTIONS_MUST_REJECT = [
   [RECENT_ACTIONS, "51 items", (list) => ({ ...list, items: Array.from({ length: 51 }, () => list.items[0]) })],
 ];
 
-// ── Manifest row facts (UX-29, UX-38, UX-39l) ──
-// `isCommemorative` is sent only as true, like `vetoed`; `introducedDate`, `passedHouseOn` and `passedSenateOn` are
-// calendar days (YYYY-MM-DD); `latestAction` has a calendar-day `actionDate` and, when the action has any, a non-empty
-// `text`; `shortTitles` holds one or two titles of 1 to 120 characters, and is left out rather than sent empty. A row
-// written before them has none of them, so an item without any must validate. The fixture carries each (its H.Res. 826
-// is the ceremonial one), so check:swift decodes them.
-const MANIFEST_DAY_FIELDS = ["introducedDate", "passedHouseOn", "passedSenateOn"];
+// ── Manifest row facts (UX-29, UX-38, UX-39l, STAGE-VIEW) ──
+// `isCommemorative` is sent only as true, like `vetoed`; `introducedDate`, `passedHouseOn`, `passedSenateOn`, `stageOn`
+// and `lastFloorOn` are calendar days (YYYY-MM-DD); `latestAction` has a calendar-day `actionDate` and, when the action
+// has any, a non-empty `text`; `shortTitles` holds one or two titles of 1 to 120 characters, and is left out rather than
+// sent empty; `stage` is one of the stage table's stages. A row written before them has none of them, so an item without
+// any must validate. The fixture carries each (its H.Res. 826 is the ceremonial one), so check:swift decodes them.
+const MANIFEST_DAY_FIELDS = ["introducedDate", "passedHouseOn", "passedSenateOn", "stageOn", "lastFloorOn"];
 const NOT_CALENDAR_DAYS = ["2026-02-30", "2026-3-5", "2026-03-05T00:00:00.000Z", "March 5, 2026", ""];
 const withoutRowFacts = ({
   isCommemorative,
@@ -317,6 +317,9 @@ const withoutRowFacts = ({
   passedSenateOn,
   latestAction,
   shortTitles,
+  stage,
+  stageOn,
+  lastFloorOn,
   ...rest
 }) => rest;
 const withFirstManifestBill = (edit) => (manifest) => ({
@@ -328,13 +331,20 @@ const withShortTitles = (shortTitles) => withFirstManifestBill((bill) => ({ ...b
 const ROW_FACTS_MUST_ACCEPT = [
   [
     BILLS_MANIFEST,
-    "a manifest item without isCommemorative, introducedDate, passedHouseOn, passedSenateOn, latestAction or shortTitles",
+    "a manifest item without isCommemorative, introducedDate, passedHouseOn, passedSenateOn, latestAction, shortTitles, " +
+      "stage, stageOn or lastFloorOn",
     withManifestBills(withoutRowFacts),
   ],
+  [BILLS_MANIFEST, "a stage without a day", withFirstManifestBill(({ stageOn, ...bill }) => ({ ...bill, stage: "law" }))],
   [BILLS_MANIFEST, "a latestAction without text", withLatestAction({ actionDate: "2026-03-05" })],
   [BILLS_MANIFEST, "one short title of 120 characters", withShortTitles(["A".repeat(120)])],
 ];
 const ROW_FACTS_MUST_REJECT = [
+  ...["Law", "waiting", "", true, null].map((value) => [
+    BILLS_MANIFEST,
+    `stage ${JSON.stringify(value)} on a manifest item`,
+    withFirstManifestBill((bill) => ({ ...bill, stage: value })),
+  ]),
   ...[[], [""], ["A", "B", "C"], ["A".repeat(121)], [1], "SAVE Act", null].map((value) => [
     BILLS_MANIFEST,
     `shortTitles ${JSON.stringify(value).slice(0, 40)} on a manifest item`,

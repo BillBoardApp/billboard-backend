@@ -404,6 +404,26 @@ export interface BillsManifestItemV1 {
    * decision, 2026-11-26).
    */
   shortTitles?: string[];
+  /**
+   * How far the bill got (STAGE-VIEW; billStages.ts billStageFacts). A client finds its group, and the group's words,
+   * in the shared stage table (contracts/tables/bill-stages.v1.json), and shows a stage it does not know in no group.
+   * It agrees with billStatus, vetoed, passedHouseOn and passedSenateOn on the same row. Absent on a row written before
+   * the server worked it out. Clients that predate it ignore it. Sent only in the snapshot and in inline answers to a
+   * request with facts=1 (a project decision, 2026-11-26).
+   */
+  stage?: BillStageV1;
+  /**
+   * YYYY-MM-DD: the day the bill reached its stage; for committee, the day it was introduced (introducedDate). Absent
+   * when that day is not known. Sent only with stage.
+   */
+  stageOn?: string;
+  /**
+   * YYYY-MM-DD: the last day the House or the Senate took the bill up, debated it or voted on it, or on a motion about
+   * it (billStages.ts isFloorStep). Receiving it, a message about it and presenting it to the President do not count.
+   * Absent when neither has. Newest first in a list of a stage group means the later of stageOn and lastFloorOn. Sent
+   * only with stage.
+   */
+  lastFloorOn?: string;
   civicProfile?: CivicProfileScoresV1;
 }
 

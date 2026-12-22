@@ -596,7 +596,7 @@ describe("billsManifestBuilder", () => {
     expect(manifest.bills[0].vetoed).toBe(true);
   });
 
-  describe("the bill facts (UX-29, UX-38, UX-39l)", () => {
+  describe("the bill facts (UX-29, UX-38, UX-39l, STAGE-VIEW)", () => {
     const FACTS: Row = {
       isCommemorative: { BOOL: true },
       introducedDate: { S: "2026-02-10" },
@@ -604,6 +604,9 @@ describe("billsManifestBuilder", () => {
       passedSenateOn: { S: "2026-02-19" },
       latestAction: { M: { actionDate: { S: "2026-03-04" }, text: { S: "Passed/agreed to in Senate." } } },
       shortTitles: { L: [{ S: "SAVE Act" }, { S: "Safeguard American Voter Eligibility Act" }] },
+      stage: { S: "vetoed" },
+      stageOn: { S: "2026-03-01" },
+      lastFloorOn: { S: "2026-03-04" },
     };
     const WITH_FACTS = { withFacts: true };
     const FACT_FIELDS = [
@@ -613,6 +616,9 @@ describe("billsManifestBuilder", () => {
       "passedSenateOn",
       "latestAction",
       "shortTitles",
+      "stage",
+      "stageOn",
+      "lastFloorOn",
     ];
 
     it("serves each as CreateBillsManifest writes it, after vetoed and before civicProfile, with withFacts", async () => {
@@ -630,8 +636,11 @@ describe("billsManifestBuilder", () => {
         passedSenateOn: "2026-02-19",
         latestAction: { actionDate: "2026-03-04", text: "Passed/agreed to in Senate." },
         shortTitles: ["SAVE Act", "Safeguard American Voter Eligibility Act"],
+        stage: "vetoed",
+        stageOn: "2026-03-01",
+        lastFloorOn: "2026-03-04",
       });
-      expect(Object.keys(entry).slice(-9)).toEqual(["billStatus", "vetoed", ...FACT_FIELDS, "civicProfile"]);
+      expect(Object.keys(entry).slice(-12)).toEqual(["billStatus", "vetoed", ...FACT_FIELDS, "civicProfile"]);
 
       // Through the builder, as the snapshot and a facts=1 request build it.
       const manifest = await buildBillsManifest(sourceFor(MANIFEST_ENV, { Items: [row] }).source, WITH_FACTS);
@@ -645,18 +654,8 @@ describe("billsManifestBuilder", () => {
         ...FACTS,
         civicProfile: { M: { localVsFederal: { N: "0.5" } } },
       });
-      const {
-        isCommemorative,
-        introducedDate,
-        passedHouseOn,
-        passedSenateOn,
-        latestAction,
-        shortTitles,
-        ...withoutFacts
-      } = row;
-      expect([isCommemorative, introducedDate, passedHouseOn, passedSenateOn, latestAction, shortTitles]).not.toContain(
-        undefined,
-      );
+      expect(Object.keys(row)).toEqual(expect.arrayContaining(FACT_FIELDS));
+      const withoutFacts = Object.fromEntries(Object.entries(row).filter(([name]) => !FACT_FIELDS.includes(name)));
       const before = toManifestEntry(withoutFacts)!;
 
       for (const entry of [
@@ -706,6 +705,21 @@ describe("billsManifestBuilder", () => {
       ] as AttributeValue[]) {
         expect(toManifestEntry(manifestItem({ shortTitles: value }), WITH_FACTS)).toEqual(plain);
       }
+      // A stage the contract does not have goes with its days, which mean nothing without it.
+      for (const stage of [{ S: "Law" }, { S: "" }, { BOOL: true }, undefined] as Array<AttributeValue | undefined>) {
+        const row = manifestItem({
+          ...(stage ? { stage } : {}),
+          stageOn: { S: "2026-03-01" },
+          lastFloorOn: { S: "2026-03-04" },
+        });
+        expect(toManifestEntry(row, WITH_FACTS)).toEqual(plain);
+      }
+      expect(
+        toManifestEntry(
+          manifestItem({ stage: { S: "calendar" }, stageOn: { S: "2026-02-30" }, lastFloorOn: { N: "20260304" } }),
+          WITH_FACTS,
+        ),
+      ).toEqual({ ...plain, stage: "calendar" });
       // A stored timestamp keeps its day; an action without text keeps its date.
       expect(
         toManifestEntry(manifestItem({ introducedDate: { S: "2026-02-10T00:00:00.000Z" } }), WITH_FACTS)
@@ -761,6 +775,8 @@ describe("billsManifestBuilder", () => {
           ...(random() < 0.2 ? { passedSenateOn: { S: "2025-07-15" } } : {}),
           latestAction: { M: { actionDate: { S: "2026-11-20" }, text: { S: `Action ${index} "quoted"` } } },
           ...(random() < 0.7 ? { shortTitles: { L: [{ S: `Act ${index}` }] } } : {}),
+          stage: { S: "committee" },
+          stageOn: { S: "2025-02-03" },
         })),
       }));
       const { client: priorityClient } = fakeDdb(priorityPage);
@@ -780,6 +796,7 @@ describe("billsManifestBuilder", () => {
       for (const bill of full.bills) {
         expect(bill.introducedDate).toBe("2025-02-03");
         expect(bill.latestAction?.actionDate).toBe("2026-11-20");
+        expect(bill.stage).toBe("committee");
       }
     });
   });

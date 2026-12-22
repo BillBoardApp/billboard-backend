@@ -132,6 +132,20 @@
           "description": "Congress's short titles of the bill ('SAVE Act'), so a client can find it by them (UX-39l): congress.gov's short and popular titles for the whole bill, the latest version's first, at most 2, each at most 120 characters (a longer one is cut at a word and ends in an ellipsis), from the raw bill (billTitles.ts titlesFromRawBill). title stays Billboard's own headline. Absent when the bill has none, and on a row written before the server read them. Clients that predate it ignore it. Sent only in the snapshot and in inline answers to a request with facts=1 (a project decision, 2026-11-26).",
           "items": { "type": "string", "minLength": 1, "maxLength": 120 }
         },
+        "stage": {
+          "$ref": "../tables/bill-stages.v1.schema.json#/$defs/billStage",
+          "description": "How far the bill got (STAGE-VIEW; billStages.ts billStageFacts). A client finds its group, and the group's words, in the shared stage table (contracts/tables/bill-stages.v1.json), and shows a stage it does not know in no group. It agrees with billStatus, vetoed, passedHouseOn and passedSenateOn on the same row. Absent on a row written before the server worked it out. Clients that predate it ignore it. Sent only in the snapshot and in inline answers to a request with facts=1 (a project decision, 2026-11-26)."
+        },
+        "stageOn": {
+          "type": "string",
+          "format": "date",
+          "description": "YYYY-MM-DD: the day the bill reached its stage; for committee, the day it was introduced (introducedDate). Absent when that day is not known. Sent only with stage."
+        },
+        "lastFloorOn": {
+          "type": "string",
+          "format": "date",
+          "description": "YYYY-MM-DD: the last day the House or the Senate took the bill up, debated it or voted on it, or on a motion about it (billStages.ts isFloorStep). Receiving it, a message about it and presenting it to the President do not count. Absent when neither has. Newest first in a list of a stage group means the later of stageOn and lastFloorOn. Sent only with stage."
+        },
         "civicProfile": {
           "title": "CivicProfileScoresV1",
           "type": "object",

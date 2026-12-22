@@ -206,7 +206,7 @@ const firstRow = (doc: ProcessedDoc, updatedAt: string, documentStoredAt = doc.s
   dateBasis: { S: basisOf(doc) },
   documentStoredAt: { S: documentStoredAt },
   billStatus: { S: "New" },
-  ...manifestRowFacts(doc.actions),
+  ...manifestRowFacts(doc),
 });
 
 const lookup = (updatedAt: string): Item => ({
@@ -331,8 +331,13 @@ describe("createBillsManifest: a first publication of the REL-56 backfill is dat
 
     await handler(event());
 
-    // The introduced day is the raw copy's, not the document's earliest action.
-    const caughtUpRow = { ...firstRow(caughtUp, WINDOW_STORED_AT), introducedDate: { S: "2026-05-20" } };
+    // The introduced day is the raw copy's, not the document's earliest action, and so is the day its stage began.
+    const introduced = { S: "2026-05-20" };
+    const caughtUpRow = {
+      ...firstRow(caughtUp, WINDOW_STORED_AT),
+      introducedDate: introduced,
+      stageOn: introduced,
+    };
     // The vote count an older release stored on the row is gone (UX-40).
     expect(table()).toEqual(tableWith(caughtUpRow, lookup(WINDOW_STORED_AT)));
     expect(dateLines()).toEqual([

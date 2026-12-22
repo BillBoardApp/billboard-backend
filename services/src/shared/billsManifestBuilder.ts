@@ -1,9 +1,11 @@
 import { DynamoDBClient, QueryCommand, type AttributeValue } from "@aws-sdk/client-dynamodb";
-import type {
-  BillsManifestItemV1 as BillManifestEntry,
-  BillsManifestLatestActionV1,
-  BillsManifestV1 as BillsManifest,
-  CompanionGroupV1,
+import {
+  BILL_STAGE_VALUES_V1,
+  type BillsManifestItemV1 as BillManifestEntry,
+  type BillsManifestLatestActionV1,
+  type BillsManifestV1 as BillsManifest,
+  type BillStageV1,
+  type CompanionGroupV1,
 } from "../contracts";
 import { BillPriorityDao } from "../adapters/billPriorityDao";
 import type { BillPriorityRecord } from "../models/billPriority";
@@ -26,11 +28,11 @@ import { logger } from "./logger";
  * signed-in user (and, as the S3 snapshot, to anyone holding a pointer). Rows no longer get a voteCount
  * attribute (UX-40), but one last written before that may still have it; this builder never reads it.
  *
- * The bill facts (isCommemorative, introducedDate, passedHouseOn, passedSenateOn, latestAction, shortTitles; UX-29,
- * UX-38, UX-39l) are added only when the caller asks for them (`withFacts`). PublishBillsManifest always asks, so the
- * S3 snapshot carries them; FetchBillsManifest asks only for a request with facts=1, so an answer to any other request
- * is exactly what it was before the facts: windowed answers must stay under Lambda's 6 MiB response limit for the apps
- * that predate them (a project decision, 2026-11-26).
+ * The bill facts (isCommemorative, introducedDate, passedHouseOn, passedSenateOn, latestAction, shortTitles, stage,
+ * stageOn, lastFloorOn; UX-29, UX-38, UX-39l, STAGE-VIEW) are added only when the caller asks for them (`withFacts`).
+ * PublishBillsManifest always asks, so the S3 snapshot carries them; FetchBillsManifest asks only for a request with
+ * facts=1, so an answer to any other request is exactly what it was before the facts: windowed answers must stay under
+ * Lambda's 6 MiB response limit for the apps that predate them (a project decision, 2026-11-26).
  *
  * One bill has one row, but the pre-remediation upsert (delete, put, re-point the lookup, not in a
  * transaction) left stale copies of some bills under older sort keys (CAP-13). The build keeps
@@ -135,6 +137,15 @@ const toLatestAction = (value: AttributeValue | undefined): BillsManifestLatestA
   return { actionDate, ...(text ? { text } : {}) };
 };
 
+/** The row's stage as CreateBillsManifest writes it, with its days, or nothing for a value the contract lacks. */
+const toStageFacts = (item: ManifestItem): Pick<BillManifestEntry, "stage" | "stageOn" | "lastFloorOn"> => {
+  const stage = item.stage?.S as BillStageV1 | undefined;
+  if (!stage || !BILL_STAGE_VALUES_V1.includes(stage)) return {};
+  const stageOn = toCalendarDay(item.stageOn);
+  const lastFloorOn = toCalendarDay(item.lastFloorOn);
+  return { stage, ...(stageOn ? { stageOn } : {}), ...(lastFloorOn ? { lastFloorOn } : {}) };
+};
+
 /**
  * Priority bills first (by rank), then newest updatedAt, then guid. Never by vote count (INT-11): even
  * the order would reveal which bills other users voted on most.
@@ -153,9 +164,9 @@ export const compareManifestEntries = (lhs: BillManifestEntry, rhs: BillManifest
 };
 
 /**
- * The bill facts (UX-29, UX-38, UX-39l) as CreateBillsManifest writes them: the flag only as true, the days only as
- * real calendar days, the short titles only when there is one, so a malformed attribute is left out rather than served
- * against the contract.
+ * The bill facts (UX-29, UX-38, UX-39l, STAGE-VIEW) as CreateBillsManifest writes them: the flag only as true, the days
+ * only as real calendar days, the short titles only when there is one, the stage only as one of the contract's, so a
+ * malformed attribute is left out rather than served against the contract.
  */
 const toManifestFacts = (item: ManifestItem): Partial<BillManifestEntry> => {
   const introducedDate = toCalendarDay(item.introducedDate);
@@ -170,6 +181,7 @@ const toManifestFacts = (item: ManifestItem): Partial<BillManifestEntry> => {
     ...(passedSenateOn ? { passedSenateOn } : {}),
     ...(latestAction ? { latestAction } : {}),
     ...(shortTitles.length > 0 ? { shortTitles } : {}),
+    ...toStageFacts(item),
   };
 };
 

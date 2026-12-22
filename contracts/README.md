@@ -234,7 +234,7 @@ and `cursor`) it serves only the member's votes on those bills. New and additive
   `CongressMemberRecordVote`, `CongressMemberRecordBill` and `CongressMemberRecordCongressCount` in Swift (`position` and
   `chamber` are `String`).
 
-## Bill facts on manifest rows (UX-29, UX-38, UX-39l)
+## Bill facts on manifest rows (UX-29, UX-38, UX-39l, STAGE-VIEW)
 
 Facts the apps rank and label a bill by before they open it, on `BillsManifest.bills[]`, optional and additive;
 clients that predate them ignore them. Which answers carry them (a project decision, 2026-11-26):
@@ -274,8 +274,12 @@ introduced day it has.
   news" matches headlines with), so a client can find a bill by the name news coverage uses. `title` stays Billboard's
   headline. Two titles of 120 characters add about 265 bytes to a row's JSON; over 498 saved raw bills the
   field added 50 bytes a row on average and 173 at most (70% of the bills had a short title).
-- `check-contracts.mjs` accepts an item without any of them and a `latestAction` without `text`, and rejects an
-  `isCommemorative` other than `true`, a day that is not a calendar day (`2026-02-30`, `2026-3-5`, a timestamp, `""`),
+- `stage` (an enum, `BillStageV1`), `stageOn` and `lastFloorOn` (`format: date`): how far the bill got, the day it got
+  there, and the last day a chamber took it up (`services/src/shared/billStages.ts` `billStageFacts`; below). The three
+  add about 46 bytes to a row's JSON and 79 at most (estimated on the list of 2026-12-19, 20,627 rows): 0.9 MB on the
+  snapshot before compression and 0.1 MB after.
+- `check-contracts.mjs` accepts an item without any of them, a `latestAction` without `text` and a `stage` without its
+  day, and rejects a `stage` that is not one of the table's, an `isCommemorative` other than `true`, a day that is not a calendar day (`2026-02-30`, `2026-3-5`, a timestamp, `""`),
   a `latestAction` without `actionDate`, with empty `text` or an undeclared field, and `shortTitles` that is empty, has
   three titles, an empty one or one over 120 characters (`ROW_FACTS_*`). The fixture's
   H.R. 2207 and H.Res. 826 carry them, so `check:swift` decodes them.
