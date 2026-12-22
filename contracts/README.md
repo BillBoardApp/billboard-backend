@@ -296,6 +296,9 @@ a stage belongs to, in what order the groups are shown and with which words. A m
   `title` and `meaning` as readers see them. The same group can have other words in each.
 - `passed_both_differ` (both chambers passed the bill in different forms) waits for a vote while its Congress sits, and
   belongs to the bills that ended without passing after it: neither form passed both chambers.
+- The rule gives each bill the first stage that fits, from the row's own status, veto flag and passage days, then from
+  the actions (`services/src/shared/billStages.ts`). `npm run count:bill-stages` in `services/` counts the stored bills
+  per stage and group without writing.
 - `check-contracts.mjs` fails a table that misses a stage or has one twice, names a group its list does not have, or
   lists one that no stage uses, and tries a broken copy of each kind. `check:swift` compares the generated Swift
   constant with the file.
