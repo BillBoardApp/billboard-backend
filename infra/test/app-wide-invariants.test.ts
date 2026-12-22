@@ -10,6 +10,7 @@
  *   synthesized stack. The MONITORED_* lists name their targets by string, so a missing or renamed
  *   resource leaves an alarm that can never fire (four manifest-queue alarms were blind in production
  *   until the manifest queues got fixed names).
+ * - CAP-16: no stack reaches 495 of the 500 resources CloudFormation allows in one.
  * - The account-integrity switches (integration plan section 6): every one reaches the deployed app as
  *   abuse-limits.ts sets it (that file's test pins the positions), across UserAPIServiceStack and
  *   CongressIntegrationServiceStack.
@@ -167,6 +168,50 @@ describe('dead-letter queues (infra review item 4, REL-38)', () => {
     expect(CONGRESS_MEMBERS_SUMMARIZER_QUEUE_MAX_RECEIVE_COUNT).toBeGreaterThanOrEqual(
       CONGRESS_MEMBERS_SUMMARIZER_QUEUE_BATCH_SIZE,
     );
+  });
+});
+
+describe('every stack keeps room under the CloudFormation resource limit (CAP-16)', () => {
+  // CloudFormation refuses a stack with more than 500 resources, and CDK's own check fails only then. This one stops
+  // the build first, with a few left for an urgent fix.
+  const CLOUDFORMATION_MAXIMUM = 500;
+  const FAILS_AT = 495;
+
+  /** The resources CloudFormation gets: the CDK CLI adds CDKMetadata to every stack, and a synth in a test does not. */
+  const resourceCount = (template: Json): number =>
+    Object.keys({ ...template.Resources, CDKMetadata: {} }).length;
+
+  /** One line for each stack that has reached the limit, so a failure names the stack and says what to do. */
+  const stacksOutOfRoom = (list: ReadonlyArray<Pick<SynthesizedAppStack, 'name' | 'template'>>): string[] =>
+    list
+      .map(({ name, template }) => ({ name, count: resourceCount(template) }))
+      .filter(({ count }) => count >= FAILS_AT)
+      .map(
+        ({ name, count }) =>
+          `${name} has ${count} of the ${CLOUDFORMATION_MAXIMUM} resources CloudFormation allows in one stack. ` +
+          'Move resources to another stack or split it before adding more.',
+      );
+
+  test('the check fails a stack at 495 resources, not at 494, counting the one the CLI adds', () => {
+    const stackOf = (name: string, count: number) => ({
+      name,
+      template: {
+        Resources: Object.fromEntries(Array.from({ length: count - 1 }, (_, index) => [`Topic${index}`, {}])),
+      },
+    });
+    const synthesizedByTheCli = stackOf('CliStack', 494);
+    synthesizedByTheCli.template.Resources.CDKMetadata = {};
+    expect(stacksOutOfRoom([synthesizedByTheCli])).toEqual([]);
+    expect(stacksOutOfRoom([stackOf('RoomyStack', 494), { name: 'EmptyStack', template: {} }])).toEqual([]);
+    expect(stacksOutOfRoom([stackOf('RoomyStack', 494), stackOf('FullStack', 495)])).toEqual([
+      'FullStack has 495 of the 500 resources CloudFormation allows in one stack. ' +
+        'Move resources to another stack or split it before adding more.',
+    ]);
+  });
+
+  test('no stack of the app has reached it', () => {
+    expect(stacks.length).toBeGreaterThan(0);
+    expect(stacksOutOfRoom(stacks)).toEqual([]);
   });
 });
 

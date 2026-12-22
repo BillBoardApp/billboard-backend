@@ -65,7 +65,9 @@ pull request, with the test that pins it, plus a deploy.
 ## Stacks
 
 In creation order (`bin/billboard-infra.ts`). Every Lambda has a `prod` alias, an error alarm and a CodeDeploy
-deployment group in its stack.
+deployment group in its stack. CloudFormation allows 500 resources in one stack: `npm test` fails when a stack reaches
+495, so move resources to another stack or split it first. A new function adds about 13 to 15, and
+`UserAPIServiceStack` is the nearest to the limit.
 
 | Stack | What it holds |
 |---|---|
