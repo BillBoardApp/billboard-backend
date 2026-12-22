@@ -1952,6 +1952,20 @@ describe("UserAPIServiceStack, account integrity", () => {
     });
   });
 
+  describe("UX-49: SetFeedback follows the bill of a stored vote", () => {
+    test("may put and delete one UserPreferences row by key, reads none, and is told the table and its keys", () => {
+      expect(storeActions(statementsOf("SetFeedback"))["table/UserPreferences"]).toEqual([
+        "dynamodb:DeleteItem",
+        "dynamodb:PutItem",
+      ]);
+      expect(environmentOf("SetFeedback")).toEqual(expect.objectContaining({
+        PREFERENCES_TABLE_NAME: "UserPreferences",
+        PREFERENCES_PARTITION_KEY: "userId",
+        PREFERENCES_SORT_KEY: "preference",
+      }));
+    });
+  });
+
   describe("INT-06: SetFeedback", () => {
     test("runs the daily cap in VOTE_DAILY_CAP_MODE and may UpdateItem UserPII for the counter, nothing else written there", () => {
       expect(environmentOf("SetFeedback")).toEqual(expect.objectContaining({ VOTE_DAILY_CAP_MODE }));
@@ -1964,6 +1978,7 @@ describe("UserAPIServiceStack, account integrity", () => {
         "table/UserFeedback",
         "table/UserFeedback/index/*",
         "table/UserPII",
+        "table/UserPreferences",
       ]);
     });
   });

@@ -22,6 +22,7 @@ import type {
   GetItemCommandInput,
   PutItemCommandInput,
   UpdateItemCommandInput,
+  DeleteItemCommandInput,
   TransactWriteItemsCommandInput,
   Put,
   Delete,
@@ -55,6 +56,7 @@ const FEEDBACK_TABLE = "test-table";
 const PII_TABLE = "pii-table";
 const MANIFEST_TABLE = "manifest-table";
 const ATTEST_TABLE = "app-attest-table";
+const PREFERENCES_TABLE = "preferences-table";
 const NOW = new Date("2026-10-08T15:30:00.000Z");
 const TODAY = "2026-10-08";
 /** Accounts one install's key may vote for (APP_ATTEST_MAX_ACCOUNTS_PER_KEY is unset, so the default). */
@@ -70,6 +72,9 @@ const BASE_ENV: EnvOverrides = {
   MANIFEST_PRIMARY_KEY: undefined,
   MANIFEST_SORT_KEY: undefined,
   MANIFEST_GUID_LOOKUP_PK: undefined,
+  PREFERENCES_TABLE_NAME: undefined,
+  PREFERENCES_PARTITION_KEY: undefined,
+  PREFERENCES_SORT_KEY: undefined,
   VOTE_DAILY_CAP_MODE: undefined,
   VERIFIED_VOTE_WEIGHT: undefined,
   SELF_ATTESTED_VOTE_WEIGHT: undefined,
@@ -89,13 +94,14 @@ const MANIFEST_ENV: EnvOverrides = {
   MANIFEST_GUID_LOOKUP_PK: "BILL_GUID",
 };
 
-// ─── In-memory DynamoDB: GetItem, PutItem and UpdateItem (the SET forms the handlers send) ───────
+// ─── In-memory DynamoDB: GetItem, PutItem, DeleteItem and UpdateItem (the SET forms the handlers send) ───
 
 /** The input of the commands the fake DynamoDB answers, in its own field names. */
 type DynamoInput = Partial<
   GetItemCommandInput &
     PutItemCommandInput &
     UpdateItemCommandInput &
+    DeleteItemCommandInput &
     BatchGetItemCommandInput &
     TransactWriteItemsCommandInput
 >;
@@ -175,10 +181,14 @@ const route = async (command: FakeCommand, options?: { abortSignal?: AbortSignal
   }
   if (op === "PutItemCommand") {
     const key = Object.fromEntries(
-      Object.entries(input.Item!).filter(([name]) => name === "user_id" || name === "bill_id"),
+      Object.entries(input.Item!).filter(([name]) => ["user_id", "bill_id", "preference"].includes(name)),
     ) as Item;
     if (!evaluateCondition(rows.get(keyOf(key)), input)) throw conditionalCheckFailed();
     rows.set(keyOf(key), { ...input.Item });
+    return {};
+  }
+  if (op === "DeleteItemCommand") {
+    rows.delete(keyOf(input.Key!));
     return {};
   }
   if (op === "BatchGetItemCommand") {
@@ -1850,5 +1860,206 @@ describe("UX-31: a vote keeps the time of the first vote on its bill", () => {
     // F2: the 500 is returned, not thrown, so only this metric (and its alarm) shows it.
     const metric = logLines(logSpy).find((line) => line.EarlierVoteReadFailed === 1);
     expect(metric?._aws?.CloudWatchMetrics?.[0]?.Namespace).toBe("BillBoard/BillStats");
+  });
+});
+
+describe("UX-49: a stored vote follows its bill", () => {
+  const BILL = "BILLS-119hr4410";
+  const FOLLOW_ENV: EnvOverrides = {
+    ...MANIFEST_ENV,
+    PREFERENCES_TABLE_NAME: PREFERENCES_TABLE,
+    PREFERENCES_PARTITION_KEY: "user_id",
+    PREFERENCES_SORT_KEY: "preference",
+  };
+  const R2_HEADERS = { "X-Billboard-App-Version": "1.3" };
+  const voteFrom = (body: Record<string, unknown>, headers?: Record<string, string>) =>
+    handler({
+      requestContext: { authorizer: { jwt: { claims: { sub: "user-1" } } } },
+      ...(headers ? { headers } : {}),
+      body: JSON.stringify(body),
+    });
+  const followRows = () => [...table(PREFERENCES_TABLE).values()];
+  const BILL_ROW: Item = { user_id: { S: "user-1" }, preference: { S: BILL }, type: { S: "Bill" } };
+  const seedFollow = (type: string) =>
+    putRow(PREFERENCES_TABLE, { ...BILL_ROW, type: { S: type } }, ["user_id", "preference"]);
+  const seedVote = (attributes: Item) =>
+    putRow(FEEDBACK_TABLE, { user_id: { S: "user-1" }, bill_id: { S: BILL }, ...attributes }, ["user_id", "bill_id"]);
+  const preferenceCalls = () => calls().filter((call) => call.endsWith(` ${PREFERENCES_TABLE}`));
+
+  beforeEach(() => {
+    load(FOLLOW_ENV);
+    seedPii("user-1", ADULT);
+    seedManifestBill(BILL, { billStatus: { S: "New" } });
+  });
+
+  it.each([
+    ["a Yea from 1.1", "Yea", undefined],
+    ["an Abstain from 1.1 on an open bill", "Abstain", undefined],
+    ["a Nay from 1.2", "Nay", { "X-Billboard-App-Version": "1.2" }],
+    ["an Abstain from 1.3", "Abstain", R2_HEADERS],
+  ])(
+    "writes the Bill row the apps send, once %s is stored, without how the person voted",
+    async (_l, feedback, headers) => {
+      const result = await voteFrom({ billId: BILL, feedback, reasons: ["healthcare"] }, headers);
+
+      expect(result.statusCode).toBe(200);
+      // Bill, not Watch: the Weekly Brief says "You're watching this" for a Watch row only.
+      expect(followRows()).toEqual([BILL_ROW]);
+      expect(calls().indexOf(`PutItemCommand ${FEEDBACK_TABLE}`)).toBeLessThan(
+        calls().indexOf(`PutItemCommand ${PREFERENCES_TABLE}`),
+      );
+    },
+  );
+
+  it("follows the plain guid when the vote names a legacy id", async () => {
+    await voteFrom({ billId: `${BILL}rh`, feedback: "Yea" }, R2_HEADERS);
+
+    expect(followRows()).toEqual([BILL_ROW]);
+  });
+
+  it("never replaces the bill's Watch row", async () => {
+    seedFollow("Watch");
+
+    expect((await voteFrom({ billId: BILL, feedback: "Yea" }, R2_HEADERS)).statusCode).toBe(200);
+
+    expect(followRows()).toEqual([{ ...BILL_ROW, type: { S: "Watch" } }]);
+  });
+
+  it("follows nothing for a 1.0 or 1.1 dismissal, and follows with the first vote after it", async () => {
+    seedManifestBill(BILL, { billStatus: { S: "Passed" } });
+
+    expect((await voteFrom({ billId: BILL, feedback: "Abstain" })).statusCode).toBe(200);
+    expect(voteRow("user-1", BILL)).toMatchObject({ legacyDismiss: { BOOL: true } });
+    expect(preferenceCalls()).toEqual([]);
+
+    await voteFrom({ billId: BILL, feedback: "Yea" });
+    expect(followRows()).toEqual([BILL_ROW]);
+  });
+
+  // An earlier vote followed the bill, so a missing row is one the person removed. The app sends new reasons as the
+  // same vote again and sends no Bill row with them.
+  it.each<[string, Item]>([
+    ["a vote", { feedback: { S: "Yea" }, votedAt: { S: "2026-10-01T10:00:00.000Z" } }],
+    ["a vote from before votes were timed", { feedback: { S: "Yea" } }],
+    [
+      "a dismissal over an earlier vote",
+      {
+        feedback: { S: "Abstain" },
+        votedAt: { S: "2026-10-02T10:00:00.000Z" },
+        firstVotedAt: { S: "2026-10-01T10:00:00.000Z" },
+        legacyDismiss: { BOOL: true },
+      },
+    ],
+  ])("does not follow a bill again when the new vote replaces %s", async (_label, earlier) => {
+    seedVote(earlier);
+
+    expect((await voteFrom({ billId: BILL, feedback: "Yea", reasons: ["education"] }, R2_HEADERS)).statusCode).toBe(
+      200,
+    );
+
+    expect(voteRow("user-1", BILL)?.reasons).toEqual({ SS: ["education"] });
+    expect(preferenceCalls()).toEqual([]);
+  });
+
+  it("keeps the vote and answers 200 when the follow row cannot be written", async () => {
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    beforeCommand = (_op, input) => {
+      if (input.TableName === PREFERENCES_TABLE) {
+        throw Object.assign(new Error("throttled"), { name: "ProvisionedThroughputExceededException" });
+      }
+    };
+
+    const result = await voteFrom({ billId: BILL, feedback: "Yea" }, R2_HEADERS);
+
+    expect(result.statusCode).toBe(200);
+    expect(JSON.parse(result.body)).toEqual({ message: "Feedback submitted" });
+    expect(voteRow("user-1", BILL)?.feedback).toEqual({ S: "Yea" });
+    expect(followRows()).toEqual([]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("user-1");
+  });
+
+  it("answers after 1,500 ms when the follow write hangs", async () => {
+    send.mockImplementation((command, ...rest) =>
+      command.input.TableName === PREFERENCES_TABLE ? new Promise(() => undefined) : route(command, ...rest),
+    );
+
+    const pending = voteFrom({ billId: BILL, feedback: "Yea" }, R2_HEADERS);
+    await jest.advanceTimersByTimeAsync(1_500);
+
+    expect((await pending).statusCode).toBe(200);
+    expect(voteRow("user-1", BILL)?.feedback).toEqual({ S: "Yea" });
+  });
+
+  describe("a vote during an account deletion", () => {
+    const startDeletion = (status = "in_progress") => seedPii("user-1", { ...ADULT, deletionStatus: { S: status } });
+
+    it.each(["in_progress", "completed"])(
+      "a deletion already %s refuses the vote, and nothing is followed",
+      async (status) => {
+        startDeletion(status);
+
+        expect((await voteFrom({ billId: BILL, feedback: "Yea" }, R2_HEADERS)).statusCode).toBe(403);
+        expect(preferenceCalls()).toEqual([]);
+      },
+    );
+
+    it.each(["in_progress", "completed"])(
+      "takes its row back when the deletion is %s by the time it is written",
+      async (status) => {
+        beforeCommand = (op, input) => {
+          // The deletion starts after the vote's own checks and has already emptied the user's preferences.
+          if (op === "PutItemCommand" && input.TableName === PREFERENCES_TABLE) startDeletion(status);
+        };
+
+        expect((await voteFrom({ billId: BILL, feedback: "Yea" }, R2_HEADERS)).statusCode).toBe(200);
+
+        expect(preferenceCalls()).toEqual([
+          `PutItemCommand ${PREFERENCES_TABLE}`,
+          `DeleteItemCommand ${PREFERENCES_TABLE}`,
+        ]);
+        expect(followRows()).toEqual([]);
+      },
+    );
+
+    // Most people whose state cannot be read are not leaving, so the row stays and the vote succeeds.
+    it("keeps the row when the deletion state cannot be read after the write", async () => {
+      const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+      beforeCommand = (op, input) => {
+        if (op === "GetItemCommand" && input.TableName === PII_TABLE && followRows().length > 0) {
+          throw new Error("throttled");
+        }
+      };
+
+      expect((await voteFrom({ billId: BILL, feedback: "Yea" }, R2_HEADERS)).statusCode).toBe(200);
+
+      expect(preferenceCalls()).toEqual([`PutItemCommand ${PREFERENCES_TABLE}`]);
+      expect(followRows()).toEqual([BILL_ROW]);
+      expect(warn).toHaveBeenCalledTimes(1);
+    });
+
+    // A deletion claimed after this read finds the row: it was written before the read, and the deletion lists the
+    // rows after its claim, strongly consistent too.
+    it("reads the deletion state after the write, strongly consistent", async () => {
+      await voteFrom({ billId: BILL, feedback: "Yea" }, R2_HEADERS);
+
+      expect(calls().slice(-2)).toEqual([`PutItemCommand ${PREFERENCES_TABLE}`, `GetItemCommand ${PII_TABLE}`]);
+      expect(send.mock.calls.at(-1)![0].input.ConsistentRead).toBe(true);
+    });
+  });
+
+  it("a vote over the daily limit is not stored and follows nothing", async () => {
+    load({ ...FOLLOW_ENV, VOTE_DAILY_CAP_MODE: "enforce" });
+    seedCount("user-1", VOTE_DAILY_LIMIT);
+
+    expect((await voteFrom({ billId: BILL, feedback: "Yea" }, R2_HEADERS)).statusCode).toBe(429);
+    expect(preferenceCalls()).toEqual([]);
+  });
+
+  it("without PREFERENCES_TABLE_NAME the vote is stored as before", async () => {
+    load({ ...FOLLOW_ENV, PREFERENCES_TABLE_NAME: undefined });
+
+    expect((await voteFrom({ billId: BILL, feedback: "Yea" }, R2_HEADERS)).statusCode).toBe(200);
+    expect(calls().at(-1)).toBe(`PutItemCommand ${FEEDBACK_TABLE}`);
   });
 });

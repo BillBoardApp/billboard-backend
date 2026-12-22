@@ -108,6 +108,13 @@ export const firstVotedAtFor = (
 };
 
 /**
+ * Whether the row a vote write replaces shows that the user voted on the bill before: a vote, or a 1.0 or 1.1 dismissal
+ * written over one (it keeps the first-vote time).
+ */
+export const holdsEarlierVote = (prior: FirstVoteRow | undefined): boolean =>
+  firstVotedAtFor(prior, "", false) !== undefined;
+
+/**
  * When the user first voted on the bill, as stored (FIRST_VOTED_AT_ATTRIBUTE), or the row's votedAt when it has none
  * (a row written before UX-31). Null for a vote with no time at all.
  */
