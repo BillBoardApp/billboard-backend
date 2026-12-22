@@ -10,7 +10,7 @@ import { BILL_STATUS_VALUES_V1 } from "../../contracts";
 import { isRoutineFollowUpText } from "../../shared/billActions";
 import { parseBillGuid, type ParsedBillGuid } from "../../shared/billCompanions";
 import { officialBillNumber } from "../../shared/billNumbers";
-import { billOutcomeTextForAction, deriveBillVetoedFromActions } from "../../shared/billOutcomes";
+import { billOutcomeTextForAction, chamberPassageDates, deriveBillVetoedFromActions } from "../../shared/billOutcomes";
 import { addDays, daysBetween, easternDayKey } from "../../shared/civicDays";
 import { companionStatusLead } from "../../shared/companionStatusLead";
 import { usableOfficialVotes } from "../../shared/congressVotes";
@@ -22,9 +22,9 @@ import { normalizeInlineText, pushActionPhrase } from "../../shared/pushText";
  *
  * - A row is one bill: a companion group (APPF-23) is one bill, shown by the member the Bills card's status shows
  *   (shared/companionStatusLead.ts: a law, then a veto, then a passage, before a later move), so the row's number,
- *   title, billStatus and vetoed are that member's and match the card. Its vote is the primary's when the caller voted
- *   on both members, and it is watched when either member is. Its id is keyed on the group's primary (the guid the
- *   app keys the group's card on), not on the member shown, so the id changes only with a newer action.
+ *   title, billStatus, vetoed and passage days are that member's and match the card. Its vote is the primary's when the
+ *   caller voted on both members, and it is watched when either member is. Its id is keyed on the group's primary (the
+ *   guid the app keys the group's card on), not on the member shown, so the id changes only with a newer action.
  * - Its action is the bill's latest one dated in the window, from either member of a group, worded as a push words it
  *   (pushActionPhrase): the bill's own outcome ("Passed the House", "Became law"), or Congress's text without record
  *   references. A routine follow-up ("Motion to reconsider laid on the table", billActions.ts) counts only when the
@@ -302,6 +302,9 @@ const rowForGroup = (
       )
     : undefined;
 
+  // From the actions and by the rule the bill's manifest row has them (createBillsManifest), whatever the window.
+  const passages = chamberPassageDates(actionsOf(lead.document));
+
   return {
     id: recentActionId(groupKey, action),
     billGuid: parsed.plainGuid,
@@ -312,6 +315,8 @@ const rowForGroup = (
     title,
     ...(lead.status ? { billStatus: lead.status } : {}),
     ...(lead.vetoed ? { vetoed: true as const } : {}),
+    ...(passages.house ? { passedHouseOn: passages.house } : {}),
+    ...(passages.senate ? { passedSenateOn: passages.senate } : {}),
     action,
     ...(vote ? { yourVote: vote.feedback } : {}),
     ...(votedOn ? { votedOn } : {}),

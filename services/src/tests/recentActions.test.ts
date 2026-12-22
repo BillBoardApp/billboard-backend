@@ -316,6 +316,7 @@ describe("buildRecentActionItems", () => {
         officialNumber: "H.R. 77",
         title: "Rural Broadband Access Act",
         billStatus: "Passed",
+        passedHouseOn: "2026-11-19",
         action: {
           date: "2026-11-19",
           text: "Passed the House",
@@ -660,6 +661,63 @@ describe("buildRecentActionItems", () => {
     });
   });
 
+  describe("the days the bill passed each chamber (UX-38, as its manifest row has them)", () => {
+    const passedHouse = (actionDate: string) => ({
+      actionCode: "8000",
+      actionDate,
+      text: "Passed House.",
+      type: "Floor",
+    });
+    const passedSenate = (actionDate: string) => ({
+      actionCode: "17000",
+      actionDate,
+      text: "Passed Senate.",
+      type: "Floor",
+    });
+    const rowFor = (actions: unknown[], billStatus: string) =>
+      build({
+        groups: [[HR77]],
+        bills: new Map([[HR77, bill(HR77, "House bill", actions, { billStatus })]]),
+        watched: new Set([HR77]),
+      })[0];
+
+    it("gives each chamber's day, also one from before the window", () => {
+      const row = rowFor([reported("2026-11-19"), passedHouse("2026-03-04")], "Passed");
+      expect(row).toMatchObject({ billStatus: "Passed", passedHouseOn: "2026-03-04" });
+      expect(row).not.toHaveProperty("passedSenateOn");
+
+      expect(rowFor([passedSenate("2026-11-19"), passedHouse("2026-03-04")], "Passed")).toMatchObject({
+        passedHouseOn: "2026-03-04",
+        passedSenateOn: "2026-11-19",
+      });
+    });
+
+    it("gives none for a bill no chamber passed, or whose passage has no calendar day", () => {
+      for (const actions of [[], [passedHouse("March 4, 2026")]]) {
+        const row = rowFor([reported("2026-11-19"), ...actions], "New");
+        expect(row).not.toHaveProperty("passedHouseOn");
+        expect(row).not.toHaveProperty("passedSenateOn");
+      }
+    });
+
+    it("gives a companion group the days of the member the row shows, never its twin's", () => {
+      const [item] = build({
+        groups: [[HR77, S50]],
+        bills: new Map([
+          [HR77, bill(HR77, "House bill", [passedHouse("2026-11-10")], { billStatus: "Passed" })],
+          [S50, bill(S50, "Senate twin", [passedSenate("2026-11-18")], { billStatus: "Passed" })],
+        ]),
+        movedAt: new Map([
+          [HR77, "2026-11-20T18:00:00.000Z"],
+          [S50, "2026-11-18T18:00:00.000Z"],
+        ]),
+        watched: new Set([HR77]),
+      });
+      expect(item).toMatchObject({ billGuid: HR77, passedHouseOn: "2026-11-10", action: { billGuid: S50 } });
+      expect(item).not.toHaveProperty("passedSenateOn");
+    });
+  });
+
   it("sorts newest first, then by title, and keeps 50", () => {
     const guids = Array.from({ length: 55 }, (_, index) => `BILLS-119hr${1000 + index}`);
     const items = build({
@@ -730,6 +788,8 @@ describe("buildRecentActionItems", () => {
       "title",
       "billStatus",
       "vetoed",
+      "passedHouseOn",
+      "passedSenateOn",
       "action",
       "yourVote",
       "votedOn",
