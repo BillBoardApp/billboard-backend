@@ -27,13 +27,13 @@ import { isSyntheticEvent } from "../../shared/syntheticEvent";
 // disabled), read at most every 60 s. If that read fails the field is left out, which tells the app
 // to keep the list it has. The snapshot pointer is unchanged; the snapshot carries its own list.
 //
-// The bill facts (isCommemorative, introducedDate, passedHouseOn, passedSenateOn, latestAction;
-// UX-29, UX-38) are added to an inline answer only for a request with facts=1, which apps from 1.3
-// send. Any other request, including every one from 1.1 and 1.2, gets the answer it got before the
-// facts, byte for byte: with them, a windowed answer wider than about 13 weeks would pass Lambda's
-// 6 MiB response limit (a project decision, 2026-11-26). The snapshot always carries them (it is read
-// from S3, with no such limit), so a client that wants wider windows with the facts filters the
-// snapshot instead.
+// The bill facts (isCommemorative, introducedDate, passedHouseOn, passedSenateOn, latestAction,
+// shortTitles; UX-29, UX-38, UX-39l) are added to an inline answer only for a request with facts=1,
+// which apps from 1.3 send. Any other request, including every one from 1.1 and 1.2, gets the answer
+// it got before the facts, byte for byte: with them, a windowed answer wider than about 13 weeks
+// would pass Lambda's 6 MiB response limit (a project decision, 2026-11-26). The snapshot always
+// carries them (it is read from S3, with no such limit), so a client that wants wider windows with
+// the facts filters the snapshot instead.
 
 export const METRIC_NAMESPACE = "BillBoard/BillsManifest";
 export const DEFAULT_SNAPSHOT_KEY = "bills/manifest-v1.json";

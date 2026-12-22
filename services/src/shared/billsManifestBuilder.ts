@@ -26,11 +26,11 @@ import { logger } from "./logger";
  * signed-in user (and, as the S3 snapshot, to anyone holding a pointer). The manifest row keeps its
  * voteCount attribute (BillStatsAggregator writes it); this builder no longer reads it.
  *
- * The bill facts (isCommemorative, introducedDate, passedHouseOn, passedSenateOn, latestAction; UX-29, UX-38) are
- * added only when the caller asks for them (`withFacts`). PublishBillsManifest always asks, so the S3 snapshot carries
- * them; FetchBillsManifest asks only for a request with facts=1, so an answer to any other request is exactly what it
- * was before the facts: windowed answers must stay under Lambda's 6 MiB response limit for the apps that predate them
- * (a project decision, 2026-11-26).
+ * The bill facts (isCommemorative, introducedDate, passedHouseOn, passedSenateOn, latestAction, shortTitles; UX-29,
+ * UX-38, UX-39l) are added only when the caller asks for them (`withFacts`). PublishBillsManifest always asks, so the
+ * S3 snapshot carries them; FetchBillsManifest asks only for a request with facts=1, so an answer to any other request
+ * is exactly what it was before the facts: windowed answers must stay under Lambda's 6 MiB response limit for the apps
+ * that predate them (a project decision, 2026-11-26).
  *
  * One bill has one row, but the pre-remediation upsert (delete, put, re-point the lookup, not in a
  * transaction) left stale copies of some bills under older sort keys (CAP-13). The build keeps
@@ -153,20 +153,23 @@ export const compareManifestEntries = (lhs: BillManifestEntry, rhs: BillManifest
 };
 
 /**
- * The bill facts (UX-29, UX-38) as CreateBillsManifest writes them: the flag only as true, the days only as real
- * calendar days, so a malformed attribute is left out rather than served against the contract.
+ * The bill facts (UX-29, UX-38, UX-39l) as CreateBillsManifest writes them: the flag only as true, the days only as
+ * real calendar days, the short titles only when there is one, so a malformed attribute is left out rather than served
+ * against the contract.
  */
 const toManifestFacts = (item: ManifestItem): Partial<BillManifestEntry> => {
   const introducedDate = toCalendarDay(item.introducedDate);
   const passedHouseOn = toCalendarDay(item.passedHouseOn);
   const passedSenateOn = toCalendarDay(item.passedSenateOn);
   const latestAction = toLatestAction(item.latestAction);
+  const shortTitles = toStringList(item.shortTitles);
   return {
     ...(item.isCommemorative?.BOOL === true ? { isCommemorative: true as const } : {}),
     ...(introducedDate ? { introducedDate } : {}),
     ...(passedHouseOn ? { passedHouseOn } : {}),
     ...(passedSenateOn ? { passedSenateOn } : {}),
     ...(latestAction ? { latestAction } : {}),
+    ...(shortTitles.length > 0 ? { shortTitles } : {}),
   };
 };
 

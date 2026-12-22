@@ -334,12 +334,12 @@ export interface BillsManifestItemV1 {
    */
   isCommemorative?: true;
   /**
-   * YYYY-MM-DD: the day the bill was introduced. No processed bill carries congress.gov's introducedDate yet, so it is
-   * the earliest dated action the processed bill stores (billManifestFacts.ts billIntroducedDate); a processed bill
-   * that carries one gives that day. Absent when neither gives a date, and when the processed bill stores a full page
-   * of 250 actions (a fetch stores only the newest 250), whose earliest may be long after the introduction. Its absence
-   * never means the bill is new. Sent only in the snapshot and in inline answers to a request with facts=1 (UX-29,
-   * UX-38; a project decision, 2026-11-26).
+   * YYYY-MM-DD: the day the bill was introduced: congress.gov's introducedDate, from the raw bill. A row written before
+   * the server read it there, or whose raw bill could not be read, has the earliest dated action the processed bill
+   * stores instead (billManifestFacts.ts billIntroducedDate), or none when that bill stores a full page of 250 actions
+   * (a fetch stores only the newest 250), whose earliest may be long after the introduction. Its absence never means
+   * the bill is new. Sent only in the snapshot and in inline answers to a request with facts=1 (UX-29, UX-38; a project
+   * decision, 2026-11-26).
    */
   introducedDate?: string;
   /**
@@ -370,6 +370,15 @@ export interface BillsManifestItemV1 {
    * and in inline answers to a request with facts=1 (UX-29, UX-38; a project decision, 2026-11-26).
    */
   latestAction?: BillsManifestLatestActionV1;
+  /**
+   * Congress's short titles of the bill ('SAVE Act'), so a client can find it by them (UX-39l): congress.gov's short
+   * and popular titles for the whole bill, the latest version's first, at most 2, each at most 120 characters (a longer
+   * one is cut at a word and ends in an ellipsis), from the raw bill (billTitles.ts titlesFromRawBill). title stays
+   * Billboard's own headline. Absent when the bill has none, and on a row written before the server read them. Clients
+   * that predate it ignore it. Sent only in the snapshot and in inline answers to a request with facts=1 (a project
+   * decision, 2026-11-26).
+   */
+  shortTitles?: string[];
   civicProfile?: CivicProfileScoresV1;
 }
 

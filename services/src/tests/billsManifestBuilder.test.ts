@@ -596,16 +596,24 @@ describe("billsManifestBuilder", () => {
     expect(manifest.bills[0].vetoed).toBe(true);
   });
 
-  describe("the bill facts (UX-29, UX-38)", () => {
+  describe("the bill facts (UX-29, UX-38, UX-39l)", () => {
     const FACTS: Row = {
       isCommemorative: { BOOL: true },
       introducedDate: { S: "2026-02-10" },
       passedHouseOn: { S: "2026-02-03" },
       passedSenateOn: { S: "2026-02-19" },
       latestAction: { M: { actionDate: { S: "2026-03-04" }, text: { S: "Passed/agreed to in Senate." } } },
+      shortTitles: { L: [{ S: "SAVE Act" }, { S: "Safeguard American Voter Eligibility Act" }] },
     };
     const WITH_FACTS = { withFacts: true };
-    const FACT_FIELDS = ["isCommemorative", "introducedDate", "passedHouseOn", "passedSenateOn", "latestAction"];
+    const FACT_FIELDS = [
+      "isCommemorative",
+      "introducedDate",
+      "passedHouseOn",
+      "passedSenateOn",
+      "latestAction",
+      "shortTitles",
+    ];
 
     it("serves each as CreateBillsManifest writes it, after vetoed and before civicProfile, with withFacts", async () => {
       const row = manifestItem({
@@ -621,8 +629,9 @@ describe("billsManifestBuilder", () => {
         passedHouseOn: "2026-02-03",
         passedSenateOn: "2026-02-19",
         latestAction: { actionDate: "2026-03-04", text: "Passed/agreed to in Senate." },
+        shortTitles: ["SAVE Act", "Safeguard American Voter Eligibility Act"],
       });
-      expect(Object.keys(entry).slice(-8)).toEqual(["billStatus", "vetoed", ...FACT_FIELDS, "civicProfile"]);
+      expect(Object.keys(entry).slice(-9)).toEqual(["billStatus", "vetoed", ...FACT_FIELDS, "civicProfile"]);
 
       // Through the builder, as the snapshot and a facts=1 request build it.
       const manifest = await buildBillsManifest(sourceFor(MANIFEST_ENV, { Items: [row] }).source, WITH_FACTS);
@@ -636,8 +645,18 @@ describe("billsManifestBuilder", () => {
         ...FACTS,
         civicProfile: { M: { localVsFederal: { N: "0.5" } } },
       });
-      const { isCommemorative, introducedDate, passedHouseOn, passedSenateOn, latestAction, ...withoutFacts } = row;
-      expect([isCommemorative, introducedDate, passedHouseOn, passedSenateOn, latestAction]).not.toContain(undefined);
+      const {
+        isCommemorative,
+        introducedDate,
+        passedHouseOn,
+        passedSenateOn,
+        latestAction,
+        shortTitles,
+        ...withoutFacts
+      } = row;
+      expect([isCommemorative, introducedDate, passedHouseOn, passedSenateOn, latestAction, shortTitles]).not.toContain(
+        undefined,
+      );
       const before = toManifestEntry(withoutFacts)!;
 
       for (const entry of [
@@ -678,6 +697,14 @@ describe("billsManifestBuilder", () => {
         { L: [] },
       ] as AttributeValue[]) {
         expect(toManifestEntry(manifestItem({ latestAction: value }), WITH_FACTS)).toEqual(plain);
+      }
+      for (const value of [
+        { L: [] },
+        { L: [{ S: "" }, { N: "7" }] },
+        { S: "SAVE Act" },
+        { SS: ["SAVE Act"] },
+      ] as AttributeValue[]) {
+        expect(toManifestEntry(manifestItem({ shortTitles: value }), WITH_FACTS)).toEqual(plain);
       }
       // A stored timestamp keeps its day; an action without text keeps its date.
       expect(
@@ -733,6 +760,7 @@ describe("billsManifestBuilder", () => {
           ...(random() < 0.3 ? { passedHouseOn: { S: "2025-06-04" } } : {}),
           ...(random() < 0.2 ? { passedSenateOn: { S: "2025-07-15" } } : {}),
           latestAction: { M: { actionDate: { S: "2026-11-20" }, text: { S: `Action ${index} "quoted"` } } },
+          ...(random() < 0.7 ? { shortTitles: { L: [{ S: `Act ${index}` }] } } : {}),
         })),
       }));
       const { client: priorityClient } = fakeDdb(priorityPage);
