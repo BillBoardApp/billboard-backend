@@ -614,6 +614,17 @@ export interface CongressMemberRecordBillV1 {
   billStatus?: BillStatusV1;
   /** Only as true, when the bill's veto stands, as the bills manifest has it; absent otherwise. */
   vetoed?: true;
+  /**
+   * YYYY-MM-DD: the day the bill passed the House, as the bills manifest has it (passedHouseOn there says how it is
+   * read, and what one chamber's day alone means). Absent when no stored action records it, without a manifest row, and
+   * from a server that predates it. Clients that predate it ignore it (UX-38).
+   */
+  passedHouseOn?: string;
+  /**
+   * YYYY-MM-DD: the day the bill passed the Senate, as the bills manifest has it (passedSenateOn there). Absent as
+   * passedHouseOn is.
+   */
+  passedSenateOn?: string;
   /** The bill's date in the bills manifest (its latest news); absent without a manifest row. */
   updatedAt?: string;
 }
@@ -788,6 +799,17 @@ export interface RecentActionItemV1 {
    * billStatus keeps its value.
    */
   vetoed?: true;
+  /**
+   * YYYY-MM-DD: the day the bill the row shows passed the House, as its bills manifest row has it (passedHouseOn there
+   * says how it is read, and what one chamber's day alone means). Never a companion group's other member's. Absent when
+   * no stored action records it, and from a server that predates it. Clients that predate it ignore it (UX-38).
+   */
+  passedHouseOn?: string;
+  /**
+   * YYYY-MM-DD: the day the bill the row shows passed the Senate, as its bills manifest row has it (passedSenateOn
+   * there). Absent as passedHouseOn is.
+   */
+  passedSenateOn?: string;
   action: RecentActionV1;
   /**
    * The caller's own vote on the bill as the server stores it (on the group's primary when they voted on both members);

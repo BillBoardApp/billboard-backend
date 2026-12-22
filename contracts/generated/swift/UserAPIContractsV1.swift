@@ -452,6 +452,13 @@ nonisolated enum UserAPIContractsV1 {
         let billStatus: String?
         /// Only as true, when the bill's veto stands, as the bills manifest has it; absent otherwise.
         let vetoed: Bool?
+        /// YYYY-MM-DD: the day the bill passed the House, as the bills manifest has it (passedHouseOn there says how it
+        /// is read, and what one chamber's day alone means). Absent when no stored action records it, without a
+        /// manifest row, and from a server that predates it. Clients that predate it ignore it (UX-38).
+        let passedHouseOn: String?
+        /// YYYY-MM-DD: the day the bill passed the Senate, as the bills manifest has it (passedSenateOn there). Absent
+        /// as passedHouseOn is.
+        let passedSenateOn: String?
         /// The bill's date in the bills manifest (its latest news); absent without a manifest row.
         let updatedAt: String?
     }
@@ -711,6 +718,14 @@ nonisolated enum UserAPIContractsV1 {
         /// Only as true, when the bill's veto stands (billOutcomes.ts deriveBillVetoedFromActions); absent otherwise.
         /// billStatus keeps its value.
         let vetoed: Bool?
+        /// YYYY-MM-DD: the day the bill the row shows passed the House, as its bills manifest row has it (passedHouseOn
+        /// there says how it is read, and what one chamber's day alone means). Never a companion group's other
+        /// member's. Absent when no stored action records it, and from a server that predates it. Clients that predate
+        /// it ignore it (UX-38).
+        let passedHouseOn: String?
+        /// YYYY-MM-DD: the day the bill the row shows passed the Senate, as its bills manifest row has it
+        /// (passedSenateOn there). Absent as passedHouseOn is.
+        let passedSenateOn: String?
         let action: RecentAction
         /// The caller's own vote on the bill as the server stores it (on the group's primary when they voted on both
         /// members); absent when they only watch it. Never anyone else's.

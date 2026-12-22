@@ -52,7 +52,8 @@
       "billType": "hr",
       "billNumber": "12",
       "title": "Extends a school meals program",
-      "billStatus": "New",
+      "billStatus": "Passed",
+      "passedHouseOn": "2027-01-08",
       "updatedAt": "2027-01-09T15:00:00.000Z"
     },
     {
@@ -63,6 +64,8 @@
       "title": "Funds grants for rural broadband",
       "billStatus": "Passed",
       "vetoed": true,
+      "passedHouseOn": "2026-03-04",
+      "passedSenateOn": "2026-03-06",
       "updatedAt": "2026-03-10T12:00:00.000Z"
     },
     {
