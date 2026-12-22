@@ -20,6 +20,7 @@ import {
   resolveCurrentSenateSeat,
   type SenateSeat,
 } from "../../shared/senateTerms";
+import { plainPhotoAttribution } from "./photoAttribution";
 
 const BUCKET_NAME = process.env.BUCKET_NAME!;
 
@@ -90,6 +91,8 @@ export const summarizeCongressMemberPayload = (
   const sponsoredLegislationCount = toFiniteNumberOrNull(member.sponsoredLegislation?.count) ?? 0;
 
   const depictionImageUrl = toTrimmedStringOrNull(member.depiction?.imageUrl);
+  // The photo's credit, only with a photo to credit.
+  const photoAttribution = depictionImageUrl ? plainPhotoAttribution(member.depiction?.attribution) : null;
   const directOrderName = toTrimmedStringOrNull(member.directOrderName);
   const firstName = toTrimmedStringOrNull(member.firstName) ?? toTrimmedStringOrNull(member.firstname);
   const lastName = toTrimmedStringOrNull(member.lastName) ?? toTrimmedStringOrNull(member.lastname);
@@ -131,6 +134,7 @@ export const summarizeCongressMemberPayload = (
     cosponsoredLegislationCount,
     sponsoredLegislationCount,
     depictionImageUrl,
+    ...(photoAttribution ? { photoAttribution } : {}),
     directOrderName,
     firstName,
     lastName,
