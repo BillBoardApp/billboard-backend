@@ -348,7 +348,7 @@ describe("predictReplay", () => {
       predictReplay(row(vetoed, { updatedAt: String(earlier.storedAt), reflects: earlier }), stored(vetoed), NOW),
     ).toEqual({
       outcome: "kept",
-      why: "no news against the d2 basis",
+      why: "no news against the d3 basis",
     });
     const hashOnly = row(vetoed, { updatedAt: String(earlier.storedAt), reflects: earlier });
     delete hashOnly.dateBasis;
@@ -370,7 +370,7 @@ describe("predictReplay", () => {
       stored(vetoed),
       NOW,
     );
-    expect(news).toEqual({ outcome: "may move", why: "news against the d2 basis: status, newerAction" });
+    expect(news).toEqual({ outcome: "may move", why: "news against the d3 basis: status, newerAction" });
 
     const legacy = predictReplay(
       row(vetoed, { updatedAt: "2026-01-09T05:00:00.000Z", legacy: true }),
@@ -387,10 +387,15 @@ describe("predictReplay", () => {
       why: "a new text version only; the raw copies decide",
     });
 
-    // A d1 basis that cannot tell a citation edit from another action on the latest day.
-    const d1 = row(vetoed, { updatedAt: "2026-01-09T05:00:00.000Z" });
-    d1.dateBasis = { S: "d1|Failed|2026-01-08|0000abcd|" };
-    expect(predictReplay(d1, stored(vetoed), NOW).outcome).toBe("may move");
+    // An older basis that cannot tell a citation or printed-hearing note edit from another action on the latest day.
+    for (const version of ["d1", "d2"]) {
+      const older = row(vetoed, { updatedAt: "2026-01-09T05:00:00.000Z" });
+      older.dateBasis = { S: `${version}|Failed|2026-01-08|0000abcd|` };
+      expect(predictReplay(older, stored(vetoed), NOW)).toEqual({
+        outcome: "may move",
+        why: `the ${version} basis cannot tell; the version before decides`,
+      });
+    }
   });
 
   it("is skipped for a row dated after its document, one that reflects a newer document, or a suffixed guid's row", () => {
@@ -468,19 +473,19 @@ describe("the listing", () => {
     const { lines } = await run(["--keys-file", "keys.txt"], rows, docs);
 
     expect(lines).toContain(
-      `  missing ${IN_PLACE} Failed: veto 2025-12-29 (31000); row flag no; basis d2; hash equal yes; ` +
+      `  missing ${IN_PLACE} Failed: veto 2025-12-29 (31000); row flag no; basis d3; hash equal yes; ` +
         "row after document no; replay: in place (dated by this document)",
     );
     expect(lines).toContain(
-      `  missing ${KEPT} Failed: veto 2025-12-29 (31000); row flag no; basis d2; hash equal no; ` +
-        "row after document no; replay: kept (no news against the d2 basis)",
+      `  missing ${KEPT} Failed: veto 2025-12-29 (31000); row flag no; basis d3; hash equal no; ` +
+        "row after document no; replay: kept (no news against the d3 basis)",
     );
     expect(lines).toContain(
-      `  vetoed ${FLAGGED} Failed: veto 2025-12-29 (31000); row flag yes; basis d2; hash equal yes; ` +
+      `  vetoed ${FLAGGED} Failed: veto 2025-12-29 (31000); row flag yes; basis d3; hash equal yes; ` +
         "row after document no; replay: in place (dated by this document)",
     );
     expect(lines).toContain(
-      `  missing ${SKIPPED} Failed: veto 2025-12-29 (31000); row flag no; basis d2; hash equal no; ` +
+      `  missing ${SKIPPED} Failed: veto 2025-12-29 (31000); row flag no; basis d3; hash equal no; ` +
         "row after document yes; replay: skipped (the row is dated after its document)",
     );
     expect(lines).toContain(
@@ -488,20 +493,20 @@ describe("the listing", () => {
         "row after document yes; replay: in place (the row's own version)",
     );
     expect(lines).toContain(
-      `  stale ${STALE} Finalized: veto 2025-12-29 (31000); row flag yes; basis d2; hash equal yes; ` +
+      `  stale ${STALE} Finalized: veto 2025-12-29 (31000); row flag yes; basis d3; hash equal yes; ` +
         "row after document no; replay: in place (dated by this document)",
     );
     // A vetoed bill keeps a stored Updated, and one whose passage lines carry no code derives New: both are listed.
     expect(lines).toContain(
-      `  missing ${UPDATED} Updated: veto 2025-12-29 (31000); row flag no; basis d2; hash equal yes; ` +
+      `  missing ${UPDATED} Updated: veto 2025-12-29 (31000); row flag no; basis d3; hash equal yes; ` +
         "row after document no; replay: in place (dated by this document)",
     );
     expect(lines).toContain(
-      `  missing ${UNCODED} New: veto 2025-12-29 (31000); row flag no; basis d2; hash equal yes; ` +
+      `  missing ${UNCODED} New: veto 2025-12-29 (31000); row flag no; basis d3; hash equal yes; ` +
         "row after document no; replay: in place (dated by this document)",
     );
     expect(lines.find((line) => line.includes(`missing ${NEWS} `))).toContain(
-      "replay: may move (news against the d2 basis: newerAction)",
+      "replay: may move (news against the d3 basis: newerAction)",
     );
     expect(lines.find((line) => line.startsWith("Not in the keys file"))).toContain(
       `${NEWS} (may move), ${SKIPPED} (skipped), ${MAY_MOVE} (may move)`,

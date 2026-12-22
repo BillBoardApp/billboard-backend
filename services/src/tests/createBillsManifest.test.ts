@@ -1840,6 +1840,21 @@ describe("createBillsManifest handler", () => {
       });
     });
 
+    /** The basis an older release wrote for `doc`: d1 (2026-10-28 to 2026-11-12) or d2, each with its own keys. */
+    const legacyBasisOf = (doc: Record<string, unknown>, version: "d1" | "d2") => {
+      const computed = manifestDateBasis(doc, TEXT["source-text-hash"]);
+      const ownKeys = computed.latestActionKeysByVersion!.map(([d1Key, d2Key]) => (version === "d1" ? d1Key : d2Key));
+      const keys = Array.from(new Set(ownKeys)).sort();
+      return [version, computed.status, computed.latestActionDate, keys.join("."), computed.textVersion].join("|");
+    };
+    /** A row an older release wrote for `doc`: its hash, its basis (d1 unless named) and its storedAt. */
+    const seedLegacyRow = (doc: BillDoc, version: "d1" | "d2" = "d1") =>
+      seedRow(doc, {
+        contentHash: billContentHash(doc),
+        dateBasis: legacyBasisOf(doc, version),
+        documentStoredAt: doc.storedAt,
+      });
+
     describe("Congressional Record citations are not news (2026-11-12)", () => {
       /** `base` with its latest action's text replaced, as congress.gov edits an action already there. */
       const latestText = (text: string, changes: Record<string, unknown> = {}) =>
@@ -1853,21 +1868,8 @@ describe("createBillsManifest handler", () => {
           { actionDate: "2026-02-12", text: "Placed on the Union Calendar, Calendar No. 773." },
         ],
       });
-      /** The d1 basis a release of 2026-10-28 to 2026-11-12 wrote for `doc`: its keys digest each text with its citations. */
-      const legacyBasisOf = (doc: Record<string, unknown>, metadata: Record<string, string> | null = TEXT) => {
-        const computed = manifestDateBasis(doc, metadata?.["source-text-hash"]);
-        const keys = Array.from(new Set(computed.latestActionKeyPairs!.map(([d1Key]) => d1Key))).sort();
-        return ["d1", computed.status, computed.latestActionDate, keys.join("."), computed.textVersion].join("|");
-      };
-      /** A row a release of 2026-10-28 to 2026-11-12 wrote for `doc`: its hash, its d1 basis and its storedAt. */
-      const seedLegacyRow = (doc: BillDoc) =>
-        seedRow(doc, {
-          contentHash: billContentHash(doc),
-          dateBasis: legacyBasisOf(doc),
-          documentStoredAt: doc.storedAt,
-        });
 
-      it("keeps a row this release wrote (d2) for a citation added, by the basis alone", async () => {
+      it("keeps a row this release wrote (d3) for a citation added, by the basis alone", async () => {
         const ddbItems = seedCurrentRow(base);
         const { handler: loaded } = load(ddbItems);
         s3.put(key, base, TEXT);
@@ -1885,14 +1887,14 @@ describe("createBillsManifest handler", () => {
             decision: "kept",
             moves: [],
             decidedBy: "dateBasis",
-            basis: "d2",
+            basis: "d3",
             sameDay: "same",
           }),
         ]);
         expect(s3.commands("ListObjectVersions")).toEqual([]);
       });
 
-      it("moves a row this release wrote (d2) for another action on the latest date", async () => {
+      it("moves a row this release wrote (d3) for another action on the latest date", async () => {
         const ddbItems = seedCurrentRow(CITED);
         const { handler: loaded } = load(ddbItems);
         s3.put(key, CITED, TEXT);
@@ -1902,12 +1904,12 @@ describe("createBillsManifest handler", () => {
 
         expect(ddbItems[ddbKey("BILL_GUID", guid)].manifestSk).toEqual({ S: `2026-10-20T09:00:00.000Z#${guid}` });
         expect(dateLines(info)).toEqual([
-          expect.objectContaining({ decision: "moved", moves: ["newActionEntry"], basis: "d2", sameDay: "new" }),
+          expect.objectContaining({ decision: "moved", moves: ["newActionEntry"], basis: "d3", sameDay: "new" }),
         ]);
       });
 
       describe("a row an older release wrote (d1), whose keys hold the citations", () => {
-        it("keeps it for a citation added, by the basis alone, and stores the d2 basis", async () => {
+        it("keeps it for a citation added, by the basis alone, and stores the d3 basis", async () => {
           const ddbItems = seedLegacyRow(base);
           const { handler: loaded } = load(ddbItems);
           s3.put(key, base, TEXT);
@@ -2051,12 +2053,12 @@ describe("createBillsManifest handler", () => {
         });
       });
 
-      describe("an older release reads a d2 row as one without a basis (a rollback)", () => {
-        // The date basis pattern of the releases of 2026-10-28 to 2026-11-12 (8879b33 and before): d1 only.
+      describe("an older release reads a d3 row as one without a basis (a rollback)", () => {
+        // The date basis pattern of the releases of 2026-11-12 to this one: d1 and d2 only.
         const OLDER_RELEASE_PATTERN =
-          /^d1\|(New|Updated|Passed|Failed|Finalized)\|(\d{4}-\d{2}-\d{2}|)\|((?:[0-9a-f]{8}(?:\.[0-9a-f]{8})*)?)\|([0-9a-f]{16}|)$/;
+          /^(d1|d2)\|(New|Updated|Passed|Failed|Finalized)\|(\d{4}-\d{2}-\d{2}|)\|((?:[0-9a-f]{8}(?:\.[0-9a-f]{8})*)?)\|([0-9a-f]{16}|)$/;
 
-        /** The handler with the older release's reading of a basis: a d2 basis is none. */
+        /** The handler with the older release's reading of a basis: a d3 basis is none. */
         const loadAsOlderRelease = (ddbItems: Items) => {
           jest.doMock("../shared/billVersionChange", () => {
             const actual = jest.requireActual("../shared/billVersionChange");
@@ -2102,6 +2104,128 @@ describe("createBillsManifest handler", () => {
             expect.objectContaining({ decision: "kept", decidedBy: "previousVersion", basis: null }),
           ]);
         });
+      });
+    });
+
+    describe("a printed-hearing note is not news (REL-60)", () => {
+      const HELD = "Committee on Health, Education, Labor, and Pensions. Hearings held.";
+      /** `base` with one hearing on its latest day, stored at `storedAt`. */
+      const hearing = (text: string, storedAt: string) =>
+        version({ storedAt, actions: [base.actions[0], { ...base.actions[1], text }] });
+      const PLAIN = hearing(HELD, base.storedAt);
+      const NOTED = hearing(`${HELD} With printed Hearing: S.Hrg. 119-238.`, BULK_STORED_AT);
+      const LATER = "2026-10-20T09:00:00.000Z";
+      /** A row a release of each format wrote for `doc`. */
+      const seedRowOf = (format: "d1" | "d2" | "d3", doc: BillDoc) =>
+        format === "d3" ? seedCurrentRow(doc) : seedLegacyRow(doc, format);
+      const FORMATS = ["d1", "d2", "d3"] as const;
+
+      it.each(FORMATS)(
+        "keeps a %s row for the note added, by the basis alone, and forwards the version",
+        async (format) => {
+          const ddbItems = seedRowOf(format, PLAIN);
+          const { handler: loaded, sqsSend } = load(ddbItems);
+          s3.put(key, PLAIN, TEXT);
+          const versionId = s3.put(key, NOTED, TEXT);
+
+          await loaded(event(versionId));
+
+          expect(rowKeys(ddbItems)).toEqual([ddbKey("BILL", baseSk), ddbKey("BILL_GUID", guid)].sort());
+          expect(ddbItems[ddbKey("BILL", baseSk)]).toMatchObject({
+            updatedAt: { S: base.storedAt },
+            contentHash: { S: billContentHash(NOTED) },
+            dateBasis: { S: basisOf(NOTED) },
+            documentStoredAt: { S: NOTED.storedAt },
+          });
+          expect(basisOf(NOTED)).toMatch(/^d3\|/);
+          expect(dateLines(info)).toEqual([
+            expect.objectContaining({
+              decision: "kept",
+              moves: [],
+              decidedBy: "dateBasis",
+              basis: format,
+              sameDay: "same",
+            }),
+          ]);
+          expect(s3.commands("ListObjectVersions")).toEqual([]);
+          // NotificationType judges the version by its own rule, as before.
+          expect(sentTo(sqsSend, NOTIFY_QUEUE)).toEqual([
+            { bucket: { name: "test-bucket" }, object: { key, versionId } },
+          ]);
+        },
+      );
+
+      it.each(
+        FORMATS.flatMap((format) => [
+          [format, "with", NOTED] as const,
+          [format, "without", hearing(HELD, BULK_STORED_AT)] as const,
+        ]),
+      )(
+        "a rows-only replay moves no %s row whose document is %s the note, and stores its d3 basis",
+        async (format, _note, doc) => {
+          // The row kept an earlier date for its document, so the date rule judges the replay (the sort key is older).
+          const ddbItems = seedRowOf(format, doc);
+          const { [ddbKey("BILL", `${doc.storedAt}#${guid}`)]: row } = ddbItems;
+          const table: Items = {
+            [ddbKey("BILL", baseSk)]: { ...row, sk: { S: baseSk }, updatedAt: { S: base.storedAt } },
+            [ddbKey("BILL_GUID", guid)]: {
+              ...ddbItems[ddbKey("BILL_GUID", guid)],
+              manifestSk: { S: baseSk },
+              updatedAt: { S: base.storedAt },
+            },
+          };
+          const { handler: loaded, sqsSend } = load(table);
+          s3.put(key, doc, TEXT);
+
+          const res = await loaded({ ...event(), forward: false });
+
+          expect(JSON.parse(res.body).stats).toMatchObject({ upsertsSucceeded: 1, upsertsKeptDate: 1 });
+          expect(rowKeys(table)).toEqual([ddbKey("BILL", baseSk), ddbKey("BILL_GUID", guid)].sort());
+          expect(table[ddbKey("BILL", baseSk)]).toMatchObject({
+            updatedAt: { S: base.storedAt },
+            dateBasis: { S: basisOf(doc) },
+          });
+          expect(dateLines(info)).toEqual([
+            expect.objectContaining({ decision: "kept", moves: [], basis: format, sameDay: "same" }),
+          ]);
+          expect(s3.commands("ListObjectVersions")).toEqual([]);
+          expect(sqsSend).not.toHaveBeenCalled();
+        },
+      );
+
+      it.each(["d1", "d2"] as const)(
+        "keeps a %s row for the note removed, which the version before tells",
+        async (format) => {
+          const ddbItems = seedRowOf(format, NOTED);
+          const { handler: loaded } = load(ddbItems);
+          s3.put(key, NOTED, TEXT);
+          s3.put(key, { ...PLAIN, storedAt: LATER }, TEXT);
+
+          await loaded(event());
+
+          expect(ddbItems[ddbKey("BILL_GUID", guid)].manifestSk).toEqual({ S: bulkSk });
+          expect(dateLines(info)).toEqual([
+            expect.objectContaining({ decision: "kept", moves: [], decidedBy: "previousVersion", sameDay: "unknown" }),
+          ]);
+        },
+      );
+
+      it.each(FORMATS)("moves a %s row for a reworded action that day, which is still news", async (format) => {
+        const ddbItems = seedRowOf(format, NOTED);
+        const { handler: loaded } = load(ddbItems);
+        s3.put(key, NOTED, TEXT);
+        s3.put(key, hearing("Committee on Finance. Hearings held.", LATER), TEXT);
+
+        await loaded(event());
+
+        expect(ddbItems[ddbKey("BILL_GUID", guid)].manifestSk).toEqual({ S: `${LATER}#${guid}` });
+        expect(dateLines(info)).toEqual([
+          expect.objectContaining({
+            decision: "moved",
+            moves: ["newActionEntry"],
+            decidedBy: format === "d3" ? "dateBasis" : "previousVersion",
+          }),
+        ]);
       });
     });
 

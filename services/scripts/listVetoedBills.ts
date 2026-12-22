@@ -21,17 +21,17 @@
 // cannot be read is "unreadable" (exit code 1).
 //
 // Each vetoed bill prints its guid and status, the veto's date and code (latestVetoAction), whether its row carries
-// the flag, the row's date-basis version (d2, d1 or none), whether its contentHash is the document's billContentHash,
-// whether the row is dated after the document's storedAt, and what a replay of the document would do to the row, as
-// CreateBillsManifest's upsert decides it:
+// the flag, the row's date-basis version (d3, d2, d1 or none), whether its contentHash is the document's
+// billContentHash, whether the row is dated after the document's storedAt, and what a replay of the document would do
+// to the row, as CreateBillsManifest's upsert decides it:
 //   - in place: the row is dated by this document (its sort key is the document's storedAt, or up to 3 s after it with
 //     the same or no hash, a March row), so the replay rewrites it at its own key;
 //   - kept: the row is older than the document, and the document brings no news against what the row reflects (by its
 //     date basis, else by an equal contentHash), so the replay rewrites it in place at its own date;
 //   - may move: the row is older than the document, and the date decision may move it to the document's date, so it
-//     shows as recently updated: its basis shows news, a d1 basis cannot tell (the S3 version before decides), the only
-//     news is a text version (the raw copies decide), or with no basis the hash differs (the version before, else the
-//     row's own status and date decide);
+//     shows as recently updated: its basis shows news, an older basis cannot tell (the S3 version before decides), the
+//     only news is a text version (the raw copies decide), or with no basis the hash differs (the version before, else
+//     the row's own status and date decide);
 //   - skipped: the replay leaves the row as it is: it is dated after its document, it reflects a newer document
 //     (documentStoredAt), or it is a legacy row of a suffixed guid (the replay writes the plain guid's row).
 // A row that carries the flag while its document gives none (the bill became law, or both chambers overrode the veto,
@@ -62,6 +62,7 @@ import {
   manifestDateJudgement,
   manifestTimestamp,
   parseDateBasis,
+  type DateBasisVersion,
 } from "../src/shared/billVersionChange";
 import { mapWithConcurrency } from "../src/shared/concurrency";
 
@@ -304,8 +305,9 @@ export const predictReplay = (row: Item, stored: StoredDocument, now: Date): Rep
   const basis = parseDateBasis(row[MANIFEST_DATE_BASIS_ATTRIBUTE]?.S);
   if (basis) {
     const { moves, sameDay } = manifestDateJudgement(basis, next);
-    if (sameDay === "unknown")
-      return { outcome: "may move", why: "the d1 basis cannot tell; the version before decides" };
+    if (sameDay === "unknown") {
+      return { outcome: "may move", why: `the ${basis.version} basis cannot tell; the version before decides` };
+    }
     if (moves.length === 0) return { outcome: "kept", why: `no news against the ${basis.version} basis` };
     if (moves.length === 1 && moves[0] === "textVersion") {
       return { outcome: "may move", why: "a new text version only; the raw copies decide" };
@@ -331,7 +333,7 @@ export type Assessment =
       vetoed: boolean;
       carries: boolean;
       veto: { date: string; code: string } | null;
-      basis: "d2" | "d1" | "none";
+      basis: DateBasisVersion | "none";
       /** Whether the row's contentHash is the document's: "yes", "no", or "none" when the row has none. */
       hashEqual: "yes" | "no" | "none";
       rowAfterDocument: boolean;

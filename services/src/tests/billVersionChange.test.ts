@@ -489,11 +489,11 @@ describe("manifest dates: only news moves a row (2026-10-28)", () => {
   /** The moves from BILL (stored with TEXT) to `doc` (stored with `text`). */
   const movesTo = (doc: unknown, text: string | null = TEXT) => manifestDateMoves(basis(BILL), basis(doc, text));
   /**
-   * The d1 basis a release of 2026-10-28 to 2026-11-12 wrote for `doc` stored with `text`, by that release's rule: each
-   * action on the latest date as 8 hex of the SHA-256 of its date and its whole text (trimmed, spaces collapsed, lower
-   * case), citations and all.
+   * The basis an older release wrote for `doc` stored with `text`, by that release's rule: each action on the latest
+   * date as 8 hex of the SHA-256 of its date and its text (trimmed, spaces collapsed, lower case), in d1 (2026-10-28 to
+   * 2026-11-12) with its citations and all, in d2 (from 2026-11-12) without them but with a printed-hearing note.
    */
-  const legacyBasis = (doc: unknown, text: string | null = TEXT): string => {
+  const legacyBasis = (doc: unknown, text: string | null = TEXT, version: "d1" | "d2" = "d1"): string => {
     const { status, latestActionDate, textVersion } = basis(doc, text);
     const actions = (doc as { actions?: unknown } | null)?.actions;
     const keys = new Set(
@@ -505,15 +505,16 @@ describe("manifest dates: only news moves a row (2026-10-28)", () => {
             entry.actionDate.trim().slice(0, 10) === latestActionDate,
         )
         .map((entry: ActionEntry) => {
-          const actionText = typeof entry.text === "string" ? entry.text.replace(/\s+/g, " ").trim().toLowerCase() : "";
+          const whole = typeof entry.text === "string" ? entry.text.replace(/\s+/g, " ").trim().toLowerCase() : "";
+          const actionText = version === "d1" ? whole : actionTextWithoutCitations(whole);
           return createHash("sha256").update(`${latestActionDate}|${actionText}`).digest("hex").slice(0, 8);
         }),
     );
-    return ["d1", status, latestActionDate, Array.from(keys).sort().join("."), textVersion].join("|");
+    return [version, status, latestActionDate, Array.from(keys).sort().join("."), textVersion].join("|");
   };
-  /** The row an older release wrote for `doc`: its d1 basis, as CreateBillsManifest reads it. */
-  const legacyRow = (doc: unknown, text: string | null = TEXT): ManifestDateBasis =>
-    parseDateBasis(legacyBasis(doc, text))!;
+  /** The row an older release wrote for `doc`: its d1 or d2 basis, as CreateBillsManifest reads it. */
+  const legacyRow = (doc: unknown, text: string | null = TEXT, version: "d1" | "d2" = "d1"): ManifestDateBasis =>
+    parseDateBasis(legacyBasis(doc, text, version))!;
 
   describe("the basis", () => {
     it("holds the status, the latest action date, one key per action on it, and the text version", () => {
@@ -563,26 +564,28 @@ describe("manifest dates: only news moves a row (2026-10-28)", () => {
       const undated = changed((doc) => (doc.actions = [{ text: "Introduced" }, "not an action"] as ActionEntry[]));
       expect(basis(undated)).toMatchObject({ latestActionDate: "", latestActionKeys: [] });
       expect(manifestDateBasis(null)).toEqual({
-        version: "d2",
+        version: "d3",
         status: "New",
         latestActionDate: "",
         latestActionKeys: [],
         textVersion: "",
-        latestActionKeyPairs: [],
+        latestActionKeysByVersion: [],
       });
     });
 
     it("is pinned: a change to the basis needs a new format version and a fallback for old rows", () => {
-      // Without a citation an action's d2 key is its d1 key: BILL's keys are the ones the d1 golden pinned.
-      expect(formatDateBasis(basis(BILL))).toBe("d2|New|2026-02-10|27bf6936.81f46a4a|cd038fbd2e83ff3f");
-      expect(formatDateBasis(manifestDateBasis({}))).toBe("d2|New|||");
+      // Without a citation or a printed-hearing note an action's d3 key is its d1 and d2 key: BILL's keys are the ones
+      // the d1 and d2 goldens pinned.
+      expect(formatDateBasis(basis(BILL))).toBe("d3|New|2026-02-10|27bf6936.81f46a4a|cd038fbd2e83ff3f");
+      expect(formatDateBasis(manifestDateBasis({}))).toBe("d3|New|||");
       const cited = changed((doc) => (doc.actions[0].text = `${doc.actions[0].text} (text: CR H6104)`));
-      expect(formatDateBasis(basis(cited))).toBe("d2|New|2026-02-10|27bf6936.81f46a4a|cd038fbd2e83ff3f");
-      expect(basis(cited).latestActionKeyPairs).toEqual([
-        ["27bf6936", "27bf6936"],
-        ["49cf36ae", "81f46a4a"],
+      expect(formatDateBasis(basis(cited))).toBe("d3|New|2026-02-10|27bf6936.81f46a4a|cd038fbd2e83ff3f");
+      expect(basis(cited).latestActionKeysByVersion).toEqual([
+        ["27bf6936", "27bf6936", "27bf6936"],
+        ["49cf36ae", "81f46a4a", "81f46a4a"],
       ]);
       expect(legacyBasis(cited)).toBe("d1|New|2026-02-10|27bf6936.49cf36ae|cd038fbd2e83ff3f");
+      expect(legacyBasis(cited, TEXT, "d2")).toBe("d2|New|2026-02-10|27bf6936.81f46a4a|cd038fbd2e83ff3f");
     });
 
     it("digests a source-text-hash as the basis holds it (textVersionDigest), pinned", () => {
@@ -598,39 +601,41 @@ describe("manifest dates: only news moves a row (2026-10-28)", () => {
       expect(manifestDateBasis(BILL, PRE).textVersion).toBe(textVersionDigest(PRE));
       for (const none of ["", "   ", undefined, null]) expect(textVersionDigest(none)).toBe("");
       // The goldens above, the rollback guarantee, are unchanged.
-      expect(formatDateBasis(basis(BILL))).toBe("d2|New|2026-02-10|27bf6936.81f46a4a|cd038fbd2e83ff3f");
+      expect(formatDateBasis(basis(BILL))).toBe("d3|New|2026-02-10|27bf6936.81f46a4a|cd038fbd2e83ff3f");
     });
 
-    it("parses what it formats, d1 rows too, and nothing else", () => {
+    it("parses what it formats, d1 and d2 rows too, and nothing else", () => {
       for (const doc of [BILL, changed((doc) => (doc.billStatus = "Passed")), {}]) {
-        const { latestActionKeyPairs, ...stored } = basis(doc);
-        expect(latestActionKeyPairs).toBeDefined();
+        const { latestActionKeysByVersion, ...stored } = basis(doc);
+        expect(latestActionKeysByVersion).toBeDefined();
         expect(parseDateBasis(formatDateBasis(basis(doc)))).toEqual(stored);
         expect(parseDateBasis(formatDateBasis(basis(doc, null)))).toEqual({ ...stored, textVersion: "" });
       }
-      // A row an older release wrote (2026-10-28 to 2026-11-12) keeps its d1 basis until its next write.
-      expect(parseDateBasis("d1|New|2026-02-10|27bf6936.81f46a4a|cd038fbd2e83ff3f")).toEqual({
-        version: "d1",
-        status: "New",
-        latestActionDate: "2026-02-10",
-        latestActionKeys: ["27bf6936", "81f46a4a"],
-        textVersion: "cd038fbd2e83ff3f",
-      });
-      expect(formatDateBasis(parseDateBasis("d1|Passed|2026-05-14|00c11e1f.7b05eb46|")!)).toBe(
-        "d1|Passed|2026-05-14|00c11e1f.7b05eb46|",
-      );
+      // A row an older release wrote keeps its d1 or d2 basis until its next write.
+      for (const version of ["d1", "d2"]) {
+        expect(parseDateBasis(`${version}|New|2026-02-10|27bf6936.81f46a4a|cd038fbd2e83ff3f`)).toEqual({
+          version,
+          status: "New",
+          latestActionDate: "2026-02-10",
+          latestActionKeys: ["27bf6936", "81f46a4a"],
+          textVersion: "cd038fbd2e83ff3f",
+        });
+        const passed = `${version}|Passed|2026-05-14|00c11e1f.7b05eb46|`;
+        expect(formatDateBasis(parseDateBasis(passed)!)).toBe(passed);
+      }
     });
 
     it.each([
-      ["another version", (good: string) => good.replace(/^d2/, "d3")],
-      ["no version", (good: string) => good.replace(/^d2\|/, "")],
+      ["another version", (good: string) => good.replace(/^d3/, "d4")],
+      ["no version", (good: string) => good.replace(/^d3\|/, "")],
       ["an unknown status", (good: string) => good.replace("|New|", "|Pending|")],
       ["a short date", (good: string) => good.replace("2026-02-10", "2026-2-10")],
       ["a short text version", (good: string) => good.replace(/\|[0-9a-f]{16}$/, "|abc")],
       ["a short key", (good: string) => good.replace("27bf6936", "27bf693")],
       ["an upper-case key", (good: string) => good.replace("27bf6936", "27BF6936")],
       ["an empty key", (good: string) => good.replace(".", "..")],
-      ["keys without a date", () => "d2|New||1d8b9c37|"],
+      ["keys without a date", () => "d3|New||1d8b9c37|"],
+      ["a d2 basis with keys without a date", () => "d2|New||1d8b9c37|"],
       ["a d1 basis with keys without a date", () => "d1|New||1d8b9c37|"],
       ["a part more", (good: string) => `${good}|`],
       ["a part less", (good: string) => good.replace(/\|[0-9a-f]{16}$/, "")],
@@ -646,15 +651,18 @@ describe("manifest dates: only news moves a row (2026-10-28)", () => {
     });
 
     it("cannot be read by an older release, which then judges the row as one without a basis (the rollback)", () => {
-      // The pattern of the releases of 2026-10-28 to 2026-11-12 (8879b33 and before): it reads no d2 basis at all,
-      // so their CreateBillsManifest judges a d2 row by its contentHash, the previous S3 version or its own status and
-      // date, never by d2 keys taken for d1 keys. The d1 bases they write are read here as d1.
-      const OLDER_RELEASE_PATTERN =
-        /^d1\|(New|Updated|Passed|Failed|Finalized)\|(\d{4}-\d{2}-\d{2}|)\|((?:[0-9a-f]{8}(?:\.[0-9a-f]{8})*)?)\|([0-9a-f]{16}|)$/;
+      // The patterns of the releases of 2026-10-28 to 2026-11-12 (8879b33 and before: d1) and of those after them (d1
+      // and d2): neither reads a d3 basis at all, so their CreateBillsManifest judges a d3 row by its contentHash, the
+      // previous S3 version or its own status and date, never by d3 keys taken for d1 or d2 keys. The bases they write
+      // are read here as what they are.
+      const REST = String.raw`\|(New|Updated|Passed|Failed|Finalized)\|(\d{4}-\d{2}-\d{2}|)\|((?:[0-9a-f]{8}(?:\.[0-9a-f]{8})*)?)\|([0-9a-f]{16}|)$`;
+      const OLDER_RELEASE_PATTERNS = { d1: new RegExp(`^d1${REST}`), d2: new RegExp(`^(d1|d2)${REST}`) };
       for (const doc of [BILL, changed((doc) => (doc.billStatus = "Passed")), {}]) {
-        expect(formatDateBasis(basis(doc))).not.toMatch(OLDER_RELEASE_PATTERN);
-        expect(legacyBasis(doc)).toMatch(OLDER_RELEASE_PATTERN);
-        expect(parseDateBasis(legacyBasis(doc))?.version).toBe("d1");
+        for (const version of ["d1", "d2"] as const) {
+          expect(formatDateBasis(basis(doc))).not.toMatch(OLDER_RELEASE_PATTERNS[version]);
+          expect(legacyBasis(doc, TEXT, version)).toMatch(OLDER_RELEASE_PATTERNS[version]);
+          expect(parseDateBasis(legacyBasis(doc, TEXT, version))?.version).toBe(version);
+        }
       }
     });
   });
@@ -1023,7 +1031,7 @@ describe("manifest dates: only news moves a row (2026-10-28)", () => {
         );
       });
 
-    describe("a row this release wrote (d2)", () => {
+    describe("a row this release wrote (d3), or the release before it (d2): neither key holds the citations", () => {
       it.each<[string, Doc, Doc]>([
         ["two citations added (BILLS-119hr9614, 2026-11-11T04:53Z)", HR9614_PASSED, HR9614_CITED],
         ["a citation added to a copy (BILLS-119hr9614, 2026-11-11T09:12Z)", HR9614_CITED, HR9614_CITED_TWICE],
@@ -1033,6 +1041,7 @@ describe("manifest dates: only news moves a row (2026-10-28)", () => {
       ])("keeps the date for %s", (_name, from, to) => {
         expect(basis(to).latestActionKeys).toEqual(basis(from).latestActionKeys);
         expect(manifestDateJudgement(basis(from), basis(to))).toEqual({ moves: [], sameDay: "same" });
+        expect(manifestDateJudgement(legacyRow(from, TEXT, "d2"), basis(to))).toEqual({ moves: [], sameDay: "same" });
       });
 
       it("moves the row for another action on the latest date, with a citation or without", () => {
@@ -1044,11 +1053,24 @@ describe("manifest dates: only news moves a row (2026-10-28)", () => {
         expect(manifestDateMoves(basis(HR9614_BEFORE_RECONSIDER), basis(reconsideredAndCited))).toEqual([
           "newActionEntry",
         ]);
+        for (const to of [HR9614_PASSED, reconsideredAndCited]) {
+          expect(manifestDateMoves(legacyRow(HR9614_BEFORE_RECONSIDER, TEXT, "d2"), basis(to))).toEqual([
+            "newActionEntry",
+          ]);
+        }
       });
 
       it("moves the row for a reworded action, which stays news (BILLS-119sres950, BILLS-119hr3857)", () => {
         expect(manifestDateMoves(basis(SRES950_OCTOBER), basis(SRES950_NOVEMBER))).toEqual(["newActionEntry"]);
         expect(manifestDateMoves(basis(HR3857_BEFORE), basis(HR3857_AFTER))).toEqual(["newActionEntry"]);
+        // A d2 row sees a text come and a text go, as for a printed-hearing note changed: the version before decides.
+        expect(manifestDateMoves(legacyRow(SRES950_OCTOBER, TEXT, "d2"), basis(SRES950_NOVEMBER))).toEqual([
+          "newActionEntry",
+        ]);
+        expect(manifestDateJudgement(legacyRow(HR3857_BEFORE, TEXT, "d2"), basis(HR3857_AFTER))).toEqual({
+          moves: [],
+          sameDay: "unknown",
+        });
       });
 
       it("takes two entries told apart only by their citations for one action (BILLS-119hr8800)", () => {
@@ -1119,10 +1141,14 @@ describe("manifest dates: only news moves a row (2026-10-28)", () => {
         const copyCited = hres719Cited("8000", "(text: CR 9/18/2025 H4437)");
         expect(manifestDateJudgement(legacyRow(HRES719), basis(copyCited))).toEqual({ moves: [], sameDay: "same" });
         // A second citation on the passage, which has one: to the d1 row, a text with citations changed (unknown); a
-        // d2 row sees the same action.
+        // d2 or d3 row sees the same action.
         const twice = hres719Cited("H37100", "(consideration: CR H4477-4478)");
         expect(manifestDateJudgement(legacyRow(HRES719), basis(twice))).toEqual({ moves: [], sameDay: "unknown" });
         expect(manifestDateJudgement(basis(HRES719), basis(twice))).toEqual({ moves: [], sameDay: "same" });
+        expect(manifestDateJudgement(legacyRow(HRES719, TEXT, "d2"), basis(twice))).toEqual({
+          moves: [],
+          sameDay: "same",
+        });
       });
 
       it("keeps the date for a reworded action alone, which it cannot tell from a changed citation (unknown)", () => {
@@ -1193,11 +1219,15 @@ describe("manifest dates: only news moves a row (2026-10-28)", () => {
         expect(manifestDateMoves(legacyRow(BILL), basis(BILL, NEW_TEXT))).toEqual(["textVersion"]);
       });
 
-      it("cannot tell without the next version's pairs, nor a d2 row against a d1 basis", () => {
-        const { latestActionKeyPairs: _pairs, ...withoutPairs } = basis(HR9614_CITED);
-        expect(sameDayActions(legacyRow(HR9614_PASSED), withoutPairs)).toBe("unknown");
-        expect(sameDayActions(basis(HR9614_PASSED), legacyRow(HR9614_PASSED))).toBe("unknown");
-        expect(manifestDateMoves(basis(HR9614_PASSED), legacyRow(HR9614_PASSED))).toEqual([]);
+      it("cannot tell without the next version's older keys, nor a row against an older basis than its own", () => {
+        const { latestActionKeysByVersion: _keys, ...stored } = basis(HR9614_CITED);
+        for (const version of ["d1", "d2"] as const) {
+          const older = legacyRow(HR9614_PASSED, TEXT, version);
+          expect(sameDayActions(older, stored)).toBe("unknown");
+          expect(sameDayActions(basis(HR9614_PASSED), older)).toBe("unknown");
+          expect(manifestDateMoves(basis(HR9614_PASSED), older)).toEqual([]);
+        }
+        expect(sameDayActions(legacyRow(HR9614_PASSED, TEXT, "d2"), legacyRow(HR9614_PASSED))).toBe("unknown");
       });
 
       it("judges only the latest date's actions", () => {
@@ -1208,6 +1238,123 @@ describe("manifest dates: only news moves a row (2026-10-28)", () => {
         expect(manifestDateJudgement(legacyRow(HR9614_PASSED), basis(newer)).sameDay).toBeNull();
         expect(manifestDateJudgement(legacyRow(newer), basis(HR9614_PASSED)).sameDay).toBeNull();
       });
+    });
+  });
+
+  describe("a printed-hearing note is not news (REL-60)", () => {
+    const HELD = "Committee on Energy and Natural Resources Subcommittee on National Parks. Hearings held.";
+    /** BILL with `texts` as its actions on the hearing's day, its latest. */
+    const onHearingDay = (...texts: string[]) =>
+      changed((doc) => {
+        doc.actions = [
+          action("2025-07-10", "Introduced in Senate"),
+          ...texts.map((text) => action("2025-12-09", text, { actionCode: "14000" })),
+        ];
+      });
+    /** One hearing as congress.gov may write it: the note comes months later, and could change or go again. */
+    const HEARING: Record<string, Doc> = {
+      plain: onHearingDay(HELD),
+      noted: onHearingDay(`${HELD} With printed Hearing: S.Hrg. 119-238.`),
+      "noted with another number": onHearingDay(`${HELD} With printed Hearing: S.Hrg. 119-305.`),
+      "noted with a part": onHearingDay(`${HELD} With printed Hearing: S.Hrg. 119-75, pt. 8.`),
+      "noted in the other form": onHearingDay(`${HELD} Hearings printed: S.Hrg. 119-86.`),
+      cited: onHearingDay(`${HELD} (text: CR S1745)`),
+      "noted, then cited": onHearingDay(`${HELD} With printed Hearing: S.Hrg. 119-238. (text: CR S1745)`),
+      "cited, then noted": onHearingDay(`${HELD} (text: CR S1745) With printed Hearing: S.Hrg. 119-238.`),
+    };
+    const ANOTHER = "Committee on Energy and Natural Resources. Ordered to be reported without amendment favorably.";
+    /** The row each release wrote for `doc`. */
+    const rowsOf = (doc: Doc): Array<[string, ManifestDateBasis]> => [
+      ["d1", legacyRow(doc, TEXT, "d1")],
+      ["d2", legacyRow(doc, TEXT, "d2")],
+      ["d3", basis(doc)],
+    ];
+
+    it("pins the keys: the d3 key of a hearing with the note is the key of the hearing without it", () => {
+      expect(legacyBasis(HEARING.plain, TEXT, "d2")).toBe("d2|New|2025-12-09|68b1afdb|cd038fbd2e83ff3f");
+      expect(legacyBasis(HEARING.noted, TEXT, "d2")).toBe("d2|New|2025-12-09|83e72f2b|cd038fbd2e83ff3f");
+      expect(basis(HEARING.noted).latestActionKeysByVersion).toEqual([["83e72f2b", "83e72f2b", "68b1afdb"]]);
+      for (const doc of Object.values(HEARING)) {
+        expect(formatDateBasis(basis(doc))).toBe("d3|New|2025-12-09|68b1afdb|cd038fbd2e83ff3f");
+      }
+    });
+
+    it.each(Object.keys(HEARING))("moves no row of any release when its own document comes again (%s)", (name) => {
+      // A rows-only replay: the document the row was written from, judged against the d1, d2 or d3 basis it holds.
+      for (const [version, row] of rowsOf(HEARING[name])) {
+        expect({ version, ...manifestDateJudgement(row, basis(HEARING[name])) }).toEqual({
+          version,
+          moves: [],
+          sameDay: "same",
+        });
+      }
+    });
+
+    it("keeps the date for the note added, which every stored key shows (BILLS-119s1088)", () => {
+      for (const [version, row] of rowsOf(HEARING.plain)) {
+        for (const to of Object.keys(HEARING)) {
+          expect({ version, to, ...manifestDateJudgement(row, basis(HEARING[to])) }).toEqual({
+            version,
+            to,
+            moves: [],
+            sameDay: "same",
+          });
+        }
+      }
+    });
+
+    it("moves no row for any edit of the note or a citation: a d1 or d2 row that cannot tell says so", () => {
+      for (const [from, before] of Object.entries(HEARING)) {
+        for (const [to, after] of Object.entries(HEARING)) {
+          for (const [version, row] of rowsOf(before)) {
+            const { moves, sameDay } = manifestDateJudgement(row, basis(after));
+            expect({ version, from, to, moves }).toEqual({ version, from, to, moves: [] });
+            if (version === "d3") expect(sameDay).toBe("same");
+          }
+        }
+      }
+      // The note gone or changed: another text for all a stored d1 or d2 key tells, so the version before decides.
+      for (const version of ["d1", "d2"] as const) {
+        const row = legacyRow(HEARING.noted, TEXT, version);
+        expect(manifestDateJudgement(row, basis(HEARING.plain)).sameDay).toBe("unknown");
+        expect(manifestDateJudgement(row, basis(HEARING["noted with another number"])).sameDay).toBe("unknown");
+      }
+    });
+
+    it("moves a row of any release for another action that day, with the note added or there before", () => {
+      for (const [from, hearing] of [
+        [HEARING.plain, `${HELD} With printed Hearing: S.Hrg. 119-238.`],
+        [HEARING.plain, HELD],
+        [HEARING.noted, `${HELD} With printed Hearing: S.Hrg. 119-238.`],
+        [HEARING.noted, HELD],
+      ] as const) {
+        for (const [version, row] of rowsOf(from)) {
+          expect({ version, ...manifestDateJudgement(row, basis(onHearingDay(hearing, ANOTHER))) }).toEqual({
+            version,
+            moves: ["newActionEntry"],
+            sameDay: "new",
+          });
+        }
+      }
+    });
+
+    it.each([
+      ["the note with more after it", `${HELD} With printed Hearing: S.Hrg. 119-238. Reported favorably.`],
+      ["the other form with more after it", `${HELD} Hearings printed: S.Hrg. 119-86. Reported favorably.`],
+      ["a printed hearing without its number", `${HELD} With printed Hearing.`],
+      ["the other form without its number", `${HELD} Hearings printed.`],
+      ["a part without its number", `${HELD} With printed Hearing: S.Hrg. 119-75, pt.`],
+      ["the note alone, as an action of its own", "With printed Hearing: S.Hrg. 119-238."],
+      ["the other form alone, as an action of its own", "Hearings printed: S.Hrg. 119-86."],
+    ])("leaves out only the exact note at the end of an action's text, not %s", (_name, text) => {
+      expect(manifestDateMoves(basis(HEARING.plain), basis(onHearingDay(text)))).toEqual(["newActionEntry"]);
+      expect(manifestDateMoves(basis(onHearingDay(text)), basis(onHearingDay(text)))).toEqual([]);
+    });
+
+    it("still knows an action by the note when more text follows it", () => {
+      const reported = onHearingDay(`${HELD} Reported favorably.`);
+      const notedBefore = onHearingDay(`${HELD} With printed Hearing: S.Hrg. 119-238. Reported favorably.`);
+      expect(manifestDateMoves(basis(reported), basis(notedBefore))).toEqual(["newActionEntry"]);
     });
   });
 

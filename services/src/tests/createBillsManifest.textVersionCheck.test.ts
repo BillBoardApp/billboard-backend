@@ -180,11 +180,12 @@ const written = (textHash: string, rawVersion?: string): Record<string, string> 
 
 const basisOf = (doc: ProcessedDoc, textHash: string) => formatDateBasis(manifestDateBasis(doc, textHash));
 
-/** The d1 basis a release of 2026-10-28 to 2026-11-12 wrote for `doc`: its keys digest each text with its citations. */
-const legacyBasisOf = (doc: ProcessedDoc, textHash: string) => {
+/** The basis an older release wrote for `doc`: d1 (2026-10-28 to 2026-11-12) or d2, each with its own keys. */
+const legacyBasisOf = (doc: ProcessedDoc, textHash: string, version: "d1" | "d2") => {
   const computed = manifestDateBasis(doc, textHash);
-  const keys = Array.from(new Set(computed.latestActionKeyPairs!.map(([d1Key]) => d1Key))).sort();
-  return ["d1", computed.status, computed.latestActionDate, keys.join("."), computed.textVersion].join("|");
+  const ownKeys = computed.latestActionKeysByVersion!.map(([d1Key, d2Key]) => (version === "d1" ? d1Key : d2Key));
+  const keys = Array.from(new Set(ownKeys)).sort();
+  return [version, computed.status, computed.latestActionDate, keys.join("."), computed.textVersion].join("|");
 };
 
 /** The short titles of the current raw copy, which every write puts on the row (UX-39l); the other bills have none. */
@@ -348,7 +349,7 @@ describe("createBillsManifest: a move for the text alone is confirmed from the r
       const summarized = await handler(event(GUID));
 
       expect(stats(summarized)).toMatchObject({ upsertsSucceeded: 1, upsertsKeptDate: 1 });
-      // Still at the March date, with the summary's content, hash, d2 basis (the run's text) and storedAt.
+      // Still at the March date, with the summary's content, hash, d3 basis (the run's text) and storedAt.
       expect(table()).toEqual(
         tableWith(manifestRow(summary, ROW_AT, { dateBasis: basisOf(summary, textOf(GUID, "run")) })),
       );
@@ -362,7 +363,7 @@ describe("createBillsManifest: a move for the text alone is confirmed from the r
           moves: [],
           changeClass: "user_visible",
           decidedBy: "dateBasis",
-          basis: "d2",
+          basis: "d3",
           sameDay: "same",
           textVersionCheck: evidence({ newRawVersion: run, baseRawVersion: pre }),
           rowUpdatedAt: ROW_AT,
@@ -379,7 +380,7 @@ describe("createBillsManifest: a move for the text alone is confirmed from the r
   });
 
   /**
-   * A row a release since 2026-11-12 wrote (d2) for the bill's document summarized from the copy before the run, and
+   * A row this release wrote (d3) for the bill's document summarized from the copy before the run, and
    * the run's summary, built from the run copy: the same status and actions, the run copy's text hash.
    */
   const textOnlyVersion = (
@@ -422,7 +423,7 @@ describe("createBillsManifest: a move for the text alone is confirmed from the r
           decision: "moved",
           moves: ["textVersion"],
           decidedBy: "dateBasis",
-          basis: "d2",
+          basis: "d3",
           textVersionCheck: evidence({ verdict, newRawVersion: run, baseRawVersion: pre }),
         }),
       ]);
@@ -490,12 +491,12 @@ describe("createBillsManifest: a move for the text alone is confirmed from the r
       expect(rawListings(GUID)).toHaveLength(1);
     });
 
-    it("a row with the d1 basis of a release of 2026-10-28 to 2026-11-12", async () => {
+    it.each(["d1", "d2"] as const)("a row with the %s basis of an older release", async (version) => {
       const pre = storeRaw(GUID, "pre");
       const run = storeRaw(GUID, "run");
       mockS3.putAt(keyOf(GUID), patch, "2026-11-17T01:51:25.000Z", written(textOf(GUID, "pre"), run));
       mockS3.putAt(keyOf(GUID), summary, "2026-11-17T01:51:27.000Z", written(textOf(GUID, "run"), run));
-      seedRow(manifestRow(patch, patch.storedAt, { dateBasis: legacyBasisOf(patch, textOf(GUID, "pre")) }));
+      seedRow(manifestRow(patch, patch.storedAt, { dateBasis: legacyBasisOf(patch, textOf(GUID, "pre"), version) }));
 
       await handler(event(GUID));
 
@@ -504,7 +505,7 @@ describe("createBillsManifest: a move for the text alone is confirmed from the r
           decision: "kept",
           moves: [],
           decidedBy: "dateBasis",
-          basis: "d1",
+          basis: version,
           sameDay: "same",
           textVersionCheck: evidence({ newRawVersion: run, baseRawVersion: pre }),
         }),
@@ -712,12 +713,12 @@ describe("createBillsManifest: a move for the text alone is confirmed from the r
     ]);
   });
 
-  describe("rollback: the release before this one reads a kept row's d2 basis as usual (RUNBOOK 2.4)", () => {
+  describe("rollback of the check alone: a kept row's basis is then judged as usual (RUNBOOK 2.4)", () => {
     const GUID: FixtureGuid = "BILLS-119hr7349";
 
-    /** The handler as the release before the check: every text-only move moves (no source-raw-version, as before). */
-    const loadOlderRelease = (): typeof handler => {
-      let older!: typeof handler;
+    /** The handler without the check: every text-only move moves (no source-raw-version), as before 2026-11-17. */
+    const loadWithoutCheck = (): typeof handler => {
+      let unchecked!: typeof handler;
       jest.isolateModules(() => {
         jest.doMock("../shared/textVersionEvidence", () => ({
           ...jest.requireActual("../shared/textVersionEvidence"),
@@ -730,10 +731,10 @@ describe("createBillsManifest: a move for the text alone is confirmed from the r
             skipped: 0,
           }),
         }));
-        older = require("../handlers/createBillsManifest").handler;
+        unchecked = require("../handlers/createBillsManifest").handler;
       });
       jest.dontMock("../shared/textVersionEvidence");
-      return older;
+      return unchecked;
     };
 
     /** The row kept by the check (hr7349's summary of the run), and a later processed version stored after it. */
@@ -748,7 +749,7 @@ describe("createBillsManifest: a move for the text alone is confirmed from the r
         return { run, rowAt, next: next.doc, nextRawVersion: next.rawVersion, saved: structuredClone(mockTable) };
       };
 
-    it("a later version of the same text (a cosponsor refill) is kept by both releases", async () => {
+    it("a later version of the same text (a cosponsor refill) is kept with the check and without it", async () => {
       const { rowAt, saved } = await keptThen((summary) => ({
         doc: { ...summary, storedAt: "2026-11-20T09:00:00.000Z", cosponsors: [...summary.cosponsors, "C000001"] },
         textHash: textOf(GUID, "run"),
@@ -757,13 +758,13 @@ describe("createBillsManifest: a move for the text alone is confirmed from the r
 
       await handler(event(GUID));
       mockTable = structuredClone(saved);
-      await loadOlderRelease()(event(GUID));
+      await loadWithoutCheck()(event(GUID));
 
       const kept = expect.objectContaining({
         decision: "kept",
         moves: [],
         decidedBy: "dateBasis",
-        basis: "d2",
+        basis: "d3",
         textVersionCheck: null,
         rowUpdatedAt: rowAt,
       });
@@ -771,7 +772,7 @@ describe("createBillsManifest: a move for the text alone is confirmed from the r
       expect(mockTable.get(`BILL_GUID|${GUID}`)).toEqual(lookup(GUID, rowAt));
     });
 
-    it("another text of the version already listed is kept by this release and moved by the older one", async () => {
+    it("another text of the version already listed is kept by the check and moved without it", async () => {
       // A re-fetch whose XML differs for the same listed version and title (a star print, a re-issued file).
       const { run, rowAt, next, nextRawVersion, saved } = await keptThen((summary) => {
         const reissued = rawCopy(GUID, "run");
@@ -787,17 +788,17 @@ describe("createBillsManifest: a move for the text alone is confirmed from the r
       await handler(event(GUID));
       expect(mockTable.get(`BILL_GUID|${GUID}`)).toEqual(lookup(GUID, rowAt));
       mockTable = structuredClone(saved);
-      await loadOlderRelease()(event(GUID));
+      await loadWithoutCheck()(event(GUID));
       expect(mockTable.get(`BILL_GUID|${GUID}`)).toEqual(lookup(GUID, next.storedAt));
 
       expect(dateLines()).toEqual([
         expect.objectContaining({
           decision: "kept",
           moves: [],
-          basis: "d2",
+          basis: "d3",
           textVersionCheck: evidence({ newRawVersion: nextRawVersion, baseRawVersion: run }),
         }),
-        expect.objectContaining({ decision: "moved", moves: ["textVersion"], decidedBy: "dateBasis", basis: "d2" }),
+        expect.objectContaining({ decision: "moved", moves: ["textVersion"], decidedBy: "dateBasis", basis: "d3" }),
       ]);
     });
   });
