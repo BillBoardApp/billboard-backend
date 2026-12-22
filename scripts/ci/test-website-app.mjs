@@ -1,7 +1,8 @@
 // Unit checks for website/app.js, the shared-bill page, run without a browser. A wrong "did not become law" on
 // a bill that was signed is a public factual error, so the ended note (REL-46, website content review 5.4)
 // is checked against faked dates: January 3 before and after noon Eastern, February 1, resolutions, Passed bills,
-// and a later Congress. Also the app's action list, the roll-call tallies, Report a problem and the source link.
+// and a later Congress. Also the one-chamber stamps and line (UX-38), the app's action list, the roll-call tallies,
+// Report a problem and the source link.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -10,7 +11,10 @@ import vm from "node:vm";
 
 const appPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../website/app.js");
 
-// Enough of a browser for app.js to load on the landing route; the functions under test touch no page.
+// The page's elements, for the one check that draws; empty otherwise.
+const page = new Map();
+
+// Enough of a browser for app.js to load on the landing route; the other functions under test touch no page.
 const context = vm.createContext({
   URL,
   URLSearchParams,
@@ -18,7 +22,8 @@ const context = vm.createContext({
   console,
   window: { location: { pathname: "/", search: "" } },
   document: {
-    getElementById: () => null,
+    getElementById: (id) => page.get(id) ?? null,
+    createElement: (tag) => ({ tag }),
     querySelector: () => null,
     body: { dataset: {} },
     head: null,
@@ -27,7 +32,7 @@ const context = vm.createContext({
 });
 vm.runInContext(readFileSync(appPath, "utf8"), context, { filename: "website/app.js" });
 const app = vm.runInContext(
-  "({ endedNote, timelineActions, timelineText, timelineTypeLabel, findIntroduction, chamberTallies, tallySpoken, tallyCaption, reportProblemUrl, billSource, congressGovUrl, STATUS_STAMP_CLASSES, outcomeStamp })",
+  "({ endedNote, endedLines, oneChamberPassage, renderEndedNote, timelineActions, timelineText, timelineTypeLabel, findIntroduction, chamberTallies, tallySpoken, tallyCaption, reportProblemUrl, billSource, congressGovUrl, STATUS_STAMP_CLASSES, outcomeStamp })",
   context,
 );
 
@@ -181,6 +186,108 @@ check("without the flag the stamps are as before: outcomes only", () => {
   assert.equal(stampOf("Updated"), null);
   assert.equal(stampOf(""), null);
   assert.equal(app.outcomeStamp(null), null);
+});
+
+// A bill that has passed one chamber only says which (UX-38), by the rule app 1.3 uses: the chamber the bill began in
+// has a dated passage (code 8000 or 17000) and the other has none.
+const housePassage = { actionCode: "8000", actionDate: "2026-03-05", text: "Passed/agreed to in House: On passage Passed by the Yeas and Nays: 231 - 196.", type: "Floor" };
+const senatePassage = { actionCode: "17000", actionDate: "2026-05-14", text: "Passed/agreed to in Senate: Passed Senate by Unanimous Consent.", type: "Floor" };
+const presented = { actionCode: "28000", actionDate: "2026-06-01", text: "Presented to President.", type: "President" };
+const PASSED = ["Passed", "stamp-passed"];
+const PASSED_HOUSE = ["Passed House", "stamp-passed"];
+const PASSED_SENATE = ["Passed Senate", "stamp-passed"];
+const billStampOf = (...args) => stampOf("", bill(...args));
+
+check("a bill that has passed one chamber is stamped Passed House or Passed Senate", () => {
+  const none = [];
+  const both = [senatePassage, housePassage];
+  // [bill type, no passage, House only, Senate only, both]
+  const table = [
+    ["hr", PASSED, PASSED_HOUSE, PASSED, PASSED],
+    ["hjres", PASSED, PASSED_HOUSE, PASSED, PASSED],
+    ["hconres", PASSED, PASSED_HOUSE, PASSED, PASSED],
+    ["s", PASSED, PASSED, PASSED_SENATE, PASSED],
+    ["sjres", PASSED, PASSED, PASSED_SENATE, PASSED],
+    ["sconres", PASSED, PASSED, PASSED_SENATE, PASSED],
+    // One chamber's own: agreed to there, it is finished.
+    ["hres", PASSED, PASSED, PASSED, PASSED],
+    ["sres", PASSED, PASSED, PASSED, PASSED],
+    ["zz", PASSED, PASSED, PASSED, PASSED],
+    // The URL slug names the same type.
+    ["house-bill", PASSED, PASSED_HOUSE, PASSED, PASSED],
+  ];
+  for (const [type, ...expected] of table) {
+    [none, [housePassage], [senatePassage], both].forEach((actions, index) => {
+      assert.deepEqual(billStampOf(type, "Passed", { actions }), expected[index], `${type} ${index}`);
+    });
+  }
+});
+
+check("only a Passed bill that is not vetoed says which chamber", () => {
+  const actions = [housePassage];
+  assert.deepEqual(billStampOf("hr", "Passed", { actions, vetoed: true }), ["Vetoed", "stamp-vetoed"]);
+  assert.deepEqual(billStampOf("hr", "Failed", { actions }), ["Failed", "stamp-failed"]);
+  assert.deepEqual(billStampOf("hr", "Finalized", { actions }), ["Became law", "stamp-became-law"]);
+  assert.equal(billStampOf("hr", "Updated", { actions }), null);
+});
+
+check("a passage counts by its code and a real day, never by its text", () => {
+  const stamp = (action) => billStampOf("hr", "Passed", { actions: [{ ...housePassage, ...action }] });
+  assert.deepEqual(stamp({ actionDate: "2026-03-05T17:04:00Z" }), PASSED_HOUSE);
+  for (const actionDate of [undefined, "", "March 5, 2026", "2026-3-5", "2026-02-30", "2026-13-01"]) {
+    assert.deepEqual(stamp({ actionDate }), PASSED, String(actionDate));
+  }
+  // The House's own floor line for the same vote, a vote over a veto and an uncoded line are not passages.
+  for (const actionCode of ["H37100", "32000", undefined]) assert.deepEqual(stamp({ actionCode }), PASSED, String(actionCode));
+  assert.deepEqual(plain([null, {}, { actions: null }].map((value) => app.oneChamberPassage(value))), ["", "", ""]);
+});
+
+check("from February 1 the ended note says how far the bill got, in the app's words", () => {
+  const lines = (now, ...args) => plain(app.endedLines(bill(...args), now));
+  const houseOnly = { actions: [housePassage] };
+  assert.deepEqual(lines(FEB_1, "hr", "Passed", houseOnly), ["Passed the House only.", BILL_NOTE]);
+  assert.deepEqual(lines(FEB_1, "s", "Passed", { actions: [senatePassage] }), ["Passed the Senate only.", BILL_NOTE]);
+  // Whatever the status: the actions say how far it got.
+  assert.deepEqual(lines(FEB_1, "s", "Failed", { actions: [senatePassage] }), ["Passed the Senate only.", BILL_NOTE]);
+  assert.deepEqual(lines(FEB_1, "hr", "Updated", houseOnly), ["Passed the House only.", BILL_NOTE]);
+  // Never before the note itself.
+  assert.deepEqual(lines(at("2026-12-18T12:00:00Z"), "hr", "Passed", houseOnly), []);
+  assert.deepEqual(lines(JAN_31_LATE, "hr", "Passed", houseOnly), []);
+});
+
+check("no one-chamber line when the bill got further, or no note stands", () => {
+  const lines = (...args) => plain(app.endedLines(bill(...args), FEB_1));
+  const signed = { actionDate: "2027-01-05", text: "Signed by President.", type: "President" };
+  const vetoed = { actionCode: "31000", actionDate: "2026-06-05", text: "Vetoed by President.", type: "President" };
+  assert.deepEqual(lines("hr", "Passed", { actions: [senatePassage, housePassage] }), [BILL_NOTE]);
+  assert.deepEqual(lines("hr", "Passed", { actions: [presented, housePassage] }), [BILL_NOTE]);
+  assert.deepEqual(lines("hr", "Failed", { actions: [{ ...vetoed, type: "Floor" }, housePassage], vetoed: true }), [BILL_NOTE]);
+  assert.deepEqual(lines("hr", "Failed", { actions: [{ ...vetoed, actionCode: "33000", type: "Veto" }, housePassage] }), [BILL_NOTE]);
+  assert.deepEqual(lines("hr", "Passed"), [BILL_NOTE]);
+  assert.deepEqual(lines("hr", "Passed", { actions: [signed, housePassage] }), []);
+  assert.deepEqual(lines("hconres", "Passed", { actions: [housePassage] }), []);
+  assert.deepEqual(lines("hres", "Passed", { actions: [housePassage] }), []);
+});
+
+check("a bill whose first chamber's passage is not in its stored actions never says one chamber only", () => {
+  // A bill reaches the Senate only once the House passed it, and only the newest 250 actions are stored: a House bill
+  // with the Senate's passage alone passed both.
+  const senateOnly = { actions: [senatePassage] };
+  assert.deepEqual(billStampOf("hr", "Passed", senateOnly), PASSED);
+  assert.deepEqual(plain(app.endedLines(bill("hr", "Passed", senateOnly), FEB_1)), [BILL_NOTE]);
+});
+
+check("the one-chamber line is drawn over the ended note", () => {
+  const drawn = (lines) => {
+    const target = { children: [], classList: { toggle: (_, hidden) => (target.hidden = hidden) }, replaceChildren: (...nodes) => (target.children = nodes) };
+    page.set("bill-ended", target);
+    app.renderEndedNote(lines);
+    page.clear();
+    return [target.hidden, ...target.children.map((node) => (typeof node === "string" ? node : `<${node.tag}>`))];
+  };
+  assert.deepEqual(drawn(["Passed the House only.", BILL_NOTE]), [false, "Passed the House only.", "<br>", BILL_NOTE]);
+  assert.deepEqual(drawn([BILL_NOTE]), [false, BILL_NOTE]);
+  assert.deepEqual(drawn([]), [undefined]);
 });
 
 check("the veto line is labelled Veto by its code, as Congress.gov types it President", () => {
