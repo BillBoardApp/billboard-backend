@@ -199,11 +199,7 @@ const shortTitlesOf = (guid: string): Item =>
  * The exact row CreateBillsManifest writes for `doc` at `updatedAt`; with `stamp`, the contentHash, date basis and
  * documentStoredAt of a release since 2026-10-28, and the short titles (a legacy row has none).
  */
-const manifestRow = (
-  doc: ProcessedDoc,
-  updatedAt: string,
-  stamp?: { dateBasis: string; voteCount?: string },
-): Item => ({
+const manifestRow = (doc: ProcessedDoc, updatedAt: string, stamp?: { dateBasis: string }): Item => ({
   pk: { S: "BILL" },
   sk: { S: `${updatedAt}#${doc.guid}` },
   guid: { S: doc.guid },
@@ -216,7 +212,6 @@ const manifestRow = (
   lifeAreas: { L: doc.lifeAreas.map((value) => ({ S: value })) },
   sponsors: { L: doc.sponsors.map((value) => ({ S: value })) },
   cosponsors: { L: doc.cosponsors.map((value) => ({ S: value })) },
-  voteCount: { N: stamp?.voteCount ?? "0" },
   ...(stamp
     ? {
         contentHash: { S: billContentHash(doc) },
@@ -657,12 +652,12 @@ describe("createBillsManifest: a move for the text alone is confirmed from the r
     });
   });
 
-  it("reads the raw copies once per upsert when a concurrent vote count cancels the first write", async () => {
+  it("reads the raw copies once per upsert when a concurrent write of the row cancels the first", async () => {
     const guid: FixtureGuid = "BILLS-119hr7349";
     const { pre, run, rowAt, after } = textOnlyVersion(guid);
     mockBeforeTransaction = async () => {
       const key = `BILL|${rowAt}#${guid}`;
-      mockTable.set(key, { ...mockTable.get(key)!, voteCount: { N: "5" } });
+      mockTable.set(key, { ...mockTable.get(key)!, introducedDate: { S: "2026-01-02" } });
     };
 
     const response = await handler(event(guid));
@@ -671,10 +666,8 @@ describe("createBillsManifest: a move for the text alone is confirmed from the r
     expect(mockDdbCommands.filter((command) => command.__type === "TransactWriteItems")).toHaveLength(2);
     expect(rawListings(guid)).toHaveLength(1);
     expect(rawGets(guid)).toEqual([run, pre, "current"]);
-    // The kept write lands with the count written in between.
-    expect(table()).toEqual(
-      tableWith(manifestRow(after, rowAt, { dateBasis: basisOf(after, textOf(guid, "run")), voteCount: "5" })),
-    );
+    // The kept write lands over the row written in between.
+    expect(table()).toEqual(tableWith(manifestRow(after, rowAt, { dateBasis: basisOf(after, textOf(guid, "run")) })));
     expect(dateLines()).toEqual([
       expect.objectContaining({ decision: "kept", textVersionCheck: expect.objectContaining({ newRawVersion: run }) }),
     ]);
@@ -685,11 +678,11 @@ describe("createBillsManifest: a move for the text alone is confirmed from the r
 
   it("counts an unconfirmed check once per committed upsert, not once per attempt", async () => {
     const guid: FixtureGuid = "BILLS-119hr7349";
-    // The base copy expired: unconfirmed, so the row moves; a concurrent vote count cancels the first write.
+    // The base copy expired: unconfirmed, so the row moves; a concurrent write of the row cancels the first.
     const { run, rowAt, after } = textOnlyVersion(guid, { rawCopies: ["run"] });
     mockBeforeTransaction = async () => {
       const key = `BILL|${rowAt}#${guid}`;
-      mockTable.set(key, { ...mockTable.get(key)!, voteCount: { N: "5" } });
+      mockTable.set(key, { ...mockTable.get(key)!, introducedDate: { S: "2026-01-02" } });
     };
 
     const response = await handler(event(guid));
@@ -698,9 +691,9 @@ describe("createBillsManifest: a move for the text alone is confirmed from the r
     expect(mockDdbCommands.filter((command) => command.__type === "TransactWriteItems")).toHaveLength(2);
     expect(rawListings(guid)).toHaveLength(1);
     expect(rawGets(guid)).toEqual([run, "current"]);
-    // The moved write lands with the count written in between.
+    // The moved write lands over the row written in between.
     expect(table()).toEqual(
-      tableWith(manifestRow(after, after.storedAt, { dateBasis: basisOf(after, textOf(guid, "run")), voteCount: "5" })),
+      tableWith(manifestRow(after, after.storedAt, { dateBasis: basisOf(after, textOf(guid, "run")) })),
     );
     expect(dateLines()).toEqual([
       expect.objectContaining({

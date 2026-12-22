@@ -759,7 +759,7 @@ describe("--apply", () => {
     expect(updates).toHaveLength(4);
     for (const { input } of updates) {
       expect(input.Key!.pk).toEqual({ S: "BILL" });
-      // Only the two lists are set, never updatedAt, the key, the version or the vote count.
+      // Only the two lists are set, never updatedAt, the key or the version.
       const setNames = String(input.UpdateExpression)
         .replace(/^SET /, "")
         .split(/,\s*/)

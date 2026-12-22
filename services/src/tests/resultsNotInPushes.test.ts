@@ -306,7 +306,7 @@ const buildWorld = (): InMemoryDynamo => {
         billType: { S: bill.billType },
         billStatus: { S: String(current.billStatus) },
         updatedAt: { S: "2026-10-15T12:00:00.000Z" },
-        // As BillStatsAggregator writes it on every bill's row (prod rows carry it).
+        // As BillStatsAggregator stored it on every bill's row before UX-40 (prod rows may still carry it).
         voteCount: { N: String(results.manifestVoteCount) },
         voteCountComputedFrom: { S: "2026-03-12T09:30:00.000Z" },
       },

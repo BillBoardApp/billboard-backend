@@ -28,8 +28,8 @@ import { conditionalCheckFailed, evaluateCondition, type ConditionInput } from "
  * a text or payload carries none of them.
  *
  * Production holds a bill's results in three places: the BillStats row (the payload GET /bill-stats
- * serves), the UserFeedback rows themselves (read through the bill-id index) and the voteCount that
- * BillStatsAggregator still writes on the bill's BillsManifest row. seedResults builds all three from
+ * serves), the UserFeedback rows themselves (read through the bill-id index) and, on a BillsManifest
+ * row last written before UX-40, the voteCount BillStatsAggregator stored. seedResults builds all three from
  * one set of synthetic votes with distinctive counts, through the same fold and writer the aggregator
  * uses, and findResultLeaks reports any of those counts or percentages, any results-shaped key and
  * any results wording found in a text or payload.
@@ -268,7 +268,7 @@ export interface SeededResults {
   stats: BillStatsResponse;
   /** The BillStats row, exactly as writeCachedStats stores it (what GET /bill-stats reads). */
   statsItem: Item;
-  /** The voteCount BillStatsAggregator writes on the bill's BillsManifest row (verified Yea + Nay). */
+  /** The voteCount BillStatsAggregator stored on the bill's BillsManifest row before UX-40 (verified Yea + Nay). */
   manifestVoteCount: number;
 }
 

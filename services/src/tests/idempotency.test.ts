@@ -313,7 +313,6 @@ describe("createBillsManifest — stale event skip (idempotency)", () => {
     mockDynamoSend.mockReset();
     mockDynamoSend.mockImplementation((cmd: DynamoCommand) => {
       if (cmd.__type === "GetItemCommand") return Promise.resolve({ Item: { manifestSk: { S: expectedSk } } });
-      if (cmd.__type === "GetItemCommand") return Promise.resolve({ Item: { voteCount: { N: "0" } } });
       if (cmd.__type === "PutItemCommand") return Promise.resolve({});
       if (cmd.__type === "DeleteItemCommand") return Promise.resolve({});
       return Promise.resolve({});
@@ -387,7 +386,6 @@ describe("createBillsManifest — stale event skip (idempotency)", () => {
     expect([...items.keys()].sort()).toEqual([`BILL_GUID|${guid}`, `BILL|${rowSk}`]);
     expect(items.get(`BILL|${rowSk}`)).toMatchObject({
       updatedAt: { S: earlier.storedAt },
-      voteCount: { N: "5" },
       cosponsors: { L: [{ S: "C000001" }, { S: "C000002" }] },
       contentHash: { S: billContentHash(refilled) },
     });

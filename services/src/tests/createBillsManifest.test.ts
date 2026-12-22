@@ -222,6 +222,10 @@ const buildDdbMock = (ddbItems: Items) => (cmd: DdbCommand) => {
       evaluateCondition(ddbItems[keys[idx]], op.Put ?? op.Delete ?? op.Update) ? "None" : "ConditionalCheckFailed",
     );
     if (codes.some((code) => code !== "None")) throw transactionCanceled(codes);
+    // Rows an older release wrote carry a vote count nothing reads (UX-40): no write may carry it on.
+    if (ops.some((op) => op.Put?.Item && Object.keys(op.Put.Item).some((name) => name.startsWith("voteCount")))) {
+      throw new Error("A manifest write carries a vote count");
+    }
     ops.forEach((op, idx) => {
       if (op.Put) ddbItems[keys[idx]] = op.Put.Item!;
       else if (op.Update) ddbItems[keys[idx]] = applyUpdate(ddbItems[keys[idx]], op.Update);
@@ -354,7 +358,7 @@ describe("createBillsManifest handler", () => {
     expect(stored.updatedAt.S).toBe("2025-12-31T09:15:00.000Z");
     expect(stored.pk.S).toBe("BILL");
     expect(stored.sk.S).toBe("2025-12-31T09:15:00.000Z#BILLS-108s922");
-    expect(stored.voteCount.N).toBe("0");
+    expect(stored).not.toHaveProperty("voteCount");
     expect(lookupItems[0].manifestSk.S).toBe("2025-12-31T09:15:00.000Z#BILLS-108s922");
 
     const sqsCall = mockSqsSend.mock.calls[0]?.[0]?.input;
@@ -454,7 +458,7 @@ describe("createBillsManifest handler", () => {
     expect(stored!.title.S).toBe("Naturalization Act");
     expect(stored!.updatedAt.S).toBe("2026-01-05T10:30:00.000Z");
     expect(stored!.sk.S).toBe("2026-01-05T10:30:00.000Z#BILLS-108s922");
-    expect(stored!.voteCount.N).toBe("42");
+    expect(stored).not.toHaveProperty("voteCount");
     // Old SK should be gone
     expect(ddbItems[ddbKey("BILL", oldSk)]).toBeUndefined();
     const lookup = items.find((item: Item) => item.pk?.S === "BILL_GUID");
@@ -555,7 +559,7 @@ describe("createBillsManifest handler", () => {
 
     const stored = ddbItems[ddbKey("BILL", existingSk)];
     expect(stored).toBeDefined();
-    expect(stored.voteCount.N).toBe("42");
+    expect(stored).not.toHaveProperty("voteCount");
     expect(stored.billStatus.S).toBe("Failed");
 
     const lookup = ddbItems[ddbKey("BILL_GUID", "BILLS-108s922")];
@@ -793,7 +797,8 @@ describe("createBillsManifest handler", () => {
       ],
     };
 
-    const seedExisting = (voteCount = "42", rowGuid = guid): Items => {
+    /** A row an older release wrote, with the vote count it stored. */
+    const seedExisting = (rowGuid = guid): Items => {
       const sk = `2026-01-01T00:00:00.000Z#${rowGuid}`;
       return {
         [ddbKey("BILL", sk)]: {
@@ -803,7 +808,8 @@ describe("createBillsManifest handler", () => {
           billType: { S: "senate-bill" },
           title: { S: "Old Title" },
           updatedAt: { S: "2026-01-01T00:00:00.000Z" },
-          voteCount: { N: voteCount },
+          voteCount: { N: "42" },
+          voteCountComputedFrom: { S: "2026-01-01T09:00:00.000Z" },
         },
         [ddbKey("BILL_GUID", rowGuid)]: {
           pk: { S: "BILL_GUID" },
@@ -813,6 +819,12 @@ describe("createBillsManifest handler", () => {
           updatedAt: { S: "2026-01-01T00:00:00.000Z" },
         },
       };
+    };
+
+    /** Another write of the row at the old key: the storedAt of the document it then reflects. */
+    const rewriteRow = (ddbItems: Items, storedAt: string) => {
+      const oldKey = ddbKey("BILL", oldSk);
+      ddbItems[oldKey] = { ...ddbItems[oldKey], documentStoredAt: { S: storedAt } };
     };
 
     // The document has an action after the row's date, so the row moves (RUNBOOK 4.9).
@@ -875,24 +887,19 @@ describe("createBillsManifest handler", () => {
       expect(deleteOld.Delete).toMatchObject({
         Key: { pk: { S: "BILL" }, sk: { S: oldSk } },
         ConditionExpression:
-          "#voteCount = :observedVoteCount AND attribute_not_exists(#computedFrom) AND " +
           "attribute_not_exists(#contentHash) AND attribute_not_exists(#dateBasis) AND " +
           "attribute_not_exists(#documentStoredAt) AND attribute_not_exists(#introducedDate) AND " +
           "attribute_not_exists(#shortTitles)",
         ExpressionAttributeNames: {
-          "#voteCount": "voteCount",
-          "#computedFrom": "voteCountComputedFrom",
           "#contentHash": "contentHash",
           "#dateBasis": "dateBasis",
           "#documentStoredAt": "documentStoredAt",
           "#introducedDate": "introducedDate",
           "#shortTitles": "shortTitles",
         },
-        ExpressionAttributeValues: { ":observedVoteCount": { N: "42" } },
       });
       expect(putNew.Put!.Item).toMatchObject({
         sk: { S: newSk },
-        voteCount: { N: "42" },
         documentStoredAt: { S: "2026-01-05T10:30:00.000Z" },
       });
       expect(putNew.Put!.ConditionExpression).toBeUndefined();
@@ -914,81 +921,45 @@ describe("createBillsManifest handler", () => {
       expect(transactCalls()).toHaveLength(1);
       const [deleteOld, putNew, putLookup] = transactCalls()[0][0].input.TransactItems;
       expect(deleteOld.Delete!.Key).toEqual({ pk: { S: "BILL" }, sk: { S: oldSk } });
-      expect(putNew.Put!.Item).toMatchObject({ sk: { S: newSk }, guid: { S: guid }, voteCount: { N: "42" } });
+      expect(putNew.Put!.Item).toMatchObject({ sk: { S: newSk }, guid: { S: guid } });
       expect(putLookup.Put!.Item).toMatchObject({ sk: { S: guid }, guid: { S: guid }, manifestSk: { S: newSk } });
       const puts = transactCalls().flatMap(([cmd]) => cmd.input.TransactItems.filter((item: TransactOp) => item.Put));
       expect(puts.filter((item: TransactOp) => item.Put!.Item!.sk.S === "BILLS-108s922is")).toEqual([]);
       expect(Object.keys(ddbItems).sort()).toEqual([ddbKey("BILL", newSk), ddbKey("BILL_GUID", guid)].sort());
     });
 
-    it("re-reads and keeps a vote count written between the read and the transaction", async () => {
-      const ddbItems = seedExisting("42");
+    it("re-reads when another write changed the row between the read and the transaction", async () => {
+      const ddbItems = seedExisting();
       serveBill();
       const base = buildDdbMock(ddbItems);
       let raced = false;
       mockDdbSend.mockImplementation((cmd: DdbCommand) => {
         if (cmd.__type === "TransactWriteItemsCommand" && !raced) {
           raced = true;
-          // billStatsAggregator lands a new count on the old row first.
-          ddbItems[ddbKey("BILL", oldSk)] = { ...ddbItems[ddbKey("BILL", oldSk)], voteCount: { N: "43" } };
+          rewriteRow(ddbItems, "2026-01-01T00:00:00.000Z");
         }
         return base(cmd);
       });
 
       const res = await handler(asSqsEvent(updateEvent));
+
       expect(res.statusCode).toBe(200);
       expect(transactCalls()).toHaveLength(2);
+      const deletes = transactCalls().map(([cmd]) => cmd.input.TransactItems[0].Delete!);
+      expect(deletes[0].ConditionExpression).toContain("attribute_not_exists(#documentStoredAt)");
+      expect(deletes[1].ExpressionAttributeValues).toEqual({
+        ":observedDocumentStoredAt": { S: "2026-01-01T00:00:00.000Z" },
+      });
       expect(ddbItems[ddbKey("BILL", oldSk)]).toBeUndefined();
-      expect(ddbItems[ddbKey("BILL", newSk)].voteCount.N).toBe("43");
+      expect(ddbItems[ddbKey("BILL", newSk)].title.S).toBe("Naturalization Act");
       expect(ddbItems[ddbKey("BILL_GUID", guid)].manifestSk.S).toBe(newSk);
-    });
-
-    it("carries voteCountComputedFrom with the count and re-reads when a recompute changed it", async () => {
-      const ddbItems = seedExisting("42");
-      ddbItems[ddbKey("BILL", oldSk)].voteCountComputedFrom = { S: "2026-01-04T00:00:00.000Z" };
-      serveBill();
-      const base = buildDdbMock(ddbItems);
-      let raced = false;
-      mockDdbSend.mockImplementation((cmd: DdbCommand) => {
-        if (cmd.__type === "TransactWriteItemsCommand" && !raced) {
-          raced = true;
-          // A later recompute stores the same count: only voteCountComputedFrom moves.
-          ddbItems[ddbKey("BILL", oldSk)] = {
-            ...ddbItems[ddbKey("BILL", oldSk)],
-            voteCountComputedFrom: { S: "2026-01-05T09:00:00.000Z" },
-          };
-        }
-        return base(cmd);
-      });
-
-      const res = await handler(asSqsEvent(updateEvent));
-
-      expect(res.statusCode).toBe(200);
-      expect(transactCalls()).toHaveLength(2);
-      expect(transactCalls()[0][0].input.TransactItems[0].Delete).toMatchObject({
-        ConditionExpression:
-          "#voteCount = :observedVoteCount AND #computedFrom = :observedComputedFrom AND " +
-          "attribute_not_exists(#contentHash) AND attribute_not_exists(#dateBasis) AND " +
-          "attribute_not_exists(#documentStoredAt) AND attribute_not_exists(#introducedDate) AND " +
-          "attribute_not_exists(#shortTitles)",
-        ExpressionAttributeValues: {
-          ":observedVoteCount": { N: "42" },
-          ":observedComputedFrom": { S: "2026-01-04T00:00:00.000Z" },
-        },
-      });
-      expect(ddbItems[ddbKey("BILL", newSk)]).toMatchObject({
-        voteCount: { N: "42" },
-        voteCountComputedFrom: { S: "2026-01-05T09:00:00.000Z" },
-      });
       const reads = mockDdbSend.mock.calls
         .map(([cmd]: [DdbCommand]) => cmd)
         .filter((cmd: DdbCommand) => cmd.__type === "GetItemCommand" && cmd.input.Key!.pk.S === "BILL");
       expect(reads[0].input).toMatchObject({
         ProjectionExpression:
-          "voteCount, #computedFrom, #updatedAt, #billStatus, #contentHash, #dateBasis, #documentStoredAt, " +
-          "#introducedDate, #shortTitles",
+          "#updatedAt, #billStatus, #contentHash, #dateBasis, #documentStoredAt, #introducedDate, #shortTitles",
         ExpressionAttributeNames: {
-          "#computedFrom": "voteCountComputedFrom",
           "#updatedAt": "updatedAt",
           "#billStatus": "billStatus",
           "#contentHash": "contentHash",
@@ -1001,8 +972,34 @@ describe("createBillsManifest handler", () => {
       });
     });
 
-    it("keeps the count when the sort key is unchanged by conditioning the in-place put", async () => {
-      const ddbItems = seedExisting("7");
+    it("drops the vote count an older release stored, with no re-read when that release writes one meanwhile (UX-40)", async () => {
+      const ddbItems = seedExisting();
+      serveBill();
+      const base = buildDdbMock(ddbItems);
+      let raced = false;
+      mockDdbSend.mockImplementation((cmd: DdbCommand) => {
+        if (cmd.__type === "TransactWriteItemsCommand" && !raced) {
+          raced = true;
+          // The older billStatsAggregator, still running while this release rolls out, lands a new count first.
+          ddbItems[ddbKey("BILL", oldSk)] = {
+            ...ddbItems[ddbKey("BILL", oldSk)],
+            voteCount: { N: "43" },
+            voteCountComputedFrom: { S: "2026-01-05T09:00:00.000Z" },
+          };
+        }
+        return base(cmd);
+      });
+
+      await handler(asSqsEvent(updateEvent));
+
+      expect(transactCalls()).toHaveLength(1);
+      expect(Object.keys(ddbItems).sort()).toEqual([ddbKey("BILL", newSk), ddbKey("BILL_GUID", guid)].sort());
+      expect(ddbItems[ddbKey("BILL", newSk)]).not.toHaveProperty("voteCount");
+      expect(ddbItems[ddbKey("BILL", newSk)]).not.toHaveProperty("voteCountComputedFrom");
+    });
+
+    it("conditions the in-place put on the row as read when the sort key is unchanged", async () => {
+      const ddbItems = seedExisting();
       // Same snapshot time as the existing row, so the row is rewritten in place.
       serveBill("2026-01-01T00:00:00.000Z");
       const base = buildDdbMock(ddbItems);
@@ -1010,7 +1007,7 @@ describe("createBillsManifest handler", () => {
       mockDdbSend.mockImplementation((cmd: DdbCommand) => {
         if (cmd.__type === "TransactWriteItemsCommand" && !raced) {
           raced = true;
-          ddbItems[ddbKey("BILL", oldSk)] = { ...ddbItems[ddbKey("BILL", oldSk)], voteCount: { N: "8" } };
+          rewriteRow(ddbItems, "2026-01-01T00:00:00.000Z");
         }
         return base(cmd);
       });
@@ -1019,12 +1016,11 @@ describe("createBillsManifest handler", () => {
       const firstAttempt = transactCalls()[0][0].input.TransactItems;
       expect(firstAttempt).toHaveLength(2);
       expect(firstAttempt[0].Put!.ConditionExpression).toBe(
-        "#voteCount = :observedVoteCount AND attribute_not_exists(#computedFrom) AND " +
-          "attribute_not_exists(#contentHash) AND attribute_not_exists(#dateBasis) AND " +
+        "attribute_not_exists(#contentHash) AND attribute_not_exists(#dateBasis) AND " +
           "attribute_not_exists(#documentStoredAt) AND attribute_not_exists(#introducedDate) AND " +
           "attribute_not_exists(#shortTitles)",
       );
-      expect(ddbItems[ddbKey("BILL", oldSk)].voteCount.N).toBe("8");
+      expect(transactCalls()).toHaveLength(2);
       expect(ddbItems[ddbKey("BILL", oldSk)].title.S).toBe("Naturalization Act");
     });
 
@@ -1053,15 +1049,15 @@ describe("createBillsManifest handler", () => {
       expect(ddbItems[ddbKey("BILL_GUID", guid)].manifestSk.S).toBe(newerSk);
     });
 
-    it("reports the record as failed after repeated conflicts without losing the stored count", async () => {
-      const ddbItems = seedExisting("10");
+    it("reports the record as failed after repeated conflicts and leaves the row as the others wrote it", async () => {
+      const ddbItems = seedExisting();
       serveBill();
       const base = buildDdbMock(ddbItems);
-      let count = 10;
+      let writes = 0;
       mockDdbSend.mockImplementation((cmd: DdbCommand) => {
         if (cmd.__type === "TransactWriteItemsCommand") {
-          count += 1;
-          ddbItems[ddbKey("BILL", oldSk)] = { ...ddbItems[ddbKey("BILL", oldSk)], voteCount: { N: String(count) } };
+          writes += 1;
+          rewriteRow(ddbItems, `2026-01-01T00:00:0${writes}.000Z`);
         }
         return base(cmd);
       });
@@ -1069,7 +1065,10 @@ describe("createBillsManifest handler", () => {
       const res = await handler(asSqsEvent(updateEvent));
       expect(res.batchItemFailures).toEqual([{ itemIdentifier: "m-update" }]);
       expect(transactCalls()).toHaveLength(3);
-      expect(ddbItems[ddbKey("BILL", oldSk)].voteCount.N).toBe("13");
+      expect(ddbItems[ddbKey("BILL", oldSk)]).toMatchObject({
+        title: { S: "Old Title" },
+        documentStoredAt: { S: "2026-01-01T00:00:03.000Z" },
+      });
       expect(ddbItems[ddbKey("BILL_GUID", guid)].manifestSk.S).toBe(oldSk);
       expect(mockSqsSend).not.toHaveBeenCalled();
     });
@@ -1091,7 +1090,7 @@ describe("createBillsManifest handler", () => {
     it("removes the manifest row and its lookup in one transaction", async () => {
       // A legacy row and lookup keyed by the suffixed guid, found through the plain guid's prefix.
       const legacyGuid = "BILLS-108s922is";
-      const ddbItems = seedExisting("42", legacyGuid);
+      const ddbItems = seedExisting(legacyGuid);
       mockDdbSend.mockImplementation(buildDdbMock(ddbItems));
 
       const res = await handler(
@@ -1535,13 +1534,11 @@ describe("createBillsManifest handler", () => {
         contentHash,
         dateBasis,
         documentStoredAt,
-        voteCount = "0",
       }: {
         updatedAt?: string;
         contentHash?: string;
         dateBasis?: string;
         documentStoredAt?: string;
-        voteCount?: string;
       } = {},
     ): Items => {
       const sk = `${updatedAt}#${guid}`;
@@ -1559,7 +1556,8 @@ describe("createBillsManifest handler", () => {
           lifeAreas: { L: doc.lifeAreas.map((value: string) => ({ S: value })) },
           sponsors: { L: doc.sponsors.map((value: string) => ({ S: value })) },
           cosponsors: { L: doc.cosponsors.map((value: string) => ({ S: value })) },
-          voteCount: { N: voteCount },
+          voteCount: { N: "42" },
+          voteCountComputedFrom: { S: "2026-03-19T18:00:00.000Z" },
           ...(doc.billStatus ? { billStatus: { S: doc.billStatus } } : {}),
           ...(contentHash ? { contentHash: { S: contentHash } } : {}),
           ...(dateBasis ? { dateBasis: { S: dateBasis } } : {}),
@@ -1578,10 +1576,7 @@ describe("createBillsManifest handler", () => {
     /** A row this release wrote for `doc` (stored with `metadata`): stamped with its hash, date basis and storedAt. */
     const seedCurrentRow = (
       doc: BillDoc,
-      {
-        metadata = TEXT,
-        ...options
-      }: { updatedAt?: string; voteCount?: string; metadata?: Record<string, string> | null } = {},
+      { metadata = TEXT, ...options }: { updatedAt?: string; metadata?: Record<string, string> | null } = {},
     ) =>
       seedRow(doc, {
         ...options,
@@ -1659,7 +1654,7 @@ describe("createBillsManifest handler", () => {
     });
 
     it("stamps a legacy row on the same-key path, without moving it", async () => {
-      const ddbItems = seedRow(base, { voteCount: "3" });
+      const ddbItems = seedRow(base);
       const { handler: loaded, ddbSend } = load(ddbItems);
       s3.put(key, base, TEXT);
 
@@ -1669,7 +1664,6 @@ describe("createBillsManifest handler", () => {
       expect(ddbItems[ddbKey("BILL", baseSk)]).toMatchObject({
         contentHash: { S: billContentHash(base) },
         dateBasis: { S: basisOf(base) },
-        voteCount: { N: "3" },
       });
       expect(transactions(ddbSend)[0].input.TransactItems.some((item: TransactOp) => item.Delete)).toBe(false);
     });
@@ -1707,7 +1701,7 @@ describe("createBillsManifest handler", () => {
         "keeps the row's date for %s and still rewrites it and forwards it",
         async (name, doc, meta) => {
           const legacyText = name === "a legacy bill's first source-text-hash";
-          const ddbItems = seedCurrentRow(base, { voteCount: "42", metadata: legacyText ? null : TEXT });
+          const ddbItems = seedCurrentRow(base, { metadata: legacyText ? null : TEXT });
           const lookupBefore = ddbItems[ddbKey("BILL_GUID", guid)];
           const { handler: loaded, sqsSend } = load(ddbItems);
           s3.put(key, base, legacyText ? undefined : TEXT);
@@ -1718,7 +1712,6 @@ describe("createBillsManifest handler", () => {
           expect(rowKeys(ddbItems)).toEqual([ddbKey("BILL", baseSk), ddbKey("BILL_GUID", guid)].sort());
           expect(ddbItems[ddbKey("BILL", baseSk)]).toMatchObject({
             updatedAt: { S: base.storedAt },
-            voteCount: { N: "42" },
             title: { S: doc.title },
             lifeAreas: { L: doc.lifeAreas.map((value: string) => ({ S: value })) },
             contentHash: { S: billContentHash(doc) },
@@ -1762,7 +1755,7 @@ describe("createBillsManifest handler", () => {
         // raw copy (no source-raw-version), so it moves as before, with one metric line (EMF, on console.log).
         const log = jest.spyOn(console, "log").mockImplementation(() => undefined);
         const textOnly = moves.length === 1 && moves[0] === "textVersion";
-        const ddbItems = seedCurrentRow(base, { voteCount: "42" });
+        const ddbItems = seedCurrentRow(base);
         const { handler: loaded, sqsSend } = load(ddbItems);
         s3.put(key, base, TEXT);
         const versionId = s3.put(key, doc, meta);
@@ -1772,7 +1765,6 @@ describe("createBillsManifest handler", () => {
         expect(rowKeys(ddbItems)).toEqual([ddbKey("BILL", bulkSk), ddbKey("BILL_GUID", guid)].sort());
         expect(ddbItems[ddbKey("BILL", bulkSk)]).toMatchObject({
           updatedAt: { S: BULK_STORED_AT },
-          voteCount: { N: "42" },
           contentHash: { S: billContentHash(doc) },
           dateBasis: { S: basisOf(doc, meta) },
         });
@@ -1873,7 +1865,6 @@ describe("createBillsManifest handler", () => {
           contentHash: billContentHash(doc),
           dateBasis: legacyBasisOf(doc),
           documentStoredAt: doc.storedAt,
-          voteCount: "7",
         });
 
       it("keeps a row this release wrote (d2) for a citation added, by the basis alone", async () => {
@@ -1927,7 +1918,6 @@ describe("createBillsManifest handler", () => {
           expect(rowKeys(ddbItems)).toEqual([ddbKey("BILL", baseSk), ddbKey("BILL_GUID", guid)].sort());
           expect(ddbItems[ddbKey("BILL", baseSk)]).toMatchObject({
             updatedAt: { S: base.storedAt },
-            voteCount: { N: "7" },
             contentHash: { S: billContentHash(CITED) },
             dateBasis: { S: basisOf(CITED) },
           });
@@ -2046,7 +2036,6 @@ describe("createBillsManifest handler", () => {
           const anotherSk = `${another.storedAt}#${guid}`;
           expect(ddbItems[ddbKey("BILL_GUID", guid)].manifestSk).toEqual({ S: anotherSk });
           expect(ddbItems[ddbKey("BILL", anotherSk)]).toMatchObject({
-            voteCount: { N: "7" },
             dateBasis: { S: basisOf(another) },
           });
           expect(dateLines(info)).toEqual([
@@ -2118,7 +2107,7 @@ describe("createBillsManifest handler", () => {
 
     describe("a row an older release wrote with a contentHash only (2026-10-14 to this release)", () => {
       it("keeps the date for a cosponsor-only version by the hash alone, and still updates and forwards it", async () => {
-        const ddbItems = seedRow(base, { contentHash: billContentHash(base), voteCount: "42" });
+        const ddbItems = seedRow(base, { contentHash: billContentHash(base) });
         const lookupBefore = ddbItems[ddbKey("BILL_GUID", guid)];
         const { handler: loaded, ddbSend, sqsSend } = load(ddbItems);
         s3.put(key, base, TEXT);
@@ -2131,7 +2120,6 @@ describe("createBillsManifest handler", () => {
         expect(row).toMatchObject({
           sk: { S: baseSk },
           updatedAt: { S: base.storedAt },
-          voteCount: { N: "42" },
           contentHash: { S: billContentHash(refill) },
           dateBasis: { S: basisOf(refill) },
         });
@@ -2143,14 +2131,10 @@ describe("createBillsManifest handler", () => {
         expect(transaction.input.TransactItems[0].Put).toMatchObject({
           Item: { sk: { S: baseSk }, updatedAt: { S: base.storedAt }, documentStoredAt: { S: BULK_STORED_AT } },
           ConditionExpression:
-            "#voteCount = :observedVoteCount AND attribute_not_exists(#computedFrom) AND " +
             "#contentHash = :observedContentHash AND attribute_not_exists(#dateBasis) AND " +
             "attribute_not_exists(#documentStoredAt) AND attribute_not_exists(#introducedDate) AND " +
             "attribute_not_exists(#shortTitles)",
-          ExpressionAttributeValues: {
-            ":observedVoteCount": { N: "42" },
-            ":observedContentHash": { S: billContentHash(base) },
-          },
+          ExpressionAttributeValues: { ":observedContentHash": { S: billContentHash(base) } },
         });
         expect(transaction.input.TransactItems[1].Put).toMatchObject({
           Item: { manifestSk: { S: baseSk }, updatedAt: { S: base.storedAt } },
@@ -2195,7 +2179,7 @@ describe("createBillsManifest handler", () => {
       ])(
         "keeps the date for %s, judged against the previous version the hash names",
         async (_name, changes, changeClass) => {
-          const ddbItems = seedRow(base, { contentHash: billContentHash(base), voteCount: "42" });
+          const ddbItems = seedRow(base, { contentHash: billContentHash(base) });
           const { handler: loaded } = load(ddbItems);
           s3.put(key, base, TEXT);
           const current = version({ ...changes, cosponsors: cosponsors(177) });
@@ -2206,7 +2190,6 @@ describe("createBillsManifest handler", () => {
           expect(rowKeys(ddbItems)).toEqual([ddbKey("BILL", baseSk), ddbKey("BILL_GUID", guid)].sort());
           expect(ddbItems[ddbKey("BILL", baseSk)]).toMatchObject({
             updatedAt: { S: base.storedAt },
-            voteCount: { N: "42" },
             contentHash: { S: billContentHash(current) },
             dateBasis: { S: basisOf(current) },
           });
@@ -2314,7 +2297,7 @@ describe("createBillsManifest handler", () => {
 
     describe("a legacy row (no contentHash, no basis): the previous S3 version decides, else the row itself", () => {
       it("keeps and stamps it when the previous version differs only by bookkeeping", async () => {
-        const ddbItems = seedRow(base, { voteCount: "42" });
+        const ddbItems = seedRow(base);
         const { handler: loaded } = load(ddbItems);
         s3.put(key, base);
         s3.put(key, refill);
@@ -2324,7 +2307,6 @@ describe("createBillsManifest handler", () => {
         expect(rowKeys(ddbItems)).toEqual([ddbKey("BILL", baseSk), ddbKey("BILL_GUID", guid)].sort());
         expect(ddbItems[ddbKey("BILL", baseSk)]).toMatchObject({
           updatedAt: { S: base.storedAt },
-          voteCount: { N: "42" },
           contentHash: { S: billContentHash(refill) },
           dateBasis: { S: basisOf(refill, null) },
         });
@@ -2494,7 +2476,7 @@ describe("createBillsManifest handler", () => {
       });
 
       it("reads the previous version once although the transaction is retried", async () => {
-        const ddbItems = seedRow(base, { voteCount: "42" });
+        const ddbItems = seedRow(base);
         const { handler: loaded, ddbSend } = load(ddbItems);
         s3.put(key, base);
         s3.put(key, refill);
@@ -2503,7 +2485,8 @@ describe("createBillsManifest handler", () => {
         ddbSend.mockImplementation((cmd: DdbCommand) => {
           if (cmd.__type === "TransactWriteItemsCommand" && !raced) {
             raced = true;
-            ddbItems[ddbKey("BILL", baseSk)] = { ...ddbItems[ddbKey("BILL", baseSk)], voteCount: { N: "43" } };
+            const row = ddbItems[ddbKey("BILL", baseSk)];
+            ddbItems[ddbKey("BILL", baseSk)] = { ...row, documentStoredAt: { S: base.storedAt } };
           }
           return table(cmd);
         });
@@ -2512,7 +2495,7 @@ describe("createBillsManifest handler", () => {
 
         expect(transactions(ddbSend)).toHaveLength(2);
         expect(s3.commands("ListObjectVersions")).toHaveLength(1);
-        expect(ddbItems[ddbKey("BILL", baseSk)].voteCount).toEqual({ N: "43" });
+        expect(ddbItems[ddbKey("BILL", baseSk)].contentHash).toEqual({ S: billContentHash(refill) });
       });
     });
 
@@ -2758,7 +2741,6 @@ describe("createBillsManifest handler", () => {
         );
         expect(ddbItems[ddbKey("BILL", ceremonialSk)]).toMatchObject({
           updatedAt: { S: ceremonial.storedAt },
-          voteCount: { N: "7" },
           subCategories: { L: [] },
           lifeAreas: { L: [] },
           dateBasis: { S: basisOf(ceremonial) },
@@ -2780,7 +2762,6 @@ describe("createBillsManifest handler", () => {
         expect(Object.keys(ddbItems).sort()).toEqual([ddbKey("BILL", marchSk), ddbKey("BILL_GUID", hresGuid)].sort());
         expect(ddbItems[ddbKey("BILL", marchSk)]).toMatchObject({
           updatedAt: { S: marchUpdatedAt },
-          voteCount: { N: "7" },
           subCategories: { L: [] },
           lifeAreas: { L: [] },
           contentHash: { S: billContentHash(ceremonial) },
@@ -2867,7 +2848,6 @@ describe("createBillsManifest handler", () => {
         expect(Object.keys(ddbItems).sort()).toEqual([ddbKey("BILL", agreedSk), ddbKey("BILL_GUID", hresGuid)].sort());
         expect(lifeAreasOf(ddbItems[ddbKey("BILL", agreedSk)])).toEqual([]);
         expect(topicsOf(ddbItems[ddbKey("BILL", agreedSk)])).toEqual([]);
-        expect(ddbItems[ddbKey("BILL", agreedSk)].voteCount).toEqual({ N: "7" });
         expect(dateLines(info)).toEqual([
           expect.objectContaining({ guid: hresGuid, decision: "moved", moves: ["newerAction"] }),
         ]);
@@ -2886,11 +2866,10 @@ describe("createBillsManifest handler", () => {
           contentHash: billContentHash(v2),
           dateBasis: basisOf(v2),
           documentStoredAt: V2_STORED_AT,
-          voteCount: "42",
         });
 
       it("cancels the slower of two kept writes when it holds the older version, which then leaves the newer", async () => {
-        const ddbItems = seedCurrentRow(base, { voteCount: "42" });
+        const ddbItems = seedCurrentRow(base);
         const { handler: loaded, ddbSend, sqsSend } = load(ddbItems);
         s3.put(key, base, TEXT);
         s3.put(key, v1, TEXT);
@@ -2918,7 +2897,6 @@ describe("createBillsManifest handler", () => {
           contentHash: { S: billContentHash(v2) },
           dateBasis: { S: basisOf(v2) },
           documentStoredAt: { S: V2_STORED_AT },
-          voteCount: { N: "42" },
         });
         expect(ddbItems[ddbKey("BILL", baseSk)].cosponsors.L).toHaveLength(30);
         // The skipped write is cancelled once (its kept put, conditioned on the row as read) and not tried again.
@@ -2979,7 +2957,6 @@ describe("createBillsManifest handler", () => {
           updatedAt: { S: base.storedAt },
           billStatus: { S: "Finalized" },
           documentStoredAt: { S: base.storedAt },
-          voteCount: { N: "42" },
         });
         expect(ddbItems[ddbKey("BILL_GUID", guid)]).toEqual(lookupBefore);
         expect(transactions(ddbSend)).toHaveLength(1);
@@ -2987,8 +2964,9 @@ describe("createBillsManifest handler", () => {
       });
     });
 
-    it("re-reads and keeps a vote count written between the read and the in-place put", async () => {
-      const ddbItems = seedCurrentRow(base, { voteCount: "42" });
+    it("re-reads and keeps short titles written between the read and the in-place put", async () => {
+      const shortTitles = { L: [{ S: "Affordable Insulin Act" }] };
+      const ddbItems = seedCurrentRow(base);
       const { handler: loaded, ddbSend } = load(ddbItems);
       s3.put(key, base, TEXT);
       s3.put(key, refill, TEXT);
@@ -2997,8 +2975,8 @@ describe("createBillsManifest handler", () => {
       ddbSend.mockImplementation((cmd: DdbCommand) => {
         if (cmd.__type === "TransactWriteItemsCommand" && !raced) {
           raced = true;
-          // billStatsAggregator lands a new count on the row first.
-          ddbItems[ddbKey("BILL", baseSk)] = { ...ddbItems[ddbKey("BILL", baseSk)], voteCount: { N: "43" } };
+          // Another write of the same row, which could read the raw bill, lands first.
+          ddbItems[ddbKey("BILL", baseSk)] = { ...ddbItems[ddbKey("BILL", baseSk)], shortTitles };
         }
         return table(cmd);
       });
@@ -3007,7 +2985,7 @@ describe("createBillsManifest handler", () => {
 
       expect(transactions(ddbSend)).toHaveLength(2);
       expect(ddbItems[ddbKey("BILL", baseSk)]).toMatchObject({
-        voteCount: { N: "43" },
+        shortTitles,
         updatedAt: { S: base.storedAt },
         contentHash: { S: billContentHash(refill) },
       });
@@ -3015,7 +2993,7 @@ describe("createBillsManifest handler", () => {
     });
 
     it("is cancelled and re-reads when another writer moved the lookup before the commit", async () => {
-      const ddbItems = seedCurrentRow(base, { voteCount: "42" });
+      const ddbItems = seedCurrentRow(base);
       const { handler: loaded, ddbSend } = load(ddbItems);
       s3.put(key, base, TEXT);
       s3.put(key, refill, TEXT);
@@ -3025,7 +3003,7 @@ describe("createBillsManifest handler", () => {
       ddbSend.mockImplementation((cmd: DdbCommand) => {
         if (cmd.__type === "TransactWriteItemsCommand" && !raced) {
           raced = true;
-          // A newer version with news moved the row first; it has no vote count of its own to lose.
+          // A newer version with news moved the row first.
           const row = ddbItems[ddbKey("BILL", baseSk)];
           delete ddbItems[ddbKey("BILL", baseSk)];
           ddbItems[ddbKey("BILL", newerSk)] = {
@@ -3066,59 +3044,54 @@ describe("createBillsManifest handler", () => {
         ["a March row an older release dated after its storedAt", stamped(base.storedAt), MARCH_ROW_AT, false],
       ];
 
-      it.each(shapes)(
-        "rewrites %s in place with the new status, keeping its date and vote count",
-        async (_n, doc, rowAt, current) => {
-          const rowSk = `${rowAt}#${guid}`;
-          const ddbItems = current
-            ? seedRow(doc, {
-                updatedAt: rowAt,
-                contentHash: billContentHash(doc),
-                dateBasis: basisOf(doc),
-                documentStoredAt: doc.storedAt,
-                voteCount: "7",
-              })
-            : seedRow(doc, { updatedAt: rowAt, voteCount: "7" });
-          const { handler: loaded, ddbSend, sqsSend } = load(ddbItems);
-          s3.put(key, doc, TEXT);
-          const written = repairedDocument(doc, "New", rowAt);
-          s3.put(key, written, TEXT);
+      it.each(shapes)("rewrites %s in place with the new status, keeping its date", async (_n, doc, rowAt, current) => {
+        const rowSk = `${rowAt}#${guid}`;
+        const ddbItems = current
+          ? seedRow(doc, {
+              updatedAt: rowAt,
+              contentHash: billContentHash(doc),
+              dateBasis: basisOf(doc),
+              documentStoredAt: doc.storedAt,
+            })
+          : seedRow(doc, { updatedAt: rowAt });
+        const { handler: loaded, ddbSend, sqsSend } = load(ddbItems);
+        s3.put(key, doc, TEXT);
+        const written = repairedDocument(doc, "New", rowAt);
+        s3.put(key, written, TEXT);
 
-          const res = await loaded(event());
+        const res = await loaded(event());
 
-          expect(rowKeys(ddbItems)).toEqual(
-            [ddbKey("BILL", rowSk), ddbKey("BILL_GUID", guid), ddbKey("BILL_FORMERLY_FAILED", guid)].sort(),
-          );
-          // INT-11: the row leaves Failed, so the bill's marker commits with it (one transaction).
-          expect(ddbItems[ddbKey("BILL_FORMERLY_FAILED", guid)]).toMatchObject({
-            guid: { S: guid },
-            statusLoweredTo: { S: "New" },
-          });
-          expect(transactions(ddbSend)).toHaveLength(1);
-          expect(ddbItems[ddbKey("BILL", rowSk)]).toMatchObject({
-            billStatus: { S: "New" },
-            updatedAt: { S: rowAt },
-            voteCount: { N: "7" },
-            contentHash: { S: billContentHash(written) },
-            dateBasis: { S: basisOf(written) },
-            documentStoredAt: { S: rowAt },
-          });
-          expect(ddbItems[ddbKey("BILL_GUID", guid)].manifestSk).toEqual({ S: rowSk });
-          expect(JSON.parse(res.body).stats).toMatchObject({
-            upsertsSucceeded: 1,
-            upsertsSkipped: 0,
-            upsertsKeptDate: 0,
-          });
-          expect(transactions(ddbSend)[0].input.TransactItems.some((item: TransactOp) => item.Delete)).toBe(false);
-          // The equal-key path: no date decision is made.
-          expect(dateLines(info)).toEqual([]);
-          // The key is forwarded as for any write; NotificationType sends nothing for a status-only version.
-          expect(sentTo(sqsSend, NOTIFY_QUEUE)).toEqual([{ bucket: { name: "test-bucket" }, object: { key } }]);
-        },
-      );
+        expect(rowKeys(ddbItems)).toEqual(
+          [ddbKey("BILL", rowSk), ddbKey("BILL_GUID", guid), ddbKey("BILL_FORMERLY_FAILED", guid)].sort(),
+        );
+        // INT-11: the row leaves Failed, so the bill's marker commits with it (one transaction).
+        expect(ddbItems[ddbKey("BILL_FORMERLY_FAILED", guid)]).toMatchObject({
+          guid: { S: guid },
+          statusLoweredTo: { S: "New" },
+        });
+        expect(transactions(ddbSend)).toHaveLength(1);
+        expect(ddbItems[ddbKey("BILL", rowSk)]).toMatchObject({
+          billStatus: { S: "New" },
+          updatedAt: { S: rowAt },
+          contentHash: { S: billContentHash(written) },
+          dateBasis: { S: basisOf(written) },
+          documentStoredAt: { S: rowAt },
+        });
+        expect(ddbItems[ddbKey("BILL_GUID", guid)].manifestSk).toEqual({ S: rowSk });
+        expect(JSON.parse(res.body).stats).toMatchObject({
+          upsertsSucceeded: 1,
+          upsertsSkipped: 0,
+          upsertsKeptDate: 0,
+        });
+        expect(transactions(ddbSend)[0].input.TransactItems.some((item: TransactOp) => item.Delete)).toBe(false);
+        // The equal-key path: no date decision is made.
+        expect(dateLines(info)).toEqual([]);
+        // The key is forwarded as for any write; NotificationType sends nothing for a status-only version.
+        expect(sentTo(sqsSend, NOTIFY_QUEUE)).toEqual([{ bucket: { name: "test-bucket" }, object: { key } }]);
+      });
 
       describe("a page-only write: the list row already New, the bill page Failed (H.J.Res. 139, S. 2882)", () => {
-        // The March load wrote the row New, 0.657 s after its document and with no vote count. backfill:bill-status
+        // The March load wrote the row New, 0.657 s after its document. backfill:bill-status
         // stored Failed on 2026-04-07 at the March storedAt and without source metadata; the CreateBillsManifest of then
         // skipped that version as older than the row (existingSk > newSk), so only the page said Failed.
         const SUSPENSION = {
@@ -3133,6 +3106,7 @@ describe("createBillsManifest handler", () => {
         const listRow = () => {
           const ddbItems = seedRow({ ...page, billStatus: "New" }, { updatedAt: ROW_AT });
           delete ddbItems[ddbKey("BILL", rowSk)].voteCount;
+          delete ddbItems[ddbKey("BILL", rowSk)].voteCountComputedFrom;
           return ddbItems;
         };
 
@@ -3153,7 +3127,6 @@ describe("createBillsManifest handler", () => {
           expect(ddbItems[ddbKey("BILL", rowSk)]).toEqual({
             ...rowBefore,
             ...manifestRowFacts(written.actions),
-            voteCount: { N: "0" },
             contentHash: { S: billContentHash(written) },
             dateBasis: { S: basisOf(written, null) },
             documentStoredAt: { S: ROW_AT },
@@ -3233,7 +3206,7 @@ describe("createBillsManifest handler", () => {
       ];
 
       it.each(shapes)(
-        "rewrites %s in place as Finalized, keeping its date and vote count, with no marker",
+        "rewrites %s in place as Finalized, keeping its date, with no marker",
         async (_n, doc, rowAt, current) => {
           const rowSk = `${rowAt}#${guid}`;
           const ddbItems = current
@@ -3242,9 +3215,8 @@ describe("createBillsManifest handler", () => {
                 contentHash: billContentHash(doc),
                 dateBasis: basisOf(doc),
                 documentStoredAt: doc.storedAt,
-                voteCount: "7",
               })
-            : seedRow(doc, { updatedAt: rowAt, voteCount: "7" });
+            : seedRow(doc, { updatedAt: rowAt });
           const { handler: loaded, ddbSend, sqsSend } = load(ddbItems);
           s3.put(key, doc, TEXT);
           const written = finalizedDocument(doc, rowAt);
@@ -3257,7 +3229,6 @@ describe("createBillsManifest handler", () => {
           expect(ddbItems[ddbKey("BILL", rowSk)]).toMatchObject({
             billStatus: { S: "Finalized" },
             updatedAt: { S: rowAt },
-            voteCount: { N: "7" },
             contentHash: { S: billContentHash(written) },
             dateBasis: { S: basisOf(written) },
             documentStoredAt: { S: rowAt },
@@ -3411,20 +3382,20 @@ describe("createBillsManifest handler", () => {
       it("writes the flag on a row written before it, at the row's own key: in place, or kept for a version without news", async () => {
         // A replay of the document the row reflects (an equal sort key): rewritten in place, with no date decision.
         const doc = vetoedDoc();
-        const replayed = seedCurrentRow(doc, { voteCount: "4" });
+        const replayed = seedCurrentRow(doc);
         const { handler: replay } = load(replayed);
         s3.put(key, doc, TEXT);
 
         await replay(event());
 
         expect(rowKeys(replayed)).toEqual([ddbKey("BILL", vetoedSk), ddbKey("BILL_GUID", guid)].sort());
-        expect(replayed[ddbKey("BILL", vetoedSk)]).toMatchObject({ vetoed: { BOOL: true }, voteCount: { N: "4" } });
+        expect(replayed[ddbKey("BILL", vetoedSk)]).toMatchObject({ vetoed: { BOOL: true } });
         expect(dateLines(info)).toEqual([]);
 
         // A newer version without news (a cosponsor refill): the row keeps its date, and now carries the flag.
         s3 = new FakeVersionedS3("2026-03-19T16:57:53.000Z");
         const refilled = vetoedDoc(BULK_STORED_AT, { cosponsors: cosponsors(177) });
-        const kept = seedCurrentRow(doc, { voteCount: "4" });
+        const kept = seedCurrentRow(doc);
         const { handler: loaded } = load(kept);
         s3.put(key, doc, TEXT);
         const versionId = s3.put(key, refilled, TEXT);
@@ -3435,7 +3406,6 @@ describe("createBillsManifest handler", () => {
         expect(kept[ddbKey("BILL", vetoedSk)]).toMatchObject({
           updatedAt: { S: VETOED_AT },
           vetoed: { BOOL: true },
-          voteCount: { N: "4" },
           // The flag is no part of what dates the row: the hash and basis are the document's own.
           contentHash: { S: billContentHash(refilled) },
           dateBasis: { S: basisOf(refilled) },
@@ -3675,9 +3645,10 @@ describe("createBillsManifest handler", () => {
         async (_label, rowUpdatedAt) => {
           // A rows-only replay (backfill:bills-manifest without --forward) of the document the row reflects.
           const doc = passedDoc();
-          const ddbItems = seedCurrentRow(doc, { updatedAt: rowUpdatedAt, voteCount: "4" });
+          const ddbItems = seedCurrentRow(doc, { updatedAt: rowUpdatedAt });
           const rowSk = `${rowUpdatedAt}#${guid}`;
-          const before = { ...ddbItems[ddbKey("BILL", rowSk)] };
+          const { voteCount, voteCountComputedFrom, ...before } = ddbItems[ddbKey("BILL", rowSk)];
+          expect([voteCount, voteCountComputedFrom]).not.toContain(undefined);
           const { handler: loaded } = load(ddbItems);
           s3.put(key, doc, TEXT);
 
@@ -3686,7 +3657,7 @@ describe("createBillsManifest handler", () => {
           expect(rowKeys(ddbItems)).toEqual([ddbKey("BILL", rowSk), ddbKey("BILL_GUID", guid)].sort());
           expect(ddbItems[ddbKey("BILL_GUID", guid)].manifestSk).toEqual({ S: rowSk });
           const { [ddbKey("BILL", rowSk)]: after } = ddbItems;
-          // Everything else as it was: the date, the vote count, and the hash and basis of the document alone.
+          // Everything else as it was, less the older release's vote count: the date, and the document's hash and basis.
           expect(after).toEqual({ ...before, ...PASSED_FACTS });
           expect(after.updatedAt).toEqual({ S: rowUpdatedAt });
           expect(after.contentHash).toEqual({ S: billContentHash(doc) });
@@ -3770,7 +3741,7 @@ describe("createBillsManifest handler", () => {
       const markerKey = ddbKey("BILL_FORMERLY_FAILED", guid);
 
       it("marks the bill in the transaction that writes billDiffer's New, when the row moves as status news", async () => {
-        const ddbItems = seedCurrentRow(failed, { voteCount: "4" });
+        const ddbItems = seedCurrentRow(failed);
         const { handler: loaded, ddbSend } = load(ddbItems);
         s3.put(key, failed, TEXT);
         s3.put(key, { ...failed, storedAt: LOWERED_AT, billStatus: "New" }, TEXT);

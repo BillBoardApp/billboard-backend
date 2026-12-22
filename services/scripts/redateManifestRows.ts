@@ -29,7 +29,7 @@
 // hourly BillPriorityResolver from activating a bill it read as a candidate just before; RUNBOOK 4.9 starts the apply
 // between its runs); the lookup (consistent) still names the row (or already the target: alreadyRedated); the row
 // (consistent) still has the plan's updatedAt (and contentHash); the processed bill's latest VersionId is still the
-// plan's (HEAD). Then one TransactWriteItems: delete the row (its updatedAt, vote state and contentHash as read), put it
+// plan's (HEAD). Then one TransactWriteItems: delete the row (its updatedAt and contentHash as read), put it
 // at the target with updatedAt and the plan's contentHash (attribute_not_exists), and point the lookup at it with the
 // same updatedAt (manifestSk as read). Each applied or alreadyRedated line's undo record (rows and lookups before and
 // after, DynamoDB JSON) is appended to --undo-file (redate-manifest-rows-undo-<UTC time>.jsonl), created before the
@@ -56,7 +56,6 @@ import { BillPriorityDao } from "../src/adapters/billPriorityDao";
 import { BillStorage } from "../src/adapters/billStorage";
 import { ACTIVE_PRIORITY_STATUS } from "../src/models/billPriority";
 import { plainBillGuid } from "../src/shared/billCompanions";
-import { MANIFEST_VOTE_COUNT_COMPUTED_FROM_ATTRIBUTE } from "../src/shared/billStats";
 import {
   MANIFEST_CONTENT_HASH_ATTRIBUTE,
   billContentHash,
@@ -609,30 +608,19 @@ interface Condition {
 }
 
 /**
- * The row still has the updatedAt it is moved from, and exactly the vote state (billStatsAggregator's voteCount and
- * voteCountComputedFrom) and contentHash read: each equal, or absent when it was (older rows have no voteCount).
+ * The row still has the updatedAt it is moved from, and the contentHash read: equal, or absent when it was (rows written
+ * before 2026-10-14 have none).
  */
 export const rowUnchangedCondition = (row: Item, updatedAt: string): Condition => {
-  const clauses = ["#updatedAt = :updatedAt"];
-  const names: Record<string, string> = { "#updatedAt": "updatedAt" };
-  const values: Record<string, AttributeValue> = { ":updatedAt": { S: updatedAt } };
-  const attributes: Array<[string, string]> = [
-    ["voteCount", "voteCount"],
-    ["computedFrom", MANIFEST_VOTE_COUNT_COMPUTED_FROM_ATTRIBUTE],
-    ["contentHash", MANIFEST_CONTENT_HASH_ATTRIBUTE],
-  ];
-  for (const [alias, attribute] of attributes) {
-    names[`#${alias}`] = attribute;
-    if (row[attribute] === undefined) clauses.push(`attribute_not_exists(#${alias})`);
-    else {
-      clauses.push(`#${alias} = :${alias}`);
-      values[`:${alias}`] = row[attribute];
-    }
-  }
+  const contentHash = row[MANIFEST_CONTENT_HASH_ATTRIBUTE];
+  const hashUnchanged = contentHash ? "#contentHash = :contentHash" : "attribute_not_exists(#contentHash)";
   return {
-    ConditionExpression: clauses.join(" AND "),
-    ExpressionAttributeNames: names,
-    ExpressionAttributeValues: values,
+    ConditionExpression: `#updatedAt = :updatedAt AND ${hashUnchanged}`,
+    ExpressionAttributeNames: { "#updatedAt": "updatedAt", "#contentHash": MANIFEST_CONTENT_HASH_ATTRIBUTE },
+    ExpressionAttributeValues: {
+      ":updatedAt": { S: updatedAt },
+      ...(contentHash ? { ":contentHash": contentHash } : {}),
+    },
   };
 };
 
@@ -807,7 +795,7 @@ export const applyPlanLine = async (
       if (codes[2] === "ConditionalCheckFailed") return { outcome: "movedForward" };
       const retryable = codes[0] === "ConditionalCheckFailed" || codes.includes("TransactionConflict");
       if (!retryable || attempt + 1 >= MAX_APPLY_ATTEMPTS) throw error;
-      // billStatsAggregator wrote a vote count, or another transaction held an item: read again.
+      // createBillsManifest rewrote the row in place, or another transaction held an item: read again.
       log(`  ${line.guid}: ${codes.join(",")} on attempt ${attempt + 1}; reading again`);
       await sleep(backoffDelayMs(attempt, APPLY_RETRY_BACKOFF));
     }

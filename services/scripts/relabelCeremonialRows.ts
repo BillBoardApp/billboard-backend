@@ -48,7 +48,7 @@
 // lists again at a row's next write.
 //
 // No push and no date move. The only write is that UpdateItem on a BILL row: its sort key, updatedAt, guid lookup,
-// contentHash, dateBasis, documentStoredAt and vote count stay. The BillsManifest table has no stream (UserStore's
+// contentHash, dateBasis and documentStoredAt stay. The BillsManifest table has no stream (UserStore's
 // table is the only one with a stream), so a row write reaches no Lambda; there is no S3 write (so no BillsManifestQueue
 // event and no NotificationType message), no SQS send and no Bedrock call. Devices take the new lists from the snapshot
 // PublishBillsManifest writes (RUNBOOK 11.3) and from windowed fetches while a row is in the window.

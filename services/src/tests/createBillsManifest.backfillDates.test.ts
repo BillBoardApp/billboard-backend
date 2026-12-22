@@ -202,7 +202,6 @@ const firstRow = (doc: ProcessedDoc, updatedAt: string, documentStoredAt = doc.s
   lifeAreas: { L: [{ S: "Medical Costs" }] },
   sponsors: { L: [{ S: "R000606" }] },
   cosponsors: { L: doc.cosponsors.map((value) => ({ S: value })) },
-  voteCount: { N: "0" },
   contentHash: { S: billContentHash(doc) },
   dateBasis: { S: basisOf(doc) },
   documentStoredAt: { S: documentStoredAt },
@@ -334,7 +333,8 @@ describe("createBillsManifest: a first publication of the REL-56 backfill is dat
 
     // The introduced day is the raw copy's, not the document's earliest action.
     const caughtUpRow = { ...firstRow(caughtUp, WINDOW_STORED_AT), introducedDate: { S: "2026-05-20" } };
-    expect(table()).toEqual(tableWith({ ...caughtUpRow, voteCount: { N: "7" } }, lookup(WINDOW_STORED_AT)));
+    // The vote count an older release stored on the row is gone (UX-40).
+    expect(table()).toEqual(tableWith(caughtUpRow, lookup(WINDOW_STORED_AT)));
     expect(dateLines()).toEqual([
       expect.objectContaining({ decision: "moved", moves: ["newerAction"], decidedBy: "dateBasis" }),
     ]);

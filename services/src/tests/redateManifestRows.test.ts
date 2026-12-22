@@ -904,16 +904,9 @@ describe("redateManifestRows: --apply", () => {
     expect(remove.Delete).toEqual({
       TableName: "BillsManifest",
       Key: { pk: { S: "BILL" }, sk: { S: FROM_SK } },
-      ConditionExpression:
-        "#updatedAt = :updatedAt AND #voteCount = :voteCount AND attribute_not_exists(#computedFrom) AND " +
-        "attribute_not_exists(#contentHash)",
-      ExpressionAttributeNames: {
-        "#updatedAt": "updatedAt",
-        "#voteCount": "voteCount",
-        "#computedFrom": "voteCountComputedFrom",
-        "#contentHash": "contentHash",
-      },
-      ExpressionAttributeValues: { ":updatedAt": { S: BULK_AT }, ":voteCount": { N: "4" } },
+      ConditionExpression: "#updatedAt = :updatedAt AND attribute_not_exists(#contentHash)",
+      ExpressionAttributeNames: { "#updatedAt": "updatedAt", "#contentHash": "contentHash" },
+      ExpressionAttributeValues: { ":updatedAt": { S: BULK_AT } },
     });
     const plan = parsePlanFile(files.get("plan.jsonl")!)[0];
     const rowAfter = { ...rowBefore, sk: { S: TO_SK }, updatedAt: { S: TO_AT }, contentHash: { S: plan.contentHash } };
@@ -959,18 +952,11 @@ describe("redateManifestRows: --apply", () => {
     );
   });
 
-  it("conditions a row without a vote count on its absence", () => {
-    expect(rowUnchangedCondition({ updatedAt: { S: BULK_AT } }, BULK_AT)).toEqual({
-      ConditionExpression:
-        "#updatedAt = :updatedAt AND attribute_not_exists(#voteCount) AND attribute_not_exists(#computedFrom) AND " +
-        "attribute_not_exists(#contentHash)",
-      ExpressionAttributeNames: {
-        "#updatedAt": "updatedAt",
-        "#voteCount": "voteCount",
-        "#computedFrom": "voteCountComputedFrom",
-        "#contentHash": "contentHash",
-      },
-      ExpressionAttributeValues: { ":updatedAt": { S: BULK_AT } },
+  it("conditions a row with a contentHash on that hash", () => {
+    expect(rowUnchangedCondition({ updatedAt: { S: BULK_AT }, contentHash: { S: "v1:a" } }, BULK_AT)).toEqual({
+      ConditionExpression: "#updatedAt = :updatedAt AND #contentHash = :contentHash",
+      ExpressionAttributeNames: { "#updatedAt": "updatedAt", "#contentHash": "contentHash" },
+      ExpressionAttributeValues: { ":updatedAt": { S: BULK_AT }, ":contentHash": { S: "v1:a" } },
     });
   });
 
@@ -1099,20 +1085,21 @@ describe("redateManifestRows: --apply", () => {
     expect(table.lookup("BILLS-119hr9001")!.manifestSk.S).toBe(`${BULK_AT}#BILLS-119hr9001`);
   });
 
-  it("reads again and keeps a vote count billStatsAggregator wrote before the commit", async () => {
+  it("reads again when createBillsManifest rewrote the row in place before the commit", async () => {
     const table = fakeTable();
     const files = new Map<string, string>();
     await planned(table, files, 0);
+    const contentHash = { S: parsePlanFile(files.get("plan.jsonl")!)[0].contentHash };
     table.beforeTransaction(() => {
-      table.put({ ...table.row(GUID, BULK_AT)!, voteCount: { N: "5" } });
+      table.put({ ...table.row(GUID, BULK_AT)!, title: { S: "Rewritten" }, contentHash });
     });
 
     const { result } = await apply({ table }, files);
 
     expect(result.applied).toMatchObject({ applied: 1 });
     expect(table.transactions()).toHaveLength(2);
-    expect(table.row(GUID, TO_AT)!.voteCount).toEqual({ N: "5" });
-    expect(undoRecords(files)[0].before.row.voteCount).toEqual({ N: "5" });
+    expect(table.row(GUID, TO_AT)).toMatchObject({ title: { S: "Rewritten" }, contentHash });
+    expect(undoRecords(files)[0].before.row).toMatchObject({ title: { S: "Rewritten" }, contentHash });
   });
 
   it("finds its own commit when the answer was lost (appliedLostResponse) and still writes the undo record", async () => {
