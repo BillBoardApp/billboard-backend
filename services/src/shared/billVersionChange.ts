@@ -13,7 +13,9 @@ import { actionTextWithoutCitations } from "./congressionalRecordCitations";
 //   newerAction     an action dated after the latest action the row's document had;
 //   newActionEntry  another action on that same latest date (since 2026-11-12 an action whose text differs from one
 //                   already there only by Congressional Record citations is the same action: congress.gov adds,
-//                   changes and drops them on existing actions days or months later);
+//                   changes and drops them on existing actions days or months later; so is, since d3, one that differs
+//                   only by the note it adds to a hearing months later, "With printed Hearing: S.Hrg. 119-238." or
+//                   "Hearings printed: S.Hrg. 119-86.", REL-60);
 //   textVersion     the summary was written from other text (the source-text-hash S3 metadata changed) and
 //                   congress.gov listed another text version or retitled the bill between the raw copies the two
 //                   summaries came from. manifestDateMoves sees only the hash; CreateBillsManifest confirms a move for
@@ -26,7 +28,7 @@ import { actionTextWithoutCitations } from "./congressionalRecordCitations";
 // text, cosponsors, member votes, committees, older actions filled in or removed, tallies, titles, life areas, topics,
 // and any field added later. A first publication (no row) is dated by its document, as always. CreateBillsManifest
 // stores each row's ManifestDateBasis (MANIFEST_DATE_BASIS_ATTRIBUTE) to judge the next version without reading S3
-// (for a row stored with a d1 basis it reads the version before when that basis cannot tell: sameDayActions), except
+// (for a row stored with an older basis it reads the version before when that one cannot tell: sameDayActions), except
 // that a move for the text alone reads two raw copies (textVersionEvidence.ts). scripts/redateManifestRows.ts plans
 // re-dates by the same rule, except that it does not read those raw copies yet: it takes a move for the text alone as
 // the hash gives it.
@@ -235,22 +237,26 @@ export const contentHashChangeClass = (previous: unknown, current: unknown): Bil
 export const MANIFEST_DATE_BASIS_ATTRIBUTE = "dateBasis";
 
 /**
- * The basis format this release writes. d2 (2026-11-12) knows an action by its text without Congressional Record
- * citations; d1 (2026-10-28) knew it by its text with them. A row keeps the d1 basis it was written with until its next
- * write, and is judged by sameDayActions below; an older release cannot parse d2 and judges such a row as one without a
- * basis (its contentHash, the previous S3 version, else its own status and date; docs/RUNBOOK.md 4.9).
+ * The basis formats, oldest first. d1 (2026-10-28) knew an action by its whole text, d2 (2026-11-12) by its text
+ * without Congressional Record citations, and d3 knows it without a printed-hearing note too (REL-60). A row keeps the
+ * basis it was written with until its next write, and is judged by sameDayActions below; an older release cannot parse
+ * a newer format and judges such a row as one without a basis (its contentHash, the previous S3 version, else its own
+ * status and date; docs/RUNBOOK.md 4.9).
  */
-const DATE_BASIS_VERSION = "d2";
+const DATE_BASIS_VERSIONS = ["d1", "d2", "d3"] as const;
 
-/** The format a basis was written in: d2 by this release, d1 by the releases of 2026-10-28 to 2026-11-12. */
-export type DateBasisVersion = "d1" | "d2";
+/** The format a basis was written in: d3 by this release, d1 or d2 by a release before it. */
+export type DateBasisVersion = (typeof DATE_BASIS_VERSIONS)[number];
+
+/** The basis format this release writes. */
+const DATE_BASIS_VERSION: DateBasisVersion = "d3";
 
 /** The statuses the manifest serves; any other value, or none, is left out and the apps show New. */
 const MANIFEST_STATUSES: ReadonlySet<string> = new Set(["New", "Updated", "Passed", "Failed", "Finalized"]);
 
 /** What of a processed bill dates its manifest row: the parts manifestDateMoves compares. */
 export interface ManifestDateBasis {
-  /** d2 for a basis computed from a document or read from a row this release wrote; d1 for a row written before. */
+  /** d3 for a basis computed from a document or read from a row this release wrote; d1 or d2 for an older row. */
   version: DateBasisVersion;
   /** billStatus as the apps show it: "New" for a missing or unknown status. */
   status: string;
@@ -258,7 +264,8 @@ export interface ManifestDateBasis {
   latestActionDate: string;
   /**
    * The actions on that date, each as 8 hex of the SHA-256 of its date and text (trimmed, spaces collapsed, lower case;
-   * in d2 also without its Congressional Record citations, actionTextWithoutCitations); sorted, without repeats.
+   * from d2 without its Congressional Record citations, actionTextWithoutCitations; from d3 also without a
+   * printed-hearing note, actionTextForDates); sorted, without repeats.
    */
   latestActionKeys: string[];
   /**
@@ -267,10 +274,10 @@ export interface ManifestDateBasis {
    */
   textVersion: string;
   /**
-   * Only on a basis computed from a document, never stored: each action on the latest date as its d1 key (the text
-   * with its citations) and its d2 key, sorted, without repeats. A row written with a d1 basis is judged by them.
+   * Only on a basis computed from a document, never stored: each action on the latest date as its key in each format,
+   * in the order of DATE_BASIS_VERSIONS; sorted, without repeats. A row with a d1 or d2 basis is judged by them.
    */
-  latestActionKeyPairs?: Array<[d1Key: string, d2Key: string]>;
+  latestActionKeysByVersion?: Array<[d1Key: string, d2Key: string, d3Key: string]>;
 }
 
 /** Why a newer version moves a row: the news it brings (see the module comment). */
@@ -307,12 +314,28 @@ const actionDay = (action: Doc): string => {
 const legacyActionText = (action: Doc): string =>
   typeof action.text === "string" ? action.text.replace(/\s+/g, " ").trim().toLowerCase() : "";
 
-const compareStrings = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+/**
+ * The note congress.gov adds at the end of a "Hearings held." action, months after the hearing, when the transcript is
+ * printed (lower case, spaces collapsed): BILLS-119s1088, 2026-11-13. It writes "With printed Hearing: S.Hrg.
+ * 119-238.", "With printed Hearing: S.Hrg. 119-75, pt. 8." for one part of a transcript, and "Hearings printed: S.Hrg.
+ * 119-86."; only these, whole and at the end. The pushes know an action with the note (billOutcomes.ts
+ * newBillActions), so this is not part of actionTextWithoutCitations.
+ */
+const TRAILING_PRINTED_HEARING_NOTE = / (?:with printed hearing|hearings printed): s\.hrg\. \d+-\d+(?:, pt\. \d+)?\.$/;
+
+/**
+ * An action's text (legacyActionText) as the d3 basis knows it: without the Congressional Record citations and the
+ * printed-hearing note at its end, in any order. Applied twice it changes nothing more, which sameDayActions needs.
+ */
+const actionTextForDates = (text: string): string => {
+  const shorter = actionTextWithoutCitations(text).replace(TRAILING_PRINTED_HEARING_NOTE, "");
+  return shorter === text ? text : actionTextForDates(shorter);
+};
 
 /**
  * The date basis of a processed bill and the source-text-hash S3 metadata it was stored with. An action is known by
- * its date and its text without citations only, so a refetch that adds an actionCode, a time, a source system or a
- * Congressional Record citation to it changes nothing.
+ * its date and its text without citations or a printed-hearing note only, so a refetch that adds an actionCode, a time,
+ * a source system, a Congressional Record citation or such a note to it changes nothing.
  */
 export const manifestDateBasis = (doc: unknown, sourceTextHash?: string | null): ManifestDateBasis => {
   const record = asRecord(doc) ?? {};
@@ -321,41 +344,45 @@ export const manifestDateBasis = (doc: unknown, sourceTextHash?: string | null):
     const day = actionDay(action);
     return day > latest ? day : latest;
   }, "");
-  const pairs = new Map<string, [string, string]>();
+  const keysByVersion = new Map<string, [string, string, string]>();
   if (latestActionDate) {
     for (const action of actions.filter((entry) => actionDay(entry) === latestActionDate)) {
       const legacyText = legacyActionText(action);
-      const d1Key = digest(`${latestActionDate}|${legacyText}`, 8);
-      const d2Key = digest(`${latestActionDate}|${actionTextWithoutCitations(legacyText)}`, 8);
-      pairs.set(`${d1Key}.${d2Key}`, [d1Key, d2Key]);
+      const keyOf = (text: string): string => digest(`${latestActionDate}|${text}`, 8);
+      const keys: [string, string, string] = [
+        keyOf(legacyText),
+        keyOf(actionTextWithoutCitations(legacyText)),
+        keyOf(actionTextForDates(legacyText)),
+      ];
+      keysByVersion.set(keys.join("."), keys);
     }
   }
-  const latestActionKeyPairs = Array.from(pairs.values()).sort(([a1, a2], [b1, b2]) =>
-    a1 === b1 ? compareStrings(a2, b2) : compareStrings(a1, b1),
-  );
+  const latestActionKeysByVersion = Array.from(keysByVersion.keys())
+    .sort()
+    .map((joined) => keysByVersion.get(joined)!);
   return {
     version: DATE_BASIS_VERSION,
     status: manifestDateStatus(record.billStatus),
     latestActionDate,
-    latestActionKeys: Array.from(new Set(latestActionKeyPairs.map(([, d2Key]) => d2Key))).sort(),
+    latestActionKeys: Array.from(new Set(latestActionKeysByVersion.map(([, , d3Key]) => d3Key))).sort(),
     textVersion: textVersionDigest(sourceTextHash),
-    latestActionKeyPairs,
+    latestActionKeysByVersion,
   };
 };
 
 /**
  * `<version>|<status>|<latest action date>|<keys joined by .>|<text version>`, about 50 bytes for one latest action. This
- * release writes only d2 bases (manifestDateBasis); the pairs are never stored.
+ * release writes only d3 bases (manifestDateBasis); the keys of the older formats are never stored.
  */
 export const formatDateBasis = (basis: ManifestDateBasis): string =>
   [basis.version, basis.status, basis.latestActionDate, basis.latestActionKeys.join("."), basis.textVersion].join("|");
 
 const DATE_BASIS_PATTERN =
-  /^(d1|d2)\|(New|Updated|Passed|Failed|Finalized)\|(\d{4}-\d{2}-\d{2}|)\|((?:[0-9a-f]{8}(?:\.[0-9a-f]{8})*)?)\|([0-9a-f]{16}|)$/;
+  /^(d1|d2|d3)\|(New|Updated|Passed|Failed|Finalized)\|(\d{4}-\d{2}-\d{2}|)\|((?:[0-9a-f]{8}(?:\.[0-9a-f]{8})*)?)\|([0-9a-f]{16}|)$/;
 
 /**
- * A row's date basis, d2 or d1, or null when it has none (a row written before 2026-10-28 or by a release before it)
- * or it is malformed.
+ * A row's date basis, d3, d2 or d1, or null when it has none (a row written before 2026-10-28 or by a release before
+ * it) or it is malformed.
  */
 export const parseDateBasis = (value: unknown): ManifestDateBasis | null => {
   const match = typeof value === "string" ? DATE_BASIS_PATTERN.exec(value) : null;
@@ -373,42 +400,48 @@ export const parseDateBasis = (value: unknown): ManifestDateBasis | null => {
 
 /**
  * What a newer version's actions on the row's latest date are against the row's: `new` (an action the row's document
- * did not have), `same`, or `unknown` (a d1 row that cannot tell; see sameDayActions).
+ * did not have), `same`, or `unknown` (a d1 or d2 row that cannot tell; see sameDayActions).
  */
 export type SameDayActions = "new" | "same" | "unknown";
 
 /**
  * The actions of `next` on its latest date, which is the row's, against the row's.
  *
- * A basis of the same version as the row's: any key the row does not hold is another action. A row with a d1 basis and
- * a basis computed from a document (with its pairs): the row holds a digest of each latest-date text with its
- * citations, so it cannot see a text, and it can tell only this much of each next action, grouped by its text without
- * citations (its d2 key):
+ * A basis of the same version as the row's: any key the row does not hold is another action. A row with a d1 or d2
+ * basis and a basis computed from a document (with its keys in each format): the row holds a digest of each latest-date
+ * text with what its format kept at the end, a printed-hearing note and in d1 the citations too. So it cannot see a
+ * text, and can tell only this much of each next action, grouped by its text without them (its d3 key):
  *
- * - known: some action of the group has a d1 key the row holds (its text is unchanged), or the group's d2 key is one
- *   the row holds (the row's action had no citation, and its d1 key is that text's: a citation was added);
- * - unknown: neither. The text is new, or a citation of one of the row's actions was changed or removed.
+ * - known: some action of the group has a key the row holds, in the row's format (its text is unchanged) or in a later
+ *   one (the row's action had no such ending, and its key is that text's: a citation or a note was added);
+ * - unknown: none has. The text is new, or an ending of one of the row's actions was changed or removed.
  *
- * An unknown group can only be a citation edit of a row action whose key no next action matched, and each such action
+ * An unknown group can only be such an edit of a row action whose key no next action matched, and each such action
  * accounts for one group at most. So `new` when the unknown groups outnumber those unmatched row keys (some group is
- * another action), `same` when there is no unknown group, and `unknown` otherwise: a changed or removed citation looks
- * like a reworded action or a new action that came with another one's edit. A citation-only change is never `new`.
+ * another action), `same` when there is no unknown group, and `unknown` otherwise: a changed or removed ending looks
+ * like a reworded action or a new action that came with another one's edit. A change of endings only is never `new`.
  * CreateBillsManifest then judges by the previous S3 version when the row reflects it, and otherwise keeps the date.
- * Any other pair (a d2 row against a d1 basis, or a d1 row against a basis without its pairs) is `unknown`.
+ * Any other pair (a row against an older basis than its own, or an older row against a basis read from another row) is
+ * `unknown`.
  */
 export const sameDayActions = (row: ManifestDateBasis, next: ManifestDateBasis): SameDayActions => {
   const stored = new Set(row.latestActionKeys);
   if (row.version === next.version) {
     return next.latestActionKeys.some((key) => !stored.has(key)) ? "new" : "same";
   }
-  const pairs = next.latestActionKeyPairs;
-  if (row.version !== "d1" || !pairs) return "unknown";
+  const keysByVersion = next.latestActionKeysByVersion;
+  if (row.version === DATE_BASIS_VERSION || !keysByVersion) return "unknown";
+  // The keys an action may be known to the row by: in the row's own format and in those after it.
+  const rowFormat = DATE_BASIS_VERSIONS.indexOf(row.version);
   const groups = new Map<string, string[]>();
-  for (const [d1Key, d2Key] of pairs) groups.set(d2Key, [...(groups.get(d2Key) ?? []), d1Key]);
+  for (const keys of keysByVersion) {
+    const [, , d3Key] = keys;
+    groups.set(d3Key, [...(groups.get(d3Key) ?? []), ...keys.slice(rowFormat)]);
+  }
   const matched = new Set<string>();
   let unknownGroups = 0;
-  for (const [d2Key, d1Keys] of groups) {
-    const found = [d2Key, ...d1Keys].filter((key) => stored.has(key));
+  for (const keys of groups.values()) {
+    const found = keys.filter((key) => stored.has(key));
     for (const key of found) matched.add(key);
     if (found.length === 0) unknownGroups += 1;
   }
@@ -427,10 +460,10 @@ export interface ManifestDateJudgement {
 
 /**
  * Why `next` moves a row that reflects `row`, and what its actions on the latest date are. An action dated before the
- * latest one, a removed action, a Congressional Record citation added, changed or removed, or a latest date that went
- * back is not news, and a text version is compared only when both are known (a legacy bill's first text hash is not a
- * new text). A textVersion move is the hash's verdict only; CreateBillsManifest drops it when the raw copies show the
- * same text versions and title (textVersionEvidence.ts).
+ * latest one, a removed action, a Congressional Record citation or printed-hearing note added, changed or removed, or a
+ * latest date that went back is not news, and a text version is compared only when both are known (a legacy bill's
+ * first text hash is not a new text). A textVersion move is the hash's verdict only; CreateBillsManifest drops it when
+ * the raw copies show the same text versions and title (textVersionEvidence.ts).
  */
 export const manifestDateJudgement = (row: ManifestDateBasis, next: ManifestDateBasis): ManifestDateJudgement => {
   const moves: ManifestDateMove[] = [];

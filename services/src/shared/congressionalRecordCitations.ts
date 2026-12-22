@@ -1,6 +1,6 @@
 // Congressional Record citations (project decision 2026-11-12, docs/RUNBOOK.md 4.9 and 18.1). congress.gov adds a
 // citation to an action it already lists, often days or months later, and sometimes changes or drops its pages; such an
-// edit is not news. The manifest date (shared/billVersionChange.ts, the d2 basis) and the pushes
+// edit is not news. The manifest date (shared/billVersionChange.ts, since the d2 basis) and the pushes
 // (shared/billOutcomes.ts newBillActions: notificationType's alert, passed and failed) know an action without them.
 // This module imports nothing, so any module can use it.
 //
@@ -33,7 +33,8 @@ const TRAILING_CR_CITATIONS = new RegExp(String.raw`(?: ?\(${CR_PART}(?:; ?${CR_
 
 /**
  * An action's text (trimmed, spaces collapsed, lower case) without the Congressional Record citations at its end, as
- * the d2 basis and the pushes know it. Applied twice it changes nothing more.
+ * the d2 basis and the pushes know it (the d3 basis also leaves out a printed-hearing note). Applied twice it changes
+ * nothing more.
  */
 export const actionTextWithoutCitations = (text: string): string =>
   text.replace(/\s+/g, " ").trim().toLowerCase().replace(TRAILING_CR_CITATIONS, "").trim();

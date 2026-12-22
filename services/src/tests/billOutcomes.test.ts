@@ -1172,6 +1172,16 @@ describe("billOutcomes: Congressional Record citations are no new action (projec
       ]);
     });
 
+    it("still finds a hearing that gained its printed-hearing note, which only the manifest date leaves out (REL-60)", () => {
+      const held = {
+        actionDate: "2025-12-09",
+        text: "Committee on Energy and Natural Resources Subcommittee on National Parks. Hearings held.",
+        type: "Committee",
+      };
+      const noted = { ...held, text: `${held.text} With printed Hearing: S.Hrg. 119-238.` };
+      expect([...newBillActions([held], [noted])]).toEqual([noted]);
+    });
+
     it("finds no line the previous version had as written, as before: H.R. 7333's referral, one line per committee", () => {
       const referral = {
         actionCode: "H11100",

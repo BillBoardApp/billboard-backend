@@ -45,8 +45,8 @@ import { logger } from "./logger";
 // S3". The function never throws, so it never fails a record.
 //
 // Considered and rejected:
-// - a d3 date basis carrying the text-version list: an older release cannot parse it and judges such a row as one with
-//   no basis, so a rollback would lose every basis written since;
+// - a date basis format carrying the text-version list: an older release cannot parse it and judges such a row as one
+//   with no basis, so a rollback would lose every basis written since;
 // - a write-time digest of the list in S3 metadata: three Lambdas change, and metadata written before that deploy
 //   still needs this read;
 // - an alias decided in BillSummarizer: judged after the paid Bedrock call, pairwise only, and racy when

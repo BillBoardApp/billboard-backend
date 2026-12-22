@@ -463,7 +463,7 @@ type DateDecision = {
   /** For the logs: the change class, when the row's hash or the previous version tells it. */
   changeClass: BillVersionChangeClass | null;
   decidedBy: "dateBasis" | "contentHash" | "previousVersion" | "row";
-  /** For the logs: the row's basis format (d2, or d1 from a release before 2026-11-12), or null without a valid one. */
+  /** For the logs: the row's basis format (d3, or d1 or d2 from an older release), or null without a valid one. */
   basis: DateBasisVersion | null;
   /** For the logs: the version's actions on the latest date against the row's basis (sameDayActions), when it judged them. */
   sameDay: SameDayActions | null;
@@ -481,7 +481,8 @@ const sourceTextHashOf = (metadata: Record<string, string> | undefined): string 
 /**
  * The version of the key just before the one read, or null: none was read by VersionId, it is the oldest, the one
  * before is a delete marker, or it is gone (noncurrent versions expire after 30 days). A failed read counts as none,
- * so the row's own status and date decide (rowDateMoves), or for a d1 row its basis, keeping the date when unsure.
+ * so the row's own status and date decide (rowDateMoves), or for a d1 or d2 row its basis, which keeps the date when
+ * unsure.
  */
 const readPreviousVersion = async (read: ManifestRead): Promise<PreviousVersion | null> => {
   if (!read.versionId) return null;
@@ -606,10 +607,10 @@ const reflectsNewerDocument = (row: ManifestRowState, documentAt: string): boole
  * shared/billVersionChange.ts manifestDateMoves), the row keeps the date its sort key carries. What the row reflects is
  * known, in this order, from:
  *
- * - its date basis (every row this release writes, d2, and every row the releases of 2026-10-28 to 2026-11-12 wrote,
- *   d1). A d1 basis holds each latest-date action's text with its Congressional Record citations; when it cannot tell
- *   a citation changed or removed from another action (sameDayActions `unknown`), the S3 version before the one read
- *   decides, as below, and without it the row keeps its date;
+ * - its date basis (every row this release writes, d3, and every row written since 2026-10-28, d1 or d2). An older
+ *   basis holds each latest-date action's text with a printed-hearing note, and in d1 with its Congressional Record
+ *   citations too; when it cannot tell one changed or removed from another action (sameDayActions `unknown`), the S3
+ *   version before the one read decides, as below, and without it the row keeps its date;
  * - its contentHash, when it equals the new document's: only bookkeeping changed, so there is no news;
  * - the S3 version before the one read, when the row reflects it (rowReflects): a row written by an older release;
  * - otherwise the row itself (rowDateMoves): its status, and an action dated after the day it was dated.
@@ -637,10 +638,10 @@ const decideManifestDate = async (
   const rowBasis = parseDateBasis(row.dateBasis);
   const judgement = rowBasis ? manifestDateJudgement(rowBasis, read.dateBasis) : null;
   // The S3 version before the one read is needed for a row without a basis whose hash does not settle it, and for a
-  // d1 row whose keys cannot tell a citation edit from another action on the latest date (sameDayActions `unknown`).
-  // Such a d1 row keeps its date without it (newActionEntry left out): a missed same-day entry costs less than an old
-  // bill re-dated for a citation (RUNBOOK 4.9). The same holds when its text is then its only move and the raw copies
-  // show no new text version or title (below): that move no longer carries such an entry.
+  // d1 or d2 row whose keys cannot tell an edited citation or printed-hearing note from another action on the latest
+  // date (sameDayActions `unknown`). Such a row keeps its date without it (newActionEntry left out): a missed same-day
+  // entry costs less than an old bill re-dated for a citation (RUNBOOK 4.9). The same holds when its text is then its
+  // only move and the raw copies show no new text version or title (below): that move no longer carries such an entry.
   const needsPrevious = judgement ? judgement.sameDay === "unknown" : changeClass !== "bookkeeping_only";
   const previous = needsPrevious && row.updatedAt ? await previousVersion() : null;
   if (previous && rowReflects(row, previous.document)) {
@@ -752,7 +753,7 @@ const upsertManifestEntry = async (read: ManifestRead, nowIso: string): Promise<
   const updatedAt = entry.updatedAt ?? nowIso;
   const newSk = manifestSortKey(updatedAt, entry.guid);
   // Read at most once per upsert, and only for a row with neither a date basis nor the new document's contentHash, or
-  // with a d1 basis that cannot tell a citation edit from another action on the latest date. The raw copies of a text
+  // with an older basis that cannot tell an edited citation from another action that day. The raw copies of a text
   // version check are read separately, below.
   let previous: Promise<PreviousVersion | null> | undefined;
   const previousVersion = () => (previous ??= readPreviousVersion(read));
