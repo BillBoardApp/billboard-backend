@@ -6,7 +6,7 @@ import { normalizeAdultStatus, normalizeDeletionStatus } from "../../shared/adul
 import { mapWithConcurrency } from "../../shared/concurrency";
 import { logger, type LambdaContextLike } from "../../shared/logger";
 import { emitEmbeddedMetrics, type EmbeddedMetricInput } from "../../shared/metrics";
-import { isInQuietHours, localTimeIn, timeZoneForState } from "../../shared/quietHours";
+import { isInQuietHours, localTimeIn, timeZonesForState } from "../../shared/quietHours";
 import { weeklyBriefPushCopy } from "../../shared/weeklyBriefPushCopy";
 import { latestPublishedWindow, WEEKLY_DIGEST_TIME_ZONE } from "../../shared/weeklyDigestSchedule";
 
@@ -14,9 +14,9 @@ import { latestPublishedWindow, WEEKLY_DIGEST_TIME_ZONE } from "../../shared/wee
  * The Sunday Weekly Brief push (UX-28). EventBridge Scheduler runs it hourly on Sunday from 10:30 AM to 6:30 PM New
  * York (infra WEEKLY_BRIEF_PUSH_SCHEDULE_EXPRESSION), after GenerateWeeklyDigests has stored the week's briefs at 10:00.
  * Each run sends the brief to every user who has one this week, unsent, and is outside their quiet hours (UX-27, S5):
- * 10:30 Eastern for Eastern, Central and Mountain users, 11:30 for Pacific (8:30 AM there), later runs for Alaska and
- * Hawaii, and Monday 8:30 AM for Guam: the 5:30 PM run while New York keeps standard time, the 6:30 PM run while it
- * keeps daylight time.
+ * 10:30 Eastern for Eastern, Central and Mountain users, 11:30 for Pacific (8:30 AM there) and for users whose state is
+ * not known (night in Eastern or in Pacific time holds them), later runs for Alaska and Hawaii, and Monday 8:30 AM for
+ * Guam: the 5:30 PM run while New York keeps standard time, the 6:30 PM run while it keeps daylight time.
  *
  * - Who: users not being deleted, who attested they are 18 or older, with this week's brief. Only their devices with an
  *   endpoint, notifications not turned off and notifyWeeklyBrief exactly true get it: only app 1.3 writes that flag, so
@@ -281,7 +281,7 @@ async function pushToUser(
   if (!stored) return "no_brief";
   if (stored.pushClaimedAt) return "already_sent";
 
-  if (context.quietHours && isInQuietHours(context.nowMs, timeZoneForState(recipient.state))) {
+  if (context.quietHours && isInQuietHours(context.nowMs, timeZonesForState(recipient.state))) {
     return "held_quiet_hours";
   }
 

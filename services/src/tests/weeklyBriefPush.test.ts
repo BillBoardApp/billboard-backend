@@ -307,12 +307,21 @@ describe("when it arrives (approved 2026-11-23: the first run outside the user's
     expect(metric("WeeklyBriefPushesUnsent")).toEqual([1]);
   });
 
-  it("uses Eastern time for a user with no state", async () => {
+  it("holds a user with no known state at 10:30 ET (7:30 AM Pacific) and sends at 11:30 ET, once", async () => {
     addUser("nostate");
+    addUser("notastate", { state: "California" });
 
-    await runAt(RUN_1030_ET);
+    const first = await runAt(RUN_1030_ET);
+    expect(publishedTo()).toEqual([]);
+    expect(first.users.held_quiet_hours).toBe(2);
 
-    expect(publishedTo()).toEqual([arn("nostate", "d1")]);
+    await runAt("2026-11-22T16:30:00.000Z");
+    expect(publishedTo()).toEqual([arn("nostate", "d1"), arn("notastate", "d1")]);
+
+    const last = await runAt("2026-11-22T23:30:00.000Z");
+    expect(publishedTo()).toHaveLength(2);
+    expect(last.users).toEqual(expect.objectContaining({ already_sent: 2, held_quiet_hours: 0 }));
+    expect(metric("WeeklyBriefPushesUnsent")).toEqual([0]);
   });
 
   it("sends at any hour with QUIET_HOURS off", async () => {

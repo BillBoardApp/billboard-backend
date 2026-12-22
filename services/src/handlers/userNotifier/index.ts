@@ -43,7 +43,7 @@ import {
   type PushHold,
   pushHoldAt,
 } from "../../shared/pushPace";
-import { timeZoneForState } from "../../shared/quietHours";
+import { timeZonesForState } from "../../shared/quietHours";
 import { sleep } from "../../shared/retry";
 import { processSqsRecords } from "../../shared/sqsBatch";
 import { reportUnprocessableMessage } from "../../shared/unprocessableMessages";
@@ -95,8 +95,9 @@ const FAILURE_PUSHES_DROPPED_METRIC = "FailurePushesDropped";
 
 /**
  * S5, quiet hours (shared/quietHours.ts): exactly "on" holds a user's pushes from 9 PM to 8 AM in the zone of their
- * district's state, read from UserPII (`resolvedState`, else `selfAttestedState`; Eastern time without one). Any other
- * value, or none, sends at any hour as before. Ships "on" (infra QUIET_HOURS_ENABLED).
+ * district's state, read from UserPII (`resolvedState`, else `selfAttestedState`); without a known state, while it is
+ * night in Eastern or in Pacific time. Any other value, or none, sends at any hour as before. Ships "on" (infra
+ * QUIET_HOURS_ENABLED).
  */
 const QUIET_HOURS_ON = process.env.QUIET_HOURS === "on";
 const PII_TABLE_NAME = process.env.PII_TABLE_NAME?.trim() || undefined;
@@ -1251,10 +1252,10 @@ const dropNotFailureRows = async (userId: string, bills: PendingNotification[]):
 };
 
 /**
- * S5: the zone of the user's quiet hours, from the state of their district (`resolvedState`, else `selfAttestedState`
- * on their UserPII row); Eastern time when the state is unknown or cannot be read.
+ * S5: the zones of the user's quiet hours, from the state of their district (`resolvedState`, else `selfAttestedState`
+ * on their UserPII row); Eastern and Pacific time when the state is unknown or cannot be read.
  */
-const quietHoursTimeZone = async (userId: string): Promise<string> => {
+const quietHoursTimeZones = async (userId: string): Promise<readonly string[]> => {
   let state: string | undefined;
   if (PII_TABLE_NAME) {
     try {
@@ -1267,10 +1268,13 @@ const quietHoursTimeZone = async (userId: string): Promise<string> => {
       );
       state = response.Item?.resolvedState?.S ?? response.Item?.selfAttestedState?.S;
     } catch (error) {
-      logger.warn("Could not read the user's state; using Eastern time for quiet hours", { userId, error });
+      logger.warn("Could not read the user's state; waiting out the night in Eastern and in Pacific time", {
+        userId,
+        error,
+      });
     }
   }
-  return timeZoneForState(state);
+  return timeZonesForState(state);
 };
 
 /**
@@ -1343,9 +1347,9 @@ const recordPushSent = async (userId: string, atMs: number): Promise<void> => {
  * item). Null: send now.
  */
 const pushHoldFor = async (userId: string, nowMs: number): Promise<PushHold | null> => {
-  const timeZone = QUIET_HOURS_ON ? await quietHoursTimeZone(userId) : null;
+  const timeZones = QUIET_HOURS_ON ? await quietHoursTimeZones(userId) : null;
   const lastPushMs = PUSH_PACE_HOURS > 0 ? await lastPushAtMs(userId) : null;
-  return pushHoldAt(nowMs, timeZone, lastPushMs === null ? null : paceWindowEndMs(lastPushMs, PUSH_PACE_HOURS));
+  return pushHoldAt(nowMs, timeZones, lastPushMs === null ? null : paceWindowEndMs(lastPushMs, PUSH_PACE_HOURS));
 };
 
 /**
@@ -1397,7 +1401,7 @@ const holdDispatchUntil = async (
  * Logs and counts the rows a hold keeps: one `held` outcome line per row (`heldUntil`, `holdReason`), the metric
  * NotificationsHeldQuietHours or NotificationsHeldPace (rows), and NotificationsHeldPastLifetime for rows whose 24 hours
  * end before the hold does (alarm Billboard-Notifications-HeldPastLifetime). Neither hold is long enough for that on
- * its own (at most 12 hours of quiet hours, or a pace window and then the night), so such a row was already late, from
+ * its own (at most 15 hours of quiet hours, or a pace window and then the night), so such a row was already late, from
  * a delivery outage: DynamoDB may delete it unsent before the hold ends.
  */
 const reportHeldRows = (userId: string, bills: PendingNotification[], hold: PushHold): void => {

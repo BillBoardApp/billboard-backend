@@ -6,9 +6,9 @@ import { logLines } from "./logLines";
 
 /*
  * S5 (feature review 2026-10-28): userNotifier holds a user's pushes from 9 PM to 8 AM in the zone of their district's
- * state (UserPII resolvedState, else selfAttestedState; Eastern time without one). A held user keeps their pending
- * rows and dispatch markers, and the claim the dispatcher took is extended to the end of the quiet hours, so the
- * first dispatch after 8 AM sends everything then pending, folded as usual.
+ * state (UserPII resolvedState, else selfAttestedState; without one, while it is night in Eastern or Pacific time). A
+ * held user keeps their pending rows and dispatch markers, and the claim the dispatcher took is extended to the end of
+ * the quiet hours, so the first dispatch after 8 AM sends everything then pending, folded as usual.
  */
 
 /** What the mocked command constructors return: the kind of command and the input fields the fake reads. */
@@ -222,29 +222,57 @@ describe("quiet hours in userNotifier (S5)", () => {
     expect(claimHolds()[0].input.ExpressionAttributeValues![":until"]).toEqual({ N: epoch("2026-11-01T13:00:00Z") });
   });
 
-  it.each<[string, Pii, boolean]>([
-    ["the verified state over the self-attested one", { resolvedState: "AZ", selfAttestedState: "NY" }, false],
-    ["the self-attested state when there is no verified one", { selfAttestedState: "AZ" }, false],
-    ["Eastern time without a state", {}, true],
-    ["Eastern time without a UserPII row", "missing", true],
-    ["Eastern time for a value that is not a state", { resolvedState: "Arizona" }, true],
-  ])("uses %s", async (_case, value, held) => {
+  it.each<[string, Pii]>([
+    ["the verified state over the self-attested one", { resolvedState: "AZ", selfAttestedState: "NY" }],
+    ["the self-attested state when there is no verified one", { selfAttestedState: "AZ" }],
+  ])("uses %s", async (_case, value) => {
     pii = value;
     // 9:30 PM EDT, 6:30 PM in Arizona.
     await runAt("2026-10-29T01:30:00Z");
 
-    expect(mockSnsSend).toHaveBeenCalledTimes(held ? 0 : 1);
+    expect(mockSnsSend).toHaveBeenCalledTimes(1);
   });
 
-  it("uses Eastern time, and warns, when UserPII cannot be read", async () => {
+  describe.each<[string, Pii]>([
+    ["no state", {}],
+    ["no UserPII row", "missing"],
+    ["a value that is not a state", { resolvedState: "Arizona" }],
+    ["a UserPII row that cannot be read", "error"],
+  ])("with %s", (_case, value) => {
+    beforeEach(() => {
+      pii = value;
+    });
+
+    it.each([
+      ["9:30 PM EDT", "2026-10-29T01:30:00Z"],
+      ["8:30 AM EDT, 5:30 AM in California", "2026-10-29T12:30:00Z"],
+    ])("at %s holds the rows, in one hold, until it is 8 AM in Pacific time too", async (_label, now) => {
+      expect(await runAt(now)).toEqual({ batchItemFailures: [] });
+
+      expect(mockSnsSend).not.toHaveBeenCalled();
+      expect(calls("BatchWriteItem")).toEqual([]);
+      expect(calls("DeleteItem")).toEqual([]);
+      expect(claimHolds().map((cmd) => cmd.input.ExpressionAttributeValues![":until"])).toEqual([
+        { N: epoch("2026-10-29T15:00:00Z") },
+      ]);
+    });
+
+    it("sends them once at 11 AM EDT, and deletes them", async () => {
+      await runAt("2026-10-29T15:00:00Z");
+
+      expect(mockSnsSend).toHaveBeenCalledTimes(1);
+      expect(claimHolds()).toEqual([]);
+      expect(calls("BatchWriteItem")).toHaveLength(1);
+    });
+  });
+
+  it("warns when UserPII cannot be read", async () => {
     pii = "error";
 
-    expect(await runAt("2026-10-29T01:30:00Z")).toEqual({ batchItemFailures: [] });
+    await runAt("2026-10-29T01:30:00Z");
 
-    expect(mockSnsSend).not.toHaveBeenCalled();
-    expect(claimHolds()).toHaveLength(1);
     expect(logLines(console.warn).map((line) => line.message)).toContain(
-      "Could not read the user's state; using Eastern time for quiet hours",
+      "Could not read the user's state; waiting out the night in Eastern and in Pacific time",
     );
   });
 

@@ -59,7 +59,7 @@ import { PublishCommand, SNSClient } from "@aws-sdk/client-sns";
 import { UserDeviceDao, type UserDeviceRecord } from "../src/adapters/userDeviceDao";
 import { normalizeDeletionStatus } from "../src/shared/adultEligibility";
 import { mapWithConcurrency } from "../src/shared/concurrency";
-import { isInQuietHours, timeZoneForState } from "../src/shared/quietHours";
+import { isInQuietHours, timeZonesForState } from "../src/shared/quietHours";
 
 /** The states with new House maps from the 120th Congress (the Census Bureau's list, checked 2026-11-05). */
 export const NEW_MAP_STATES: readonly string[] = Object.freeze(["AL", "CA", "FL", "LA", "NC", "OH", "TN", "TX", "UT"]);
@@ -461,7 +461,7 @@ export const planAudience = async (
 export const sendWindowRefusal = (nowMs: number, states: readonly string[]): string | null => {
   if (nowMs < Date.parse(CONGRESS_START)) return `the 120th Congress has not started (${CONGRESS_START})`;
   if (new Date(nowMs).getUTCHours() < SEND_WINDOW_START_HOUR_UTC) return "outside the send window, 16:00-23:59Z";
-  const quiet = states.filter((state) => isInQuietHours(nowMs, timeZoneForState(state)));
+  const quiet = states.filter((state) => isInQuietHours(nowMs, timeZonesForState(state)));
   if (quiet.length > 0) return `quiet hours in ${quiet.join(", ")}`;
   return null;
 };
