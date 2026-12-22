@@ -187,9 +187,17 @@ const legacyBasisOf = (doc: ProcessedDoc, textHash: string) => {
   return ["d1", computed.status, computed.latestActionDate, keys.join("."), computed.textVersion].join("|");
 };
 
+/** The short titles of the current raw copy, which every write puts on the row (UX-39l); the other bills have none. */
+const SHORT_TITLES: Partial<Record<string, string[]>> = {
+  "BILLS-119hr7349": ["Time to Heal Act"],
+  "BILLS-119s3909": ["Stop Illegal Alien Cops Act"],
+};
+const shortTitlesOf = (guid: string): Item =>
+  SHORT_TITLES[guid] ? { shortTitles: { L: SHORT_TITLES[guid].map((S) => ({ S })) } } : {};
+
 /**
  * The exact row CreateBillsManifest writes for `doc` at `updatedAt`; with `stamp`, the contentHash, date basis and
- * documentStoredAt of a release since 2026-10-28 (a legacy row has none).
+ * documentStoredAt of a release since 2026-10-28, and the short titles (a legacy row has none).
  */
 const manifestRow = (
   doc: ProcessedDoc,
@@ -214,6 +222,7 @@ const manifestRow = (
         contentHash: { S: billContentHash(doc) },
         dateBasis: { S: stamp.dateBasis },
         documentStoredAt: { S: doc.storedAt },
+        ...shortTitlesOf(doc.guid),
       }
     : {}),
   billStatus: { S: doc.billStatus },
@@ -251,7 +260,13 @@ const event = (guid: FixtureGuid) =>
   });
 
 const stats = (response: { body: string }) => JSON.parse(response.body).stats;
-const rawCalls = (guid: FixtureGuid, kind: FakeS3Command["__cmd"]) => mockS3.commands(kind, rawKeyOf(guid));
+const rawListings = (guid: FixtureGuid) => mockS3.commands("ListObjectVersions", rawKeyOf(guid));
+/**
+ * The raw copies read, by VersionId ("current" for a read without one). Every written row's own last read is the one for
+ * its short titles and introduced date (UX-39l), which confirms nothing.
+ */
+const rawGets = (guid: FixtureGuid) =>
+  mockS3.commands("GetObject", rawKeyOf(guid)).map((call) => call.input.VersionId ?? "current");
 
 /** A check's evidence, as the dated line logs it. */
 const evidence = (fields: Partial<TextVersionEvidence>): TextVersionEvidence => ({
@@ -359,8 +374,9 @@ describe("createBillsManifest: a move for the text alone is confirmed from the r
           storedAt: summary.storedAt,
         },
       ]);
-      expect(rawCalls(GUID, "ListObjectVersions")).toHaveLength(1);
-      expect(rawCalls(GUID, "GetObject").map((call) => call.input.VersionId)).toEqual([run, pre]);
+      expect(rawListings(GUID)).toHaveLength(1);
+      // The patch's row reads the current copy; the summary's check reads two versions, then its row the current copy.
+      expect(rawGets(GUID)).toEqual(["current", run, pre, "current"]);
       expect(warn).not.toHaveBeenCalled();
       expect(error).not.toHaveBeenCalled();
       expect(metricLines()).toEqual([]);
@@ -436,7 +452,7 @@ describe("createBillsManifest: a move for the text alone is confirmed from the r
       ]);
     });
 
-    it("runs no check, and reads no raw copy, when the version brings other news too", async () => {
+    it("runs no check, and reads no raw copy for one, when the version brings other news too", async () => {
       const guid: FixtureGuid = "BILLS-119hr7349";
       textOnlyVersion(guid, { summaryChanges: { billStatus: "Passed" } });
 
@@ -445,8 +461,8 @@ describe("createBillsManifest: a move for the text alone is confirmed from the r
       expect(dateLines()).toEqual([
         expect.objectContaining({ decision: "moved", moves: ["status", "textVersion"], textVersionCheck: null }),
       ]);
-      expect(rawCalls(guid, "ListObjectVersions")).toEqual([]);
-      expect(rawCalls(guid, "GetObject")).toEqual([]);
+      expect(rawListings(guid)).toEqual([]);
+      expect(rawGets(guid)).toEqual(["current"]);
       expect(metricLines()).toEqual([]);
     });
   });
@@ -476,7 +492,7 @@ describe("createBillsManifest: a move for the text alone is confirmed from the r
           textVersionCheck: evidence({ newRawVersion: run, baseRawVersion: pre }),
         }),
       ]);
-      expect(rawCalls(GUID, "ListObjectVersions")).toHaveLength(1);
+      expect(rawListings(GUID)).toHaveLength(1);
     });
 
     it("a row with the d1 basis of a release of 2026-10-28 to 2026-11-12", async () => {
@@ -621,7 +637,7 @@ describe("createBillsManifest: a move for the text alone is confirmed from the r
       ]);
     });
 
-    it("the summary names no raw copy: moved, no_source_raw_version, and no raw-key call", async () => {
+    it("the summary names no raw copy: moved, no_source_raw_version, and no raw copy read for the check", async () => {
       textOnlyVersion(GUID, { rawVersion: false });
 
       await handler(event(GUID));
@@ -633,8 +649,8 @@ describe("createBillsManifest: a move for the text alone is confirmed from the r
           textVersionCheck: evidence({ verdict: "unconfirmed", reason: "no_source_raw_version", gets: 0 }),
         }),
       ]);
-      expect(rawCalls(GUID, "ListObjectVersions")).toEqual([]);
-      expect(rawCalls(GUID, "GetObject")).toEqual([]);
+      expect(rawListings(GUID)).toEqual([]);
+      expect(rawGets(GUID)).toEqual(["current"]);
       expect(metricLines()).toEqual([
         expect.objectContaining({ guid: GUID, reason: "no_source_raw_version", ManifestTextVersionUnconfirmed: 1 }),
       ]);
@@ -643,7 +659,7 @@ describe("createBillsManifest: a move for the text alone is confirmed from the r
 
   it("reads the raw copies once per upsert when a concurrent vote count cancels the first write", async () => {
     const guid: FixtureGuid = "BILLS-119hr7349";
-    const { run, rowAt, after } = textOnlyVersion(guid);
+    const { pre, run, rowAt, after } = textOnlyVersion(guid);
     mockBeforeTransaction = async () => {
       const key = `BILL|${rowAt}#${guid}`;
       mockTable.set(key, { ...mockTable.get(key)!, voteCount: { N: "5" } });
@@ -653,8 +669,8 @@ describe("createBillsManifest: a move for the text alone is confirmed from the r
 
     expect(stats(response)).toMatchObject({ upsertsSucceeded: 1, upsertsKeptDate: 1 });
     expect(mockDdbCommands.filter((command) => command.__type === "TransactWriteItems")).toHaveLength(2);
-    expect(rawCalls(guid, "ListObjectVersions")).toHaveLength(1);
-    expect(rawCalls(guid, "GetObject")).toHaveLength(2);
+    expect(rawListings(guid)).toHaveLength(1);
+    expect(rawGets(guid)).toEqual([run, pre, "current"]);
     // The kept write lands with the count written in between.
     expect(table()).toEqual(
       tableWith(manifestRow(after, rowAt, { dateBasis: basisOf(after, textOf(guid, "run")), voteCount: "5" })),
@@ -680,8 +696,8 @@ describe("createBillsManifest: a move for the text alone is confirmed from the r
 
     expect(stats(response)).toMatchObject({ upsertsSucceeded: 1, upsertsKeptDate: 0 });
     expect(mockDdbCommands.filter((command) => command.__type === "TransactWriteItems")).toHaveLength(2);
-    expect(rawCalls(guid, "ListObjectVersions")).toHaveLength(1);
-    expect(rawCalls(guid, "GetObject")).toHaveLength(1);
+    expect(rawListings(guid)).toHaveLength(1);
+    expect(rawGets(guid)).toEqual([run, "current"]);
     // The moved write lands with the count written in between.
     expect(table()).toEqual(
       tableWith(manifestRow(after, after.storedAt, { dateBasis: basisOf(after, textOf(guid, "run")), voteCount: "5" })),

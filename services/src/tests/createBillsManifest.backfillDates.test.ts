@@ -230,7 +230,11 @@ const event = () =>
     Records: [{ messageId: "m1", body: JSON.stringify({ Records: [{ s3: { object: { key } } }] }) }],
   });
 
-const rawReads = () => mockS3.commands("GetObject", rawKey);
+/**
+ * The raw copies read, by VersionId ("current" for a read without one). Every written row's own last read is the one for
+ * its short titles and introduced date (UX-39l), which dates nothing.
+ */
+const rawReads = () => mockS3.commands("GetObject", rawKey).map((call) => call.input.VersionId ?? "current");
 const transactionCount = () => mockDdbCommands.filter((command) => command.__type === "TransactWriteItems").length;
 const sentTo = (queueUrl: string) =>
   mockSqsSends
@@ -261,7 +265,7 @@ describe("createBillsManifest: a first publication of the REL-56 backfill is dat
     jest.restoreAllMocks();
   });
 
-  it("golden: a new bill in normal operation keeps its storedAt exactly, with no raw read", async () => {
+  it("golden: a new bill in normal operation keeps its storedAt exactly, with no raw read for its date", async () => {
     // congress.gov updated it minutes before the poller's fetch; the date stays the document's.
     const rawVersion = mockS3.put(rawKey, rawCopy({ updateDate: "2026-11-20T14:58:02Z" }, BACKFILL_FETCHED_AT));
     mockS3.put(key, mayBill, written(POLLER_ID, rawVersion));
@@ -269,7 +273,7 @@ describe("createBillsManifest: a first publication of the REL-56 backfill is dat
     await handler(event());
 
     expect(table()).toEqual(tableWith(firstRow(mayBill, WINDOW_STORED_AT), lookup(WINDOW_STORED_AT)));
-    expect(rawReads()).toEqual([]);
+    expect(rawReads()).toEqual(["current"]);
     expect(firstLines()).toEqual([]);
     expect(dateLines()).toEqual([]);
     expect(sentTo(process.env.QUEUE_URL!)).toEqual([{ bucket: { name: "test-bucket" }, object: { key } }]);
@@ -286,7 +290,7 @@ describe("createBillsManifest: a first publication of the REL-56 backfill is dat
     expect(stats(response)).toMatchObject({ upsertsSucceeded: 1, upsertsKeptDate: 0, upsertsSkipped: 0 });
     // The row and the lookup take the May date; documentStoredAt stays the window's storedAt.
     expect(table()).toEqual(tableWith(firstRow(mayBill, MAY_DATE, WINDOW_STORED_AT), lookup(MAY_DATE)));
-    expect(rawReads().map((call) => call.input.VersionId)).toEqual([sourceVersion]);
+    expect(rawReads()).toEqual([sourceVersion, "current"]);
     expect(firstLines()).toEqual([
       {
         guid,
@@ -328,13 +332,13 @@ describe("createBillsManifest: a first publication of the REL-56 backfill is dat
 
     await handler(event());
 
-    expect(table()).toEqual(
-      tableWith({ ...firstRow(caughtUp, WINDOW_STORED_AT), voteCount: { N: "7" } }, lookup(WINDOW_STORED_AT)),
-    );
+    // The introduced day is the raw copy's, not the document's earliest action.
+    const caughtUpRow = { ...firstRow(caughtUp, WINDOW_STORED_AT), introducedDate: { S: "2026-05-20" } };
+    expect(table()).toEqual(tableWith({ ...caughtUpRow, voteCount: { N: "7" } }, lookup(WINDOW_STORED_AT)));
     expect(dateLines()).toEqual([
       expect.objectContaining({ decision: "moved", moves: ["newerAction"], decidedBy: "dateBasis" }),
     ]);
-    expect(rawReads()).toEqual([]);
+    expect(rawReads()).toEqual(["current"]);
     expect(firstLines()).toEqual([]);
   });
 
@@ -359,8 +363,8 @@ describe("createBillsManifest: a first publication of the REL-56 backfill is dat
         storedAt: WINDOW_STORED_AT,
       }),
     ]);
-    // The replay finds a row, so it is no first publication: no second raw read, no first-publication line.
-    expect(rawReads()).toHaveLength(1);
+    // The replay finds a row, so it is no first publication: no second raw read for a date, no first-publication line.
+    expect(rawReads()).toEqual([sourceVersion, "current", "current"]);
     expect(firstLines()).toEqual([]);
     expect(transactionCount()).toBe(writesBefore + 1);
   });
@@ -385,7 +389,8 @@ describe("createBillsManifest: a first publication of the REL-56 backfill is dat
     expect(stats(response)).toMatchObject({ upsertsSkipped: 1, upsertsSucceeded: 0 });
     expect(table()).toEqual(before);
     expect(transactionCount()).toBe(writesBefore);
-    expect(rawReads()).toHaveLength(1);
+    // The two written versions; the skipped one reads none.
+    expect(rawReads()).toEqual([sourceVersion, "current", "current"]);
     expect(firstLines()).toEqual([]);
     expect(dateLines()).toEqual([]);
   });
@@ -423,7 +428,7 @@ describe("createBillsManifest: a first publication of the REL-56 backfill is dat
     await handler(event());
 
     expect(mockTable.get(`BILL_GUID|${guid}`)).toEqual(lookup("2026-10-30T23:42:06.000Z"));
-    expect(rawReads().map((call) => call.input.VersionId)).toEqual(["expired-version-id", undefined]);
+    expect(rawReads()).toEqual(["expired-version-id", "current", "current"]);
     expect(firstLines()).toEqual([
       expect.objectContaining({ datedBy: "congressUpdate", raw: "current", updatedAt: "2026-10-30T23:42:06.000Z" }),
     ]);
@@ -479,14 +484,14 @@ describe("createBillsManifest: a first publication of the REL-56 backfill is dat
   it.each([
     ["a REL-32 refetch", written(`refetch:2026-11-20T14:30:00.000Z:${guid}`)],
     ["no trace id", TEXT],
-  ])("leaves a first publication from %s at its storedAt, with no raw read", async (_case, metadata) => {
+  ])("leaves a first publication from %s at its storedAt, with no raw read for its date", async (_case, metadata) => {
     mockS3.put(rawKey, rawCopy(MAY_UPDATE, BACKFILL_FETCHED_AT));
     mockS3.put(key, mayBill, metadata);
 
     await handler(event());
 
     expect(table()).toEqual(tableWith(firstRow(mayBill, WINDOW_STORED_AT), lookup(WINDOW_STORED_AT)));
-    expect(rawReads()).toEqual([]);
+    expect(rawReads()).toEqual(["current"]);
     expect(firstLines()).toEqual([]);
   });
 
@@ -505,7 +510,7 @@ describe("createBillsManifest: a first publication of the REL-56 backfill is dat
     expect(stats(response)).toMatchObject({ upsertsSucceeded: 1, upsertsKeptDate: 0 });
     expect(table()).toEqual(tableWith(firstRow(mayBill, MAY_DATE, WINDOW_STORED_AT), lookup(MAY_DATE)));
     expect(transactionCount()).toBe(2);
-    expect(rawReads()).toHaveLength(1);
+    expect(rawReads()).toEqual([sourceVersion, "current"]);
     expect(firstLines()).toHaveLength(1);
   });
 
@@ -521,8 +526,8 @@ describe("createBillsManifest: a first publication of the REL-56 backfill is dat
 
     expect(stats(response)).toMatchObject({ upsertsSucceeded: 1, upsertsKeptDate: 1 });
     expect(table()).toEqual(tableWith(firstRow(mayBill, MAY_DATE, WINDOW_STORED_AT), lookup(MAY_DATE)));
-    // One read for each invocation: the cancelled one does not read again when it retries.
-    expect(rawReads()).toHaveLength(2);
+    // One read of each kind for each invocation: the cancelled one does not read again when it retries.
+    expect(rawReads()).toEqual([sourceVersion, "current", sourceVersion, "current"]);
     expect(firstLines()).toHaveLength(1);
   });
 });

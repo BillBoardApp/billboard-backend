@@ -47,6 +47,7 @@ import { backoffDelayMs, sleep } from "../../shared/retry";
 import { processSqsRecords } from "../../shared/sqsBatch";
 import { readTextVersionEvidence, type TextVersionEvidence } from "../../shared/textVersionEvidence";
 import { Readable } from "stream";
+import { createRawBillS3Client, readRawBillFacts, type RawBillFacts } from "./rawBillFacts";
 
 const BUCKET_NAME = process.env.BUCKET_NAME!;
 const TABLE_NAME = process.env.TABLE_NAME!;
@@ -58,6 +59,7 @@ const QUEUE_URL = process.env.QUEUE_URL;
 const CONGRESS_MEMBER_STATS_QUEUE_URL = process.env.CONGRESS_MEMBER_STATS_QUEUE_URL;
 
 const s3 = new S3Client({});
+const rawBillS3 = createRawBillS3Client();
 const sqs = new SQSClient({});
 const ddb = new DynamoDBClient({});
 const storage = new BillStorage(s3, BUCKET_NAME);
@@ -205,7 +207,7 @@ type ManifestVoteState = { voteCount?: string; computedFrom?: string };
 /**
  * The vote state, plus what dates the row: its date and status, and the contentHash, date basis and storedAt of the
  * document it reflects (each absent on older rows: the hash before 2026-10-14, the basis and storedAt before
- * 2026-10-28).
+ * 2026-10-28); and the facts it has from the raw bill, which a write that cannot read the raw bill carries over.
  */
 type ManifestRowState = ManifestVoteState & {
   updatedAt?: string;
@@ -213,6 +215,9 @@ type ManifestRowState = ManifestVoteState & {
   contentHash?: string;
   dateBasis?: string;
   documentStoredAt?: string;
+  introducedDate?: string;
+  /** As stored, so the write's condition compares it whole. */
+  shortTitles?: AttributeValue;
 };
 
 const readManifestRowState = async (manifestSk: string): Promise<ManifestRowState> => {
@@ -221,7 +226,8 @@ const readManifestRowState = async (manifestSk: string): Promise<ManifestRowStat
       TableName: TABLE_NAME,
       Key: manifestRowKey(manifestSk),
       ProjectionExpression:
-        "voteCount, #computedFrom, #updatedAt, #billStatus, #contentHash, #dateBasis, #documentStoredAt",
+        "voteCount, #computedFrom, #updatedAt, #billStatus, #contentHash, #dateBasis, #documentStoredAt, " +
+        "#introducedDate, #shortTitles",
       ExpressionAttributeNames: {
         "#computedFrom": MANIFEST_VOTE_COUNT_COMPUTED_FROM_ATTRIBUTE,
         "#updatedAt": "updatedAt",
@@ -229,6 +235,8 @@ const readManifestRowState = async (manifestSk: string): Promise<ManifestRowStat
         "#contentHash": MANIFEST_CONTENT_HASH_ATTRIBUTE,
         "#dateBasis": MANIFEST_DATE_BASIS_ATTRIBUTE,
         "#documentStoredAt": DOCUMENT_STORED_AT_ATTRIBUTE,
+        "#introducedDate": "introducedDate",
+        "#shortTitles": "shortTitles",
       },
       ConsistentRead: true,
     }),
@@ -241,6 +249,8 @@ const readManifestRowState = async (manifestSk: string): Promise<ManifestRowStat
   const contentHash = response.Item?.[MANIFEST_CONTENT_HASH_ATTRIBUTE]?.S;
   const dateBasis = response.Item?.[MANIFEST_DATE_BASIS_ATTRIBUTE]?.S;
   const documentStoredAt = response.Item?.[DOCUMENT_STORED_AT_ATTRIBUTE]?.S;
+  const introducedDate = response.Item?.introducedDate?.S;
+  const shortTitles = response.Item?.shortTitles;
   return {
     ...(typeof voteCount === "string" ? { voteCount } : {}),
     ...(typeof computedFrom === "string" ? { computedFrom } : {}),
@@ -249,14 +259,16 @@ const readManifestRowState = async (manifestSk: string): Promise<ManifestRowStat
     ...(typeof contentHash === "string" ? { contentHash } : {}),
     ...(typeof dateBasis === "string" ? { dateBasis } : {}),
     ...(typeof documentStoredAt === "string" ? { documentStoredAt } : {}),
+    ...(typeof introducedDate === "string" ? { introducedDate } : {}),
+    ...(shortTitles ? { shortTitles } : {}),
   };
 };
 
 /**
  * A condition that the row still holds exactly what was read of it, each attribute equal or absent as read: the vote
- * state billStatsAggregator owns, and the contentHash, date basis and storedAt of the document it reflects, which only
- * a manifest write changes. A count written in between, or another version's write (even a kept one, which leaves the
- * lookup where it was), cancels the transaction, and the upsert reads again.
+ * state billStatsAggregator owns, and the contentHash, date basis and storedAt of the document it reflects and the
+ * facts from the raw bill, which only a manifest write changes. A count written in between, or another write of the row
+ * (even a kept one, which leaves the lookup where it was), cancels the transaction, and the upsert reads again.
  */
 const rowStateUnchanged = (observed: ManifestRowState) => {
   const attributes: Array<[alias: string, attribute: string, observed: AttributeValue | undefined]> = [
@@ -281,6 +293,12 @@ const rowStateUnchanged = (observed: ManifestRowState) => {
       DOCUMENT_STORED_AT_ATTRIBUTE,
       observed.documentStoredAt === undefined ? undefined : { S: observed.documentStoredAt },
     ],
+    [
+      "IntroducedDate",
+      "introducedDate",
+      observed.introducedDate === undefined ? undefined : { S: observed.introducedDate },
+    ],
+    ["ShortTitles", "shortTitles", observed.shortTitles],
   ];
   const clauses: string[] = [];
   const names: Record<string, string> = {};
@@ -384,8 +402,8 @@ const buildManifestItem = (
   if (entry.vetoed === true) {
     ddbItem.vetoed = { BOOL: true };
   }
-  // The bill facts (UX-29, UX-38): each only when the document gives it, so a whole-row Put drops one it no longer
-  // gives (a resolution relabelled as not ceremonial loses the flag).
+  // The bill facts (UX-29, UX-38, UX-39l): each only when the entry has it, so a whole-row Put drops one its document
+  // or raw bill no longer gives (a resolution relabelled as not ceremonial loses the flag).
   if (entry.isCommemorative === true) {
     ddbItem.isCommemorative = { BOOL: true };
   }
@@ -400,12 +418,35 @@ const buildManifestItem = (
       },
     };
   }
+  if (entry.shortTitles && entry.shortTitles.length > 0) {
+    ddbItem.shortTitles = { L: entry.shortTitles.map((title) => ({ S: title })) };
+  }
   if (entry.civicProfile && Object.keys(entry.civicProfile).length > 0) {
     ddbItem.civicProfile = {
       M: Object.fromEntries(Object.entries(entry.civicProfile).map(([k, v]) => [k, { N: String(v) }])),
     };
   }
   return ddbItem;
+};
+
+/**
+ * The entry with the facts of the raw bill (UX-39l, rawBillFacts.ts): its short titles, and congress.gov's
+ * introducedDate in place of the day the document gives (billManifestFacts.ts billIntroducedDate), when it has one.
+ * Without a raw bill (null: it could not be read) the row keeps the titles and introduced day it has, and a row without
+ * a day takes the document's. None of it reaches the date decision, which reads the document alone.
+ */
+const withRawBillFacts = (
+  entry: BillManifestEntry,
+  row: ManifestRowState,
+  raw: RawBillFacts | null,
+): BillManifestEntry => {
+  const introducedDate = (raw ? raw.introducedDate : row.introducedDate) ?? entry.introducedDate;
+  const shortTitles = raw ? raw.shortTitles : (row.shortTitles?.L ?? []).flatMap(({ S }) => (S ? [S] : []));
+  return {
+    ...entry,
+    ...(introducedDate ? { introducedDate } : {}),
+    ...(shortTitles.length > 0 ? { shortTitles } : {}),
+  };
 };
 
 /** True when a transaction was cancelled by a condition or a concurrent transaction, so a re-read can succeed. */
@@ -732,6 +773,10 @@ const formerlyFailedMarkerUpdate = (guid: string, toStatus: string | undefined, 
  *
  * A write that takes the row from Failed to an open status also sets the bill's "formerly failed" marker in the same
  * transaction (REL-50, INT-11: leavesFailedForOpenStatus).
+ *
+ * A row that is written, moved or kept, takes its short titles and introduced date from the bill's current raw copy,
+ * read after the date is decided and without a part in it (withRawBillFacts). A raw copy that cannot be read never
+ * fails the write.
  */
 const upsertManifestEntry = async (read: ManifestRead, nowIso: string): Promise<"written" | "kept" | "skipped"> => {
   const { entry } = read;
@@ -757,6 +802,9 @@ const upsertManifestEntry = async (read: ManifestRead, nowIso: string): Promise<
   // Decided at most once per upsert, and only for a first publication (no lookup); only a backfilled one reads S3.
   let firstDate: Promise<FirstPublicationDate> | undefined;
   const firstPublicationDate = () => (firstDate ??= dateFirstPublication(read, updatedAt));
+  // Read once per write, however often its transaction is tried, and never for a skipped document.
+  let rawFacts: Promise<RawBillFacts | null> | undefined;
+  const rawBillFacts = () => (rawFacts ??= readRawBillFacts(rawBillS3, BUCKET_NAME, entry.guid));
 
   for (let attempt = 0; ; attempt += 1) {
     // Read existing SK via dedicated lookup row (O(1)).
@@ -817,7 +865,7 @@ const upsertManifestEntry = async (read: ManifestRead, nowIso: string): Promise<
         };
 
     const manifestItem = buildManifestItem(
-      entry,
+      withRawBillFacts(entry, observedRow, await rawBillFacts()),
       targetSk,
       targetUpdatedAt,
       observedRow,
@@ -1064,7 +1112,8 @@ const readManifestEntry = async (key: string, nowIso: string): Promise<ManifestR
   // The row's bill facts (UX-29, UX-38; shared/billManifestFacts.ts, billOutcomes.ts chamberPassageDates), from the
   // same actions on every write, a kept one too: the actions GET /processed-bill serves, so latestAction is the one the
   // app's bill page shows. Like the veto flag, nothing of the date decision reads them, so a rows-only replay adds them
-  // to a row that reflects its document without moving it.
+  // to a row that reflects its document without moving it. The upsert puts the raw bill's introducedDate over this one
+  // (withRawBillFacts).
   const introducedDate = billIntroducedDate(
     contentBill?.introducedDate ?? rawSnapshot?.introducedDate ?? parsed?.introducedDate,
     actions,

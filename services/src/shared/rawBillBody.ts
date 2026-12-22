@@ -6,7 +6,10 @@
  */
 export const RAW_BILL_MAX_BODY_BYTES = 40 * 1024 * 1024;
 
-/** Lets a stream go without reading it; an unread body would hold its connection. */
+/**
+ * Lets a stream go without reading it; an unread body would hold its connection. An S3 client that checks the answer's
+ * checksum, as the SDK does by default, hands over a copy of the stream, and letting that go leaves the connection open.
+ */
 export const discardBody = (body: unknown): void => {
   (body as { destroy?: () => void } | undefined)?.destroy?.();
 };

@@ -3,10 +3,11 @@ import { isVetoAction } from "./billOutcomes";
 import { calendarDay } from "./calendarDay";
 
 // Facts of a bill that CreateBillsManifest copies onto its manifest row from the processed bill (UX-29, UX-38), so the
-// apps can rank and label a bill they have not opened: when it was introduced and what Congress did last. The chamber
-// passages are billOutcomes.ts chamberPassageDates, and the ceremonial flag is commemorativeResolutions.ts. None of
-// them is part of what dates the row (billVersionChange.ts reads the document, not the row), so writing them moves no
-// row.
+// apps can rank and label a bill they have not opened: when it was introduced and what Congress did last. Its short
+// titles, and congress.gov's own introduced date, come from the raw bill (createBillsManifest/rawBillFacts.ts, UX-39l).
+// The chamber passages are billOutcomes.ts chamberPassageDates, and the ceremonial flag is
+// commemorativeResolutions.ts. None of them is part of what dates the row (billVersionChange.ts reads the document, not
+// the row), so writing them moves no row.
 
 type LooseAction = { actionCode?: unknown; actionDate?: unknown; text?: unknown; type?: unknown };
 
@@ -27,10 +28,11 @@ export const STORED_ACTIONS_PAGE = 250;
 /**
  * The day the bill was introduced (YYYY-MM-DD): `documentIntroducedDate` (congress.gov's introducedDate) when it is a
  * calendar day, else the earliest calendar day among the actions, else null. No processed bill carries congress.gov's
- * introducedDate yet (it is on the raw bill only), so today every row takes the earliest action. A bill with a full
- * page of stored actions (STORED_ACTIONS_PAGE) may have older ones that were never stored, and its earliest stored
- * action can be weeks or months after the introduction (a vote-a-rama fills the page in two days): it gets null rather
- * than a day that would make a long-running bill look new (UX-29's NEW).
+ * introducedDate (it is on the raw bill only), so this is the earliest action, which the row has only until its raw
+ * bill is read (createBillsManifest/rawBillFacts.ts, UX-39l). A bill with a full page of stored actions
+ * (STORED_ACTIONS_PAGE) may have older ones that were never stored, and its earliest stored action can be weeks or
+ * months after the introduction (a vote-a-rama fills the page in two days): it gets null rather than a day that would
+ * make a long-running bill look new (UX-29's NEW).
  */
 export const billIntroducedDate = (documentIntroducedDate: unknown, actions: unknown): string | null => {
   const stated = calendarDay(documentIntroducedDate);

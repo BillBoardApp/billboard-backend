@@ -130,6 +130,14 @@ const hasBody = (response: object): response is { Body: { transformToString(): P
 
 const ddbKey = (pk: string, sk: string) => `${pk}|${sk}`;
 
+/**
+ * The read of a raw bill for its row's short titles and introduced date (UX-39l; createBillsManifest.rawBillFacts.test.ts
+ * tests them). This one has neither, so the rows here are their documents' alone.
+ */
+const isRawBillRead = (cmd: S3Command) =>
+  cmd.__type === "GetObjectCommand" && String(cmd.input.Key).startsWith("raw-bills/");
+const rawBillWithoutFacts = () => ({ Body: jsonReadable({ kind: "raw", content: {} }) });
+
 // Evaluates the small subset of condition expressions the handler writes:
 // clauses joined by AND, each attribute_exists(#a), attribute_not_exists(#a) or #a = :v.
 const evaluateCondition = (item: Item | undefined, spec: WriteSpec | undefined): boolean => {
@@ -312,6 +320,7 @@ describe("createBillsManifest handler", () => {
       if (name === "GetObjectCommand" && input.Key === "processed-bills/BILLS-108s922.json") {
         return { Body: streamA, LastModified: new Date().toISOString() };
       }
+      if (isRawBillRead(cmd)) return rawBillWithoutFacts();
       throw new Error("Unexpected S3 request: " + name + " " + JSON.stringify(input));
     });
 
@@ -422,6 +431,7 @@ describe("createBillsManifest handler", () => {
       if (name === "GetObjectCommand" && input.Key === "processed-bills/BILLS-108s922.json") {
         return { Body: jsonReadable(billUpdated) };
       }
+      if (isRawBillRead(cmd)) return rawBillWithoutFacts();
       throw new Error("Unexpected S3 request: " + name + " " + JSON.stringify(input));
     });
 
@@ -526,6 +536,7 @@ describe("createBillsManifest handler", () => {
       if (name === "GetObjectCommand" && input.Key === "processed-bills/BILLS-108s922.json") {
         return { Body: jsonReadable(billUpdated) };
       }
+      if (isRawBillRead(cmd)) return rawBillWithoutFacts();
       throw new Error("Unexpected S3 request: " + name + " " + JSON.stringify(input));
     });
 
@@ -676,6 +687,7 @@ describe("createBillsManifest handler", () => {
           const { Readable } = require("stream");
           return { Body: Readable.from([Buffer.from(bodies[key])]) };
         }
+        if (isRawBillRead(cmd)) return rawBillWithoutFacts();
         throw new Error("Unexpected S3 request: " + cmd.__type + " " + JSON.stringify(cmd.input));
       });
     };
@@ -824,6 +836,7 @@ describe("createBillsManifest handler", () => {
             }),
           };
         }
+        if (isRawBillRead(cmd)) return rawBillWithoutFacts();
         throw new Error("Unexpected S3 request: " + cmd.__type + " " + JSON.stringify(input));
       });
     };
@@ -864,13 +877,16 @@ describe("createBillsManifest handler", () => {
         ConditionExpression:
           "#voteCount = :observedVoteCount AND attribute_not_exists(#computedFrom) AND " +
           "attribute_not_exists(#contentHash) AND attribute_not_exists(#dateBasis) AND " +
-          "attribute_not_exists(#documentStoredAt)",
+          "attribute_not_exists(#documentStoredAt) AND attribute_not_exists(#introducedDate) AND " +
+          "attribute_not_exists(#shortTitles)",
         ExpressionAttributeNames: {
           "#voteCount": "voteCount",
           "#computedFrom": "voteCountComputedFrom",
           "#contentHash": "contentHash",
           "#dateBasis": "dateBasis",
           "#documentStoredAt": "documentStoredAt",
+          "#introducedDate": "introducedDate",
+          "#shortTitles": "shortTitles",
         },
         ExpressionAttributeValues: { ":observedVoteCount": { N: "42" } },
       });
@@ -953,7 +969,8 @@ describe("createBillsManifest handler", () => {
         ConditionExpression:
           "#voteCount = :observedVoteCount AND #computedFrom = :observedComputedFrom AND " +
           "attribute_not_exists(#contentHash) AND attribute_not_exists(#dateBasis) AND " +
-          "attribute_not_exists(#documentStoredAt)",
+          "attribute_not_exists(#documentStoredAt) AND attribute_not_exists(#introducedDate) AND " +
+          "attribute_not_exists(#shortTitles)",
         ExpressionAttributeValues: {
           ":observedVoteCount": { N: "42" },
           ":observedComputedFrom": { S: "2026-01-04T00:00:00.000Z" },
@@ -968,7 +985,8 @@ describe("createBillsManifest handler", () => {
         .filter((cmd: DdbCommand) => cmd.__type === "GetItemCommand" && cmd.input.Key!.pk.S === "BILL");
       expect(reads[0].input).toMatchObject({
         ProjectionExpression:
-          "voteCount, #computedFrom, #updatedAt, #billStatus, #contentHash, #dateBasis, #documentStoredAt",
+          "voteCount, #computedFrom, #updatedAt, #billStatus, #contentHash, #dateBasis, #documentStoredAt, " +
+          "#introducedDate, #shortTitles",
         ExpressionAttributeNames: {
           "#computedFrom": "voteCountComputedFrom",
           "#updatedAt": "updatedAt",
@@ -976,6 +994,8 @@ describe("createBillsManifest handler", () => {
           "#contentHash": "contentHash",
           "#dateBasis": "dateBasis",
           "#documentStoredAt": "documentStoredAt",
+          "#introducedDate": "introducedDate",
+          "#shortTitles": "shortTitles",
         },
         ConsistentRead: true,
       });
@@ -1001,7 +1021,8 @@ describe("createBillsManifest handler", () => {
       expect(firstAttempt[0].Put!.ConditionExpression).toBe(
         "#voteCount = :observedVoteCount AND attribute_not_exists(#computedFrom) AND " +
           "attribute_not_exists(#contentHash) AND attribute_not_exists(#dateBasis) AND " +
-          "attribute_not_exists(#documentStoredAt)",
+          "attribute_not_exists(#documentStoredAt) AND attribute_not_exists(#introducedDate) AND " +
+          "attribute_not_exists(#shortTitles)",
       );
       expect(ddbItems[ddbKey("BILL", oldSk)].voteCount.N).toBe("8");
       expect(ddbItems[ddbKey("BILL", oldSk)].title.S).toBe("Naturalization Act");
@@ -1154,6 +1175,7 @@ describe("createBillsManifest handler", () => {
         const key = cmd.input.Key!;
         if (cmd.__type === "GetObjectCommand" && key in bodies)
           return { Body: Readable.from([Buffer.from(bodies[key])]) };
+        if (isRawBillRead(cmd)) return rawBillWithoutFacts();
         throw new Error("Unexpected S3 request: " + cmd.__type + " " + JSON.stringify(cmd.input));
       });
     };
@@ -1770,7 +1792,10 @@ describe("createBillsManifest handler", () => {
           }),
         ]);
         expect(s3.commands("ListObjectVersions")).toEqual([]);
-        expect(s3.commands("GetObject", `raw-bills/${guid}.json`)).toEqual([]);
+        // Only the read for the row's short titles and introduced date (UX-39l); nothing is read to date it.
+        expect(s3.commands("GetObject", `raw-bills/${guid}.json`).map((call) => call.input)).toStrictEqual([
+          { Bucket: "test-bucket", Key: `raw-bills/${guid}.json` },
+        ]);
         expect(log).toHaveBeenCalledTimes(textOnly ? 1 : 0);
         expect(logLines(log)).toEqual(
           textOnly
@@ -2120,7 +2145,8 @@ describe("createBillsManifest handler", () => {
           ConditionExpression:
             "#voteCount = :observedVoteCount AND attribute_not_exists(#computedFrom) AND " +
             "#contentHash = :observedContentHash AND attribute_not_exists(#dateBasis) AND " +
-            "attribute_not_exists(#documentStoredAt)",
+            "attribute_not_exists(#documentStoredAt) AND attribute_not_exists(#introducedDate) AND " +
+            "attribute_not_exists(#shortTitles)",
           ExpressionAttributeValues: {
             ":observedVoteCount": { N: "42" },
             ":observedContentHash": { S: billContentHash(base) },
@@ -2218,7 +2244,10 @@ describe("createBillsManifest handler", () => {
           }),
         ]);
         expect(s3.commands("ListObjectVersions", `raw-bills/${guid}.json`)).toEqual([]);
-        expect(s3.commands("GetObject", `raw-bills/${guid}.json`)).toEqual([]);
+        // Only the read for the row's short titles and introduced date (UX-39l); nothing is read to date it.
+        expect(s3.commands("GetObject", `raw-bills/${guid}.json`).map((call) => call.input)).toStrictEqual([
+          { Bucket: "test-bucket", Key: `raw-bills/${guid}.json` },
+        ]);
         expect(log).toHaveBeenCalledTimes(1);
         expect(logLines(log)).toEqual([
           expect.objectContaining({ guid, reason: "no_source_raw_version", ManifestTextVersionUnconfirmed: 1 }),
