@@ -78,6 +78,15 @@ export const SHARE_SITE_ACCESS_LOG_RETENTION_DAYS = 30;
 export const SECURITY_TXT_PATH_PATTERN = ".well-known/security.txt";
 export const SECURITY_TXT_CONTENT_TYPE = "text/plain; charset=utf-8";
 
+// website/.well-known/apple-app-site-association: Apple's file that lets an iPhone open a shared bill's link in the app.
+// It has no extension, so the bucket deployment cannot tell that it is JSON, and Apple asks for that type. So this path
+// has its own cache behavior too, whose response headers policy sets the type and how long anyone may keep a copy:
+// without one, a cache may work out its own time from the file's age. CloudFront's own copy is dropped on each deploy,
+// like every path's.
+export const APP_SITE_ASSOCIATION_PATH_PATTERN = ".well-known/apple-app-site-association";
+export const APP_SITE_ASSOCIATION_CONTENT_TYPE = "application/json";
+export const APP_SITE_ASSOCIATION_CACHE_CONTROL = "public, max-age=3600";
+
 export interface ShareSiteCustomDomainProps {
   readonly shareDomainName: string;
   readonly siteDomainName?: string;
@@ -261,6 +270,21 @@ function handler(event) {
         customHeaders: [{ header: "Content-Type", value: SECURITY_TXT_CONTENT_TYPE, override: true }],
       },
     });
+    // The same again for the app site association file (APP_SITE_ASSOCIATION_*, above).
+    const appSiteAssociationResponseHeadersPolicy = new cloudfront.ResponseHeadersPolicy(
+      this,
+      "ShareSiteAppSiteAssociationResponseHeadersPolicy",
+      {
+        comment: "Billboard share site security headers, and the type and age of the app site association file",
+        securityHeadersBehavior: shareSiteSecurityHeaders,
+        customHeadersBehavior: {
+          customHeaders: [
+            { header: "Content-Type", value: APP_SITE_ASSOCIATION_CONTENT_TYPE, override: true },
+            { header: "Cache-Control", value: APP_SITE_ASSOCIATION_CACHE_CONTROL, override: true },
+          ],
+        },
+      },
+    );
     const siteOrigin = origins.S3BucketOrigin.withOriginAccessControl(this.siteBucket);
 
     this.distribution = new cloudfront.Distribution(this, "ShareSiteDistribution", {
@@ -322,6 +346,14 @@ function handler(event) {
           viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
           cachePolicy: cloudfront.CachePolicy.CACHING_OPTIMIZED,
           responseHeadersPolicy: securityTxtResponseHeadersPolicy,
+          compress: true,
+        },
+        // From the site bucket too, and with no function, for the same reason.
+        [APP_SITE_ASSOCIATION_PATH_PATTERN]: {
+          origin: siteOrigin,
+          viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+          cachePolicy: cloudfront.CachePolicy.CACHING_OPTIMIZED,
+          responseHeadersPolicy: appSiteAssociationResponseHeadersPolicy,
           compress: true,
         },
       },

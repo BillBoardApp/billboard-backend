@@ -1,0 +1,10 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": ["9R36JN7XJ5.com.billboardproject.app"],
+        "components": [{ "/": "/b/BILLS-*", "comment": "A shared bill" }]
+      }
+    ]
+  }
+}

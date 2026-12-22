@@ -8,6 +8,8 @@ import { BILL_PRIORITY_TABLE_PARTITION_KEY } from "../lib/config/priority-servic
 import { SharedInfraStack } from "../lib/stacks/shared-infra";
 import { UserAPIServiceStack } from "../lib/stacks/user-api-service";
 import {
+  APP_SITE_ASSOCIATION_CACHE_CONTROL,
+  APP_SITE_ASSOCIATION_PATH_PATTERN,
   SECURITY_TXT_CONTENT_TYPE,
   SECURITY_TXT_PATH_PATTERN,
   SHARE_PUBLIC_API_QUERY_STRINGS,
@@ -226,9 +228,10 @@ describe("ShareSiteStack", () => {
       });
       expect(SHARE_SITE_CONTENT_SECURITY_POLICY).not.toMatch(/https?:|unsafe-inline|unsafe-eval|\*/);
 
-      // The site's policy, and security.txt's, which adds only its Content-Type (next test).
+      // The site's policy, security.txt's and the app site association file's, which add only their own headers (next
+      // two tests).
       const policies = template.findResources("AWS::CloudFront::ResponseHeadersPolicy");
-      expect(Object.keys(policies)).toHaveLength(2);
+      expect(Object.keys(policies)).toHaveLength(3);
       for (const policy of Object.values(policies)) {
         expect(policy.Properties.ResponseHeadersPolicyConfig.SecurityHeadersConfig).toEqual({
           ContentSecurityPolicy: {
@@ -251,6 +254,7 @@ describe("ShareSiteStack", () => {
           CacheBehaviors: [
             Match.objectLike({ PathPattern: "public/*", ResponseHeadersPolicyId: { Ref: policyId } }),
             Match.objectLike({ PathPattern: SECURITY_TXT_PATH_PATTERN }),
+            Match.objectLike({ PathPattern: APP_SITE_ASSOCIATION_PATH_PATTERN }),
           ],
         }),
       });
@@ -284,6 +288,38 @@ describe("ShareSiteStack", () => {
         Compress: true,
       });
       // Still two origins, the site bucket and the API: the bucket origin is shared, not added a second time.
+      expect(config.Origins).toHaveLength(2);
+    });
+
+    // Apple's file for links that open the app. It has no extension, so S3 gives it a type that is not JSON; its own
+    // behavior's policy sets the type, and how long a copy may be kept.
+    test("serves /.well-known/apple-app-site-association from the site bucket as JSON, kept for an hour", () => {
+      expect(APP_SITE_ASSOCIATION_PATH_PATTERN).toBe(".well-known/apple-app-site-association");
+      expect(APP_SITE_ASSOCIATION_CACHE_CONTROL).toBe("public, max-age=3600");
+      const policies = template.findResources("AWS::CloudFront::ResponseHeadersPolicy");
+      const policyId = Object.keys(policies).find((id) => id.startsWith("ShareSiteAppSiteAssociationResponseHeadersPolicy"));
+      expect(policyId).toBeDefined();
+      expect(policies[policyId!].Properties.ResponseHeadersPolicyConfig.CustomHeadersConfig).toEqual({
+        Items: [
+          { Header: "Content-Type", Value: "application/json", Override: true },
+          { Header: "Cache-Control", Value: "public, max-age=3600", Override: true },
+        ],
+      });
+
+      const [distribution] = Object.values(template.findResources("AWS::CloudFront::Distribution"));
+      const config = distribution.Properties.DistributionConfig;
+      const behavior = (config.CacheBehaviors as Array<Record<string, any>>).find(
+        ({ PathPattern }) => PathPattern === ".well-known/apple-app-site-association",
+      );
+      // No function: Apple takes the file only at this path, as it is, with no redirect.
+      expect(behavior).toEqual({
+        PathPattern: ".well-known/apple-app-site-association",
+        TargetOriginId: config.DefaultCacheBehavior.TargetOriginId,
+        ViewerProtocolPolicy: "redirect-to-https",
+        CachePolicyId: config.DefaultCacheBehavior.CachePolicyId,
+        ResponseHeadersPolicyId: { Ref: policyId },
+        Compress: true,
+      });
       expect(config.Origins).toHaveLength(2);
     });
 
@@ -365,7 +401,11 @@ describe("ShareSiteStack", () => {
           ".well-known",
         ]),
       );
-      expect(fs.readdirSync(path.join(stagedDir, ".well-known"))).toEqual(["security.txt"]);
+      // The upload removes what is not in it (Prune, above), so both files must be here to stay on the site.
+      expect(fs.readdirSync(path.join(stagedDir, ".well-known")).sort()).toEqual([
+        "apple-app-site-association",
+        "security.txt",
+      ]);
       [".git", ".github", ".gitignore", "README.md", "CONTRIBUTING.md"].forEach((repoFile) => {
         expect(staged).not.toContain(repoFile);
       });
@@ -398,7 +438,55 @@ describe("ShareSiteStack", () => {
       expect(rewrite("/favicon.ico")).toBe("/favicon.ico");
       expect(rewrite("/apple-touch-icon.png")).toBe("/apple-touch-icon.png");
       expect(rewrite("/.well-known/security.txt")).toBe("/.well-known/security.txt");
+      expect(rewrite("/.well-known/apple-app-site-association")).toBe("/.well-known/apple-app-site-association");
       expect(rewrite("/public/processed-bill")).toBe("/public/processed-bill");
+    });
+  });
+
+  // website/.well-known/apple-app-site-association: which app may open the site's links, and which links.
+  describe("the app site association file", () => {
+    const repoRoot = path.join(__dirname, "..", "..");
+    const association = JSON.parse(
+      fs.readFileSync(path.join(repoRoot, "website", ".well-known", "apple-app-site-association"), "utf8"),
+    );
+
+    test("names the app App Attest accepts, and only its shared bill links", () => {
+      const attestConfig = fs.readFileSync(path.join(repoRoot, "services", "src", "shared", "appAttest", "config.ts"), "utf8");
+      const constant = (name: string) => new RegExp(`export const ${name} = "([^"]+)";`).exec(attestConfig)?.[1];
+      expect(association).toEqual({
+        applinks: {
+          details: [
+            {
+              appIDs: [`${constant("APPLE_TEAM_ID")}.${constant("APP_BUNDLE_ID")}`],
+              components: [{ "/": "/b/BILLS-*", comment: "A shared bill" }],
+            },
+          ],
+        },
+      });
+    });
+
+    test("matches the link the app shares, and no other page of the site", () => {
+      // Apple's rule for a path pattern: * is any number of characters, and letter case counts.
+      const patterns: string[] = association.applinks.details[0].components.map((component: Record<string, string>) => component["/"]);
+      const opensTheApp = (pathname: string) =>
+        patterns.some((pattern) => new RegExp(`^${pattern.replaceAll("*", ".*")}$`).test(pathname));
+
+      expect(opensTheApp("/b/BILLS-119hr1285ih")).toBe(true);
+      expect(opensTheApp("/b/BILLS-120sjres7")).toBe(true);
+      const pages = fs.readdirSync(path.join(repoRoot, "website")).filter((file) => file.endsWith(".html"));
+      expect(pages).toContain("privacy.html");
+      for (const pathname of [
+        "/",
+        ...pages.flatMap((file) => [`/${file}`, `/${file.replace(/\.html$/, "")}`]),
+        // The app does not read these two, so it would open on nothing.
+        "/share/BILLS-119hr1285ih",
+        "/b/",
+        "/public/processed-bill",
+        "/assets/favicon.svg",
+        "/.well-known/security.txt",
+      ]) {
+        expect([pathname, opensTheApp(pathname)]).toEqual([pathname, false]);
+      }
     });
   });
 
