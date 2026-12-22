@@ -125,8 +125,8 @@ const SORT_KEYS: Record<string, string> = {
 
 type DeviceRow = { deviceId: string; pushToken?: string; endpointArn?: string };
 type UserRows = Partial<Record<keyof typeof SORT_KEYS | "UserPII", Array<string | DeviceRow>>>;
-/** A UserPII row's deletion fields. */
-type PiiState = { status?: string; requestedAt?: string; error?: string };
+/** A UserPII row's deletion fields, and any other attributes the scan can return. */
+type PiiState = { status?: string; requestedAt?: string; error?: string; attributes?: Record<string, string> };
 
 type FakeOptions = {
   /** Push token to the user ids the GSIPushTokenIndex returns. */
@@ -178,6 +178,7 @@ function fakeDynamo(
             ...(state.status ? { deletionStatus: { S: state.status } } : {}),
             ...(state.requestedAt ? { deletionRequestedAt: { S: state.requestedAt } } : {}),
             ...(state.error ? { deletionError: { S: state.error } } : {}),
+            ...Object.fromEntries(Object.entries(state.attributes ?? {}).map(([key, value]) => [key, { S: value }])),
           };
         });
       return { Items: users };
@@ -575,13 +576,17 @@ describe("cleanupOrphanedUsers handler", () => {
     expect(response.wouldDelete).toEqual(["gone-user"]);
     expect(response.keptTombstones).toBe(30);
     const piiScan = sentDynamo("ScanCommand").find((command: FakeCommand) => command.input.TableName === "UserPII");
-    // C1.10: the PII scan also reads the claim's request time and error, nothing else.
-    expect(piiScan!.input.ProjectionExpression).toBe("#pk, #deletionStatus, #deletionRequestedAt, #deletionError");
+    // C1.10: the PII scan also reads the claim's request time and error; UX-40: and the state, for a count. Nothing else.
+    expect(piiScan!.input.ProjectionExpression).toBe(
+      "#pk, #deletionStatus, #deletionRequestedAt, #deletionError, #resolvedState, #selfAttestedState",
+    );
     expect(piiScan!.input.ExpressionAttributeNames).toEqual({
       "#pk": "userId",
       "#deletionStatus": "deletionStatus",
       "#deletionRequestedAt": "deletionRequestedAt",
       "#deletionError": "deletionError",
+      "#resolvedState": "resolvedState",
+      "#selfAttestedState": "selfAttestedState",
     });
     // Other tables still project the key only.
     for (const scan of sentDynamo("ScanCommand").filter(
@@ -1527,6 +1532,71 @@ describe("cleanupOrphanedUsers: SignUpsConfirmed (REL-53, S17)", () => {
     await expect(handler()).rejects.toThrow("exceed the safety threshold");
 
     expect(confirmedLines()).toEqual([expect.objectContaining({ SignUpsConfirmed: 0 })]);
+  });
+
+  describe("the new accounts that have saved where they vote (project decision of 2026-12-22)", () => {
+    const dayOldLines = () => emfLines().filter((line) => "AccountsDayOld" in line);
+
+    it("counts the accounts made 24 to 48 hours before the run, and those with a state, and nothing about any of them", async () => {
+      const users: Listed[] = [
+        { sub: "by-address", status: "CONFIRMED", createdHoursAgo: 24.1 },
+        { sub: "by-choice", status: "CONFIRMED", createdHoursAgo: 47.9 },
+        { sub: "no-state", status: "CONFIRMED", createdHoursAgo: 30 },
+        { sub: "blank-state", status: "CONFIRMED", createdHoursAgo: 30 },
+        { sub: "no-row", status: "CONFIRMED", createdHoursAgo: 30 },
+        // Not a day old yet, more than two days old, never confirmed, no date: in neither total.
+        { sub: "too-new", status: "CONFIRMED", createdHoursAgo: 23.9 },
+        { sub: "too-old", status: "CONFIRMED", createdHoursAgo: 48.1 },
+        { sub: "unconfirmed", status: "UNCONFIRMED", createdHoursAgo: 30 },
+        { sub: "no-date", status: "CONFIRMED" },
+      ];
+      const withState = { attributes: { selfAttestedState: "VT" } };
+      fakeDynamo(
+        Object.fromEntries(users.filter(({ sub }) => sub !== "no-row").map(({ sub }) => [sub, { UserPII: [] }])),
+        new Map<string, PiiState>([
+          ["by-address", { attributes: { resolvedState: "VT" } }],
+          ["by-choice", withState],
+          ["blank-state", { attributes: { selfAttestedState: " " } }],
+          ["too-new", withState],
+          ["too-old", withState],
+          ["unconfirmed", withState],
+          ["no-date", withState],
+        ]),
+      );
+      cognitoListing(users);
+
+      await handler();
+
+      expect(dayOldLines()).toEqual([expect.objectContaining({ AccountsDayOld: 5, AccountsDayOldWithState: 2 })]);
+      // The whole line: two totals without dimensions, so no state, no account and no name can be on it.
+      const { service: _service, fn: _fn, _aws, ...rest } = dayOldLines()[0];
+      expect(rest).toEqual({ AccountsDayOld: 5, AccountsDayOldWithState: 2 });
+      expect(_aws!.CloudWatchMetrics).toEqual([
+        {
+          Namespace: "BillBoard/Accounts",
+          Dimensions: [[]],
+          Metrics: [
+            { Name: "AccountsDayOld", Unit: "Count" },
+            { Name: "AccountsDayOldWithState", Unit: "Count" },
+          ],
+        },
+      ]);
+      // Nothing the run writes anywhere has a state.
+      const logged = [logSpy, warnSpy, errorSpy].flatMap((spy) => spy.mock.calls);
+      expect(JSON.stringify(logged)).not.toContain("VT");
+      // No call beyond the scan and the listing the orphan path already makes.
+      expect(sentCognito("ListUsersCommand")).toHaveLength(1);
+      expect(sentCognito("AdminGetUserCommand")).toHaveLength(0);
+    });
+
+    it("emits 0 and 0 on a day without one", async () => {
+      fakeDynamo({ "active-user": { UserPII: [] } });
+      cognitoListing([{ sub: "active-user", status: "CONFIRMED", createdHoursAgo: 500 }]);
+
+      await handler();
+
+      expect(dayOldLines()).toEqual([expect.objectContaining({ AccountsDayOld: 0, AccountsDayOldWithState: 0 })]);
+    });
   });
 });
 

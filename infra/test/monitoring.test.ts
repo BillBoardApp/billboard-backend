@@ -1962,6 +1962,8 @@ describe("MonitoringStack", () => {
       [
         "SignUpAllowed",
         "SignUpsConfirmed",
+        "AccountsDayOld",
+        "AccountsDayOldWithState",
         "UnconfirmedSignUpsExpired",
         "UnconfirmedSignUpsDeleted",
         "UnconfirmedSignUpsPending",
@@ -1992,6 +1994,8 @@ describe("MonitoringStack", () => {
       expect(step).toContain(`export const UNCONFIRMED_METRICS_NAMESPACE = "${ACCOUNTS_METRIC_NAMESPACE}";`);
       expect(cleanup).toContain(`export const ACCOUNT_METRICS_NAMESPACE = "${ACCOUNTS_METRIC_NAMESPACE}";`);
       expect(cleanup).toContain('export const SIGN_UPS_CONFIRMED_METRIC = "SignUpsConfirmed";');
+      expect(cleanup).toContain('export const ACCOUNTS_DAY_OLD_METRIC = "AccountsDayOld";');
+      expect(cleanup).toContain('export const ACCOUNTS_DAY_OLD_WITH_STATE_METRIC = "AccountsDayOldWithState";');
       expect(preSignUp).toContain(`export const ACCOUNTS_NAMESPACE = "${ACCOUNTS_METRIC_NAMESPACE}";`);
       expect(preSignUp).toContain('export const SIGN_UP_ALLOWED_METRIC = "SignUpAllowed";');
       [
