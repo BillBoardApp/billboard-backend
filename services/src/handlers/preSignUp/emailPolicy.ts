@@ -54,6 +54,12 @@ export {
 /**
  * Mainstream mailbox providers that must never be refused. The update script refuses to write a list
  * that would block any of them, and the runtime treats them as allowlisted as well.
+ *
+ * The last group is Apple's private relay: an address Apple makes for someone who hides their own ends in one of
+ * three domains, @private.icloud.com, @privaterelay.appleid.com or @icloud.com (which is also an ordinary mailbox,
+ * above). Apple forwards the mail for as long as the person allows it, so it is a permanent address, but a list of
+ * throwaway domains could take it for one.
+ * https://developer.apple.com/documentation/signinwithapple/communicating-using-the-private-email-relay-service
  */
 export const GUARD_DOMAINS: readonly string[] = [
   "gmail.com",
@@ -70,6 +76,8 @@ export const GUARD_DOMAINS: readonly string[] = [
   "gmx.com",
   "fastmail.com",
   "zoho.com",
+  "privaterelay.appleid.com",
+  "private.icloud.com",
 ];
 
 /**
