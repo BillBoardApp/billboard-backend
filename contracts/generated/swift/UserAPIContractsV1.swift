@@ -753,6 +753,87 @@ nonisolated enum UserAPIContractsV1 {
         /// Calendar days from votedOn to rollCallDate.
         let daysBefore: Int
     }
+
+    /// GET /federal-spending (SPEND-1): what the federal government spent in one finished fiscal year, by area, with
+    /// the yearly spending laws that cover each area and who decides the money. Public figures from one reviewed file,
+    /// the same for every caller. Every amount is a whole number of US cents, so a client can add them exactly.
+    nonisolated struct FederalSpending: Decodable {
+        /// The federal fiscal year of totalCents and areas. Fiscal 2026 is October 1, 2025 to September 30, 2026.
+        let fiscalYear: Int
+        /// All spending in the year, in US cents. Exactly the sum of the areas' amountCents.
+        let totalCents: Int
+        /// Every area Treasury reports, largest amount first. An amount is below zero when more money came in than went
+        /// out, so those areas come last and the others add up to more than totalCents.
+        let areas: [FederalSpendingArea]
+        /// The year's spending laws that at least one area names, in the order they became law.
+        let laws: [FederalSpendingLaw]
+        /// Who sets the money. Its own source and its own fiscal year, which can be an earlier one: never combine its
+        /// amounts with totalCents or the areas. Absent when no checked figures are available; leave the block out
+        /// then.
+        let whoDecides: FederalSpendingWhoDecides?
+        /// Where totalCents and every area's amountCents come from.
+        let source: FederalSpendingSource
+    }
+
+    nonisolated struct FederalSpendingArea: Decodable {
+        /// The area's stable key, such as socialSecurity. Keep an area whose key you do not know.
+        let id: String
+        /// The area's name in plain English, for display.
+        let name: String
+        /// What the source calls the area: "National Defense".
+        let sourceName: String
+        /// Spent in the year, in US cents, less what the area took in. Below zero when it took in more.
+        let amountCents: Int
+        /// The yearly spending laws confirmed to cover the area. Empty when there is none, as for interest on the debt.
+        /// Laws are listed only when checked, so do not read a missing law as proof that it spends nothing here.
+        let laws: [FederalSpendingAreaLaw]
+    }
+
+    nonisolated struct FederalSpendingAreaLaw: Decodable {
+        /// The plain guid of the bill that became the law: the billGuid of one of the answer's laws, and the bill page
+        /// to open.
+        let billGuid: String
+        /// Which of the twelve yearly spending bills inside the law cover the area, for display: "Energy and Water
+        /// Development".
+        let parts: [String]
+    }
+
+    nonisolated struct FederalSpendingLaw: Decodable {
+        /// The plain guid of the bill that became the law.
+        let billGuid: String
+        /// The law's official short title.
+        let title: String
+        /// The public law number: "119-75".
+        let publicLaw: String
+        /// The day the President signed it, as Congress dates it.
+        let becameLawOn: String
+    }
+
+    nonisolated struct FederalSpendingWhoDecides: Decodable {
+        /// The fiscal year of these four amounts. Name it beside them when it is not the answer's fiscalYear.
+        let fiscalYear: Int
+        /// All spending in that year by this source, in US cents. Exactly the sum of the three shares.
+        let totalCents: Int
+        /// Set in the spending bills Congress passes each year (discretionary spending), in US cents.
+        let yearlyBillsCents: Int
+        /// Set by laws that stay in place until Congress changes them (mandatory spending, less what those programs
+        /// take in), in US cents.
+        let lastingLawsCents: Int
+        /// Net interest on money the government borrowed, in US cents.
+        let interestCents: Int
+        let source: FederalSpendingSource
+    }
+
+    nonisolated struct FederalSpendingSource: Decodable {
+        /// Who publishes the figures: "U.S. Treasury".
+        let publisher: String
+        /// The publication and its period: "Monthly Treasury Statement, September 2026".
+        let title: String
+        /// The publication's public page.
+        let url: String
+        /// The day the figures were read from it.
+        let readOn: String
+    }
 }
 
 // For fields whose schema allows a string or an integer. The first attempt uses try? because decoding a

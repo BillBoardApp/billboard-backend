@@ -1921,6 +1921,11 @@ export class UserAPIServiceStack extends cdk.Stack {
       this.userApi.root.addResource('congress-members-manifest');
     gateway.addCognitoMethod(congressMembersManifest, 'GET', this.fetchCongressMembersManifest);
 
+    // SPEND-1: figures that ship with the code (fetchCongressMembersManifest/federalSpending2026.ts), on a function the
+    // Congress tab already calls. A route costs this stack 4 resources; a function of its own would cost 13 or more.
+    const federalSpending = this.userApi.root.addResource('federal-spending');
+    gateway.addCognitoMethod(federalSpending, 'GET', this.fetchCongressMembersManifest);
+
     const billsManifest = this.userApi.root.addResource('bills-manifest');
     gateway.addCognitoMethod(billsManifest, 'GET', this.fetchBillsManifest);
 

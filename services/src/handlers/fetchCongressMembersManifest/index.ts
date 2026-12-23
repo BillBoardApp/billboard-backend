@@ -12,6 +12,7 @@ import type {
 } from "../../contracts";
 import { memberCountsFromItem, memberCountsProjection, type MemberCounts } from "../../shared/memberCounters";
 import { sleep } from "../../shared/retry";
+import { FEDERAL_SPENDING_RESOURCE, federalSpendingResponse } from "./federalSpending";
 
 const TABLE_NAME = process.env.TABLE_NAME!;
 const MANIFEST_PRIMARY_KEY = process.env.MANIFEST_PRIMARY_KEY;
@@ -117,6 +118,9 @@ type ManifestRequestEvent = Partial<APIGatewayProxyEvent> & { updatedAfter?: str
 
 export async function handler(event?: ManifestRequestEvent): Promise<APIGatewayProxyResult> {
   try {
+    // SPEND-1: the same function answers GET /federal-spending, by the API resource the request came through.
+    if (event?.resource === FEDERAL_SPENDING_RESOURCE) return federalSpendingResponse();
+
     const updatedAfterRaw = event?.queryStringParameters?.updatedAfter ?? event?.updatedAfter ?? undefined;
     const updatedAfter =
       typeof updatedAfterRaw === "string" && updatedAfterRaw.trim().length > 0 ? updatedAfterRaw.trim() : undefined;

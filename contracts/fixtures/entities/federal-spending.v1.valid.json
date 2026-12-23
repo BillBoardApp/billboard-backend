@@ -1,0 +1,70 @@
+{
+  "fiscalYear": 2026,
+  "totalCents": 700000000000000,
+  "areas": [
+    {
+      "id": "socialSecurity",
+      "name": "Social Security",
+      "sourceName": "Social Security",
+      "amountCents": 400000000000050,
+      "laws": [{ "billGuid": "BILLS-119hr7148", "parts": ["Labor, Health and Human Services, and Education"] }]
+    },
+    {
+      "id": "nationalDefense",
+      "name": "National defense",
+      "sourceName": "National Defense",
+      "amountCents": 250000000000000,
+      "laws": [
+        { "billGuid": "BILLS-119hr6938", "parts": ["Commerce, Justice, Science", "Energy and Water Development"] },
+        { "billGuid": "BILLS-119hr7148", "parts": ["Defense"] }
+      ]
+    },
+    {
+      "id": "netInterest",
+      "name": "Interest on the debt",
+      "sourceName": "Net Interest",
+      "amountCents": 65000000000000,
+      "laws": []
+    },
+    {
+      "id": "offsettingReceipts",
+      "name": "Money that comes back",
+      "sourceName": "Undistributed Offsetting Receipts",
+      "amountCents": -15000000000050,
+      "laws": []
+    }
+  ],
+  "laws": [
+    {
+      "billGuid": "BILLS-119hr6938",
+      "title": "Commerce, Justice, Science; Energy and Water Development; and Interior and Environment Appropriations Act, 2026",
+      "publicLaw": "119-74",
+      "becameLawOn": "2026-01-23"
+    },
+    {
+      "billGuid": "BILLS-119hr7148",
+      "title": "Consolidated Appropriations Act, 2026",
+      "publicLaw": "119-75",
+      "becameLawOn": "2026-02-03"
+    }
+  ],
+  "whoDecides": {
+    "fiscalYear": 2025,
+    "totalCents": 680000000000000,
+    "yearlyBillsCents": 180000000000000,
+    "lastingLawsCents": 405000000000000,
+    "interestCents": 95000000000000,
+    "source": {
+      "publisher": "Congressional Budget Office",
+      "title": "Historical Budget Data, February 2026",
+      "url": "https://github.com/US-CBO/cbo-data",
+      "readOn": "2026-12-23"
+    }
+  },
+  "source": {
+    "publisher": "U.S. Treasury",
+    "title": "Monthly Treasury Statement, September 2026",
+    "url": "https://fiscaldata.treasury.gov/datasets/monthly-treasury-statement/",
+    "readOn": "2026-12-23"
+  }
+}

@@ -15,6 +15,7 @@
   "tags": [
     { "name": "Bills" },
     { "name": "Congress members" },
+    { "name": "Federal spending" },
     { "name": "Votes" },
     { "name": "Civic profile" },
     { "name": "Weekly digest" },
@@ -784,6 +785,25 @@
               "application/json": {
                 "schema": { "$ref": "../schemas/entities/congress-member-manifest.v1.schema.json" }
               }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        },
+        "x-billboard-handler": "services/src/handlers/fetchCongressMembersManifest"
+      }
+    },
+    "/federal-spending": {
+      "get": {
+        "operationId": "getFederalSpending",
+        "summary": "Read where federal money went in the last finished fiscal year",
+        "description": "SPEND-1. What the federal government spent in one finished fiscal year, by area (U.S. Treasury), with the yearly spending laws confirmed to cover each area, and who decides the money (Congressional Budget Office, for its own year). The figures ship with the code as one reviewed file and are the same for every caller; nothing about the caller is read. They change about once a year.",
+        "tags": ["Federal spending"],
+        "responses": {
+          "200": {
+            "description": "The year's spending",
+            "content": {
+              "application/json": { "schema": { "$ref": "../schemas/entities/federal-spending.v1.schema.json" } }
             }
           },
           "401": { "$ref": "#/components/responses/Unauthorized" },

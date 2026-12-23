@@ -290,6 +290,38 @@ const RECENT_ACTIONS_MUST_REJECT = [
   [RECENT_ACTIONS, "51 items", (list) => ({ ...list, items: Array.from({ length: 51 }, () => list.items[0]) })],
 ];
 
+// ── Federal spending (SPEND-1) ──
+// Money is whole cents, so a client can check that the areas add up. An area can be below zero (more came in than went
+// out) and can have no law, and the "who decides" block can be missing. A law is named by its bill's plain guid.
+const FEDERAL_SPENDING = "schemas/entities/federal-spending.v1.schema.json";
+const withSpendingAreas = (edit) => (spending) => ({ ...spending, areas: spending.areas.map(edit) });
+const FEDERAL_SPENDING_MUST_ACCEPT = [
+  [FEDERAL_SPENDING, "a year without whoDecides", ({ whoDecides, ...spending }) => spending],
+  [FEDERAL_SPENDING, "areas without a law", withSpendingAreas((area) => ({ ...area, laws: [] }))],
+];
+const FEDERAL_SPENDING_MUST_REJECT = [
+  [FEDERAL_SPENDING, "a fraction of a cent", withSpendingAreas((area) => ({ ...area, amountCents: 0.5 }))],
+  [FEDERAL_SPENDING, "an amount as text", withSpendingAreas((area) => ({ ...area, amountCents: "100" }))],
+  [FEDERAL_SPENDING, "an area without laws", withSpendingAreas(({ laws, ...area }) => area)],
+  [FEDERAL_SPENDING, "an undeclared field on an area", withSpendingAreas((area) => ({ ...area, party: "D" }))],
+  [
+    FEDERAL_SPENDING,
+    "a suffixed billGuid",
+    withSpendingAreas((area) => ({ ...area, laws: [{ billGuid: "BILLS-119hr7148enr", parts: ["Defense"] }] })),
+  ],
+  [
+    FEDERAL_SPENDING,
+    "a law on an area without its part",
+    withSpendingAreas((area) => ({ ...area, laws: [{ billGuid: "BILLS-119hr7148", parts: [] }] })),
+  ],
+  [FEDERAL_SPENDING, "figures without a source", ({ source, ...spending }) => spending],
+  [
+    FEDERAL_SPENDING,
+    "a source without the day it was read",
+    ({ source: { readOn, ...source }, ...spending }) => ({ ...spending, source }),
+  ],
+];
+
 // ── Manifest row facts (UX-29, UX-38) ──
 // `isCommemorative` is sent only as true, like `vetoed`; `introducedDate`, `passedHouseOn` and `passedSenateOn` are
 // calendar days (YYYY-MM-DD); `latestAction` has a calendar-day `actionDate` and, when the action has any, a non-empty
@@ -1016,6 +1048,7 @@ const MUST_REJECT = [
   ...RECORD_MUST_REJECT,
   ...YOUR_BILLS_MUST_REJECT,
   ...RECENT_ACTIONS_MUST_REJECT,
+  ...FEDERAL_SPENDING_MUST_REJECT,
   ...ROW_FACTS_MUST_REJECT,
   ...LABEL_MUST_REJECT,
   ...STATS_MUST_REJECT,
@@ -1116,6 +1149,7 @@ const MUST_ACCEPT = [
   ...VETOED_MUST_ACCEPT,
   ...YOUR_BILLS_MUST_ACCEPT,
   ...RECENT_ACTIONS_MUST_ACCEPT,
+  ...FEDERAL_SPENDING_MUST_ACCEPT,
   ...ROW_FACTS_MUST_ACCEPT,
   ...MEMBER_MUST_ACCEPT,
   ...SPONSOR_MUST_ACCEPT,
@@ -1206,6 +1240,24 @@ function checkCrossFieldRules(fixtures) {
     if (manifest && Array.isArray(manifest[arrayKey]) && manifest.count !== manifest[arrayKey].length) {
       addError(`${schemaFile} fixture: count must equal ${arrayKey}.length`);
     }
+  }
+
+  const spending = fixtures.get(FEDERAL_SPENDING);
+  if (spending) {
+    const where = `${FEDERAL_SPENDING} fixture`;
+    const { totalCents, areas, laws, whoDecides } = spending;
+    if (areas.reduce((sum, area) => sum + area.amountCents, 0) !== totalCents)
+      addError(`${where}: the areas must add up to totalCents`);
+    if (areas.some((area, index) => index > 0 && areas[index - 1].amountCents < area.amountCents))
+      addError(`${where}: areas must be sorted by amountCents, largest first`);
+    const named = new Set(areas.flatMap((area) => area.laws.map((law) => law.billGuid)));
+    if (laws.length !== named.size || laws.some((law) => !named.has(law.billGuid)))
+      addError(`${where}: laws must be exactly the laws the areas name`);
+    if (
+      whoDecides &&
+      whoDecides.yearlyBillsCents + whoDecides.lastingLawsCents + whoDecides.interestCents !== whoDecides.totalCents
+    )
+      addError(`${where}: the three shares must add up to whoDecides.totalCents`);
   }
 
   const release = fixtures.get("schemas/release/lambda-release-manifest.v1.schema.json");
