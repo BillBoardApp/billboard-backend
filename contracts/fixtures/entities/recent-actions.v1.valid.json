@@ -11,6 +11,7 @@
       "officialNumber": "H.R. 77",
       "title": "Rural Broadband Access Act",
       "billStatus": "Passed",
+      "passedHouseOn": "2026-11-19",
       "action": {
         "date": "2026-11-19",
         "text": "Passed the House",
@@ -50,6 +51,8 @@
       "title": "Ends a Federal Rule on Water Permits",
       "billStatus": "Passed",
       "vetoed": true,
+      "passedHouseOn": "2026-09-17",
+      "passedSenateOn": "2026-10-22",
       "action": {
         "date": "2026-11-05",
         "text": "Vetoed by President",

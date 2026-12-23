@@ -84,6 +84,16 @@
           "const": true,
           "description": "Only as true, when the bill's veto stands (billOutcomes.ts deriveBillVetoedFromActions); absent otherwise. billStatus keeps its value."
         },
+        "passedHouseOn": {
+          "type": "string",
+          "format": "date",
+          "description": "YYYY-MM-DD: the day the bill the row shows passed the House, as its bills manifest row has it (passedHouseOn there says how it is read, and what one chamber's day alone means). Never a companion group's other member's. Absent when no stored action records it, and from a server that predates it. Clients that predate it ignore it (UX-38)."
+        },
+        "passedSenateOn": {
+          "type": "string",
+          "format": "date",
+          "description": "YYYY-MM-DD: the day the bill the row shows passed the Senate, as its bills manifest row has it (passedSenateOn there). Absent as passedHouseOn is."
+        },
         "action": { "$ref": "#/$defs/recentAction" },
         "yourVote": {
           "title": "RecentActionVoteV1",

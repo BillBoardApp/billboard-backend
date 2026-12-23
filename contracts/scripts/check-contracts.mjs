@@ -521,6 +521,25 @@ const RECORD_MUST_REJECT = [
   [MEMBER_RECORD, "a record without votes", ({ votes, ...record }) => record],
 ];
 
+// ── Passage days on an Updates row and a sponsored bill (UX-38) ──
+// The bills manifest's passedHouseOn and passedSenateOn, under its names and as calendar days, like there. Both fixtures
+// have rows with none, one and both of them, so check:swift decodes each.
+const withRecentItem = (edit) => (list) => ({ ...list, items: [edit(list.items[0]), ...list.items.slice(1)] });
+const PASSAGE_DAYS_MUST_REJECT = ["passedHouseOn", "passedSenateOn"].flatMap((field) =>
+  [...NOT_CALENDAR_DAYS, null].flatMap((value) => [
+    [
+      RECENT_ACTIONS,
+      `${field} ${JSON.stringify(value)} on an item`,
+      withRecentItem((item) => ({ ...item, [field]: value })),
+    ],
+    [
+      MEMBER_RECORD,
+      `${field} ${JSON.stringify(value)} on a sponsored bill`,
+      withRecordBill((bill) => ({ ...bill, [field]: value })),
+    ],
+  ]),
+);
+
 // ── Stats, verification limit, label and App Attest cases (C2 4.2 and C3 4.4) ──
 // Sub-category label rename (LLM-10; the approach and the names approved 2026-10-07): each legacy name and its new name. Both
 // spellings must validate in processed bills and manifest items until the legacy-name cleanup, which removes the legacy
@@ -1014,6 +1033,7 @@ const MUST_REJECT = [
   ...MEMBER_MUST_REJECT,
   ...SPONSOR_MUST_REJECT,
   ...RECORD_MUST_REJECT,
+  ...PASSAGE_DAYS_MUST_REJECT,
   ...YOUR_BILLS_MUST_REJECT,
   ...RECENT_ACTIONS_MUST_REJECT,
   ...ROW_FACTS_MUST_REJECT,
