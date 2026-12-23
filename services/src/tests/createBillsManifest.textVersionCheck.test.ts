@@ -222,7 +222,7 @@ const manifestRow = (doc: ProcessedDoc, updatedAt: string, stamp?: { dateBasis: 
       }
     : {}),
   billStatus: { S: doc.billStatus },
-  ...manifestRowFacts(doc.actions),
+  ...manifestRowFacts(doc),
 });
 
 const lookup = (guid: FixtureGuid, updatedAt: string): Item => ({

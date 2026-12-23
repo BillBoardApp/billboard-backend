@@ -3245,12 +3245,12 @@ describe("createBillsManifest handler", () => {
 
           const res = await loaded(event(versionId));
 
-          // The served attributes as they were, plus the bill facts every write adds (UX-29, UX-38); the row gains
+          // The served attributes as they were, plus the bill facts every write adds (UX-29, UX-38, STAGE-VIEW); the row gains
           // what the document it now reflects stamps (never served).
           expect(rowKeys(ddbItems)).toEqual([ddbKey("BILL", rowSk), ddbKey("BILL_GUID", guid)].sort());
           expect(ddbItems[ddbKey("BILL", rowSk)]).toEqual({
             ...rowBefore,
-            ...manifestRowFacts(written.actions),
+            ...manifestRowFacts({ ...written, billStatus: "New" }),
             contentHash: { S: billContentHash(written) },
             dateBasis: { S: basisOf(written, null) },
             documentStoredAt: { S: ROW_AT },
@@ -3592,7 +3592,7 @@ describe("createBillsManifest handler", () => {
       });
     });
 
-    describe("the bill facts: ceremonial flag, introduced day, chamber passages, latest action (UX-29, UX-38)", () => {
+    describe("the bill facts: ceremonial flag, introduced day, passages, latest action, stage (UX-29, UX-38, STAGE-VIEW)", () => {
       const HOUSE_PASSAGE = {
         actionCode: "8000",
         actionDate: "2026-03-04",
@@ -3615,12 +3615,24 @@ describe("createBillsManifest handler", () => {
         actions: [SENATE_PASSAGE, HOUSE_PASSAGE, ...base.actions],
         ...changes,
       });
-      const FACT_ATTRIBUTES = ["isCommemorative", "introducedDate", "passedHouseOn", "passedSenateOn", "latestAction"];
+      const FACT_ATTRIBUTES = [
+        "isCommemorative",
+        "introducedDate",
+        "passedHouseOn",
+        "passedSenateOn",
+        "latestAction",
+        "stage",
+        "stageOn",
+        "lastFloorOn",
+      ];
       const PASSED_FACTS = {
         introducedDate: { S: "2026-02-10" },
         passedHouseOn: { S: "2026-03-04" },
         passedSenateOn: { S: "2026-03-12" },
         latestAction: { M: { actionDate: { S: "2026-03-12" }, text: { S: SENATE_PASSAGE.text } } },
+        stage: { S: "passed_both" },
+        stageOn: { S: "2026-03-12" },
+        lastFloorOn: { S: "2026-03-12" },
       };
       const factsOf = (row: Item) =>
         Object.fromEntries(FACT_ATTRIBUTES.filter((name) => name in row).map((name) => [name, row[name]]));
@@ -3678,7 +3690,37 @@ describe("createBillsManifest handler", () => {
         expect(factsOf(ddbItems[ddbKey("BILL", baseSk)])).toEqual({
           introducedDate: { S: "2026-02-10" },
           latestAction: { M: { actionDate: { S: "2026-02-12" }, text: { S: "Reported by the Committee" } } },
+          stage: { S: "committee" },
+          stageOn: { S: "2026-02-10" },
         });
+      });
+
+      it("writes the stage that agrees with the row's own status, veto flag and passages (STAGE-VIEW)", async () => {
+        const rowFor = async (changes: Record<string, unknown>) => {
+          s3 = new FakeVersionedS3(PASSED_AT);
+          const ddbItems: Items = {};
+          const { handler: loaded } = load(ddbItems);
+          s3.put(key, passedDoc(PASSED_AT, changes), TEXT);
+          await loaded(event());
+          return ddbItems[ddbKey("BILL", passedSk)];
+        };
+        const all = [SENATE_PASSAGE, HOUSE_PASSAGE, ...base.actions];
+        const vetoed = await rowFor({
+          actions: [{ actionCode: "31000", actionDate: "2026-03-20", text: "Vetoed by President." }, ...all],
+        });
+        expect(vetoed).toMatchObject({ vetoed: { BOOL: true }, stage: { S: "vetoed" }, stageOn: { S: "2026-03-20" } });
+
+        const changed = { ...SENATE_PASSAGE, text: "Passed/agreed to in Senate: Passed Senate with an amendment." };
+        const differs = await rowFor({ actions: [changed, HOUSE_PASSAGE, ...base.actions] });
+        expect(differs).toMatchObject({ billStatus: { S: "Passed" }, stage: { S: "passed_both_differ" } });
+
+        // The document's status decides, as it does for the row's own billStatus.
+        const failed = await rowFor({ billStatus: "Failed" });
+        expect(failed).toMatchObject({ billStatus: { S: "Failed" }, stage: { S: "failed" } });
+        // A status the row leaves out is worked out from the actions.
+        const unknown = await rowFor({ billStatus: "Unheard of" });
+        expect(unknown.billStatus).toBeUndefined();
+        expect(unknown.stage).toEqual({ S: "passed_both" });
       });
 
       it("takes a document's own introducedDate (none carries one yet), and writes no latest action without a dated action", async () => {
@@ -3688,7 +3730,11 @@ describe("createBillsManifest handler", () => {
 
         await loaded(event());
 
-        expect(factsOf(ddbItems[ddbKey("BILL", baseSk)])).toEqual({ introducedDate: { S: "2026-02-03" } });
+        expect(factsOf(ddbItems[ddbKey("BILL", baseSk)])).toEqual({
+          introducedDate: { S: "2026-02-03" },
+          stage: { S: "committee" },
+          stageOn: { S: "2026-02-03" },
+        });
       });
 
       it("writes no introducedDate for a full page of stored actions, whose earliest may be long after the introduction", async () => {
@@ -3709,6 +3755,9 @@ describe("createBillsManifest handler", () => {
           passedHouseOn: PASSED_FACTS.passedHouseOn,
           passedSenateOn: PASSED_FACTS.passedSenateOn,
           latestAction: PASSED_FACTS.latestAction,
+          stage: PASSED_FACTS.stage,
+          stageOn: PASSED_FACTS.stageOn,
+          lastFloorOn: PASSED_FACTS.lastFloorOn,
         });
       });
 
@@ -3830,6 +3879,9 @@ describe("createBillsManifest handler", () => {
           introducedDate: { S: "2026-02-10" },
           passedHouseOn: { S: "2026-03-04" },
           latestAction: { M: { actionDate: { S: "2026-03-04" }, text: { S: HOUSE_PASSAGE.text } } },
+          stage: { S: "passed_house" },
+          stageOn: { S: "2026-03-04" },
+          lastFloorOn: { S: "2026-03-04" },
         });
       });
 

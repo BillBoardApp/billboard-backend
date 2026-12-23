@@ -1,6 +1,7 @@
 // Contract checks: schemas compile (ajv, JSON Schema 2020-12), every fixture validates against its schema
-// (an entity schema, or an OpenAPI component schema for fixtures/openapi/), the OpenAPI document validates
-// (swagger-parser) and covers every route of the user API stack, plus the few rules a schema cannot express.
+// (an entity schema, or an OpenAPI component schema for fixtures/openapi/), as does every shared table in tables/,
+// the OpenAPI document validates (swagger-parser) and covers every route of the user API stack, plus the few rules a
+// schema cannot express.
 // `node scripts/generate.mjs --check` covers generated/.
 import { Buffer } from "node:buffer";
 import fs from "node:fs";
@@ -135,6 +136,17 @@ function validateFixtures(ajv, schemas) {
     if (!validate) continue;
     if (!validate(fixture)) addError(`${fixtureFile} does not match ${schemaKey}: ${formatAjvErrors(validate.errors)}`);
     fixtures.set(schemaKey, fixture);
+  }
+  // tables/<name>.json is the one real value of schemas/tables/<name>.schema.json, so it is that schema's sample too.
+  for (const filePath of walkJsonFiles(path.join(contractsRoot, "tables"))) {
+    const tableFile = rel(filePath);
+    const schemaKey = `schemas/${tableFile.replace(/\.json$/, ".schema.json")}`;
+    const table = readJson(filePath);
+    if (table === null) continue;
+    const validate = validatorFor(ajv, schemas, schemaKey);
+    if (!validate) continue;
+    if (!validate(table)) addError(`${tableFile} does not match ${schemaKey}: ${formatAjvErrors(validate.errors)}`);
+    fixtures.set(schemaKey, table);
   }
   for (const schemaFile of schemas.keys()) {
     if (!fixtures.has(schemaFile))
@@ -290,13 +302,13 @@ const RECENT_ACTIONS_MUST_REJECT = [
   [RECENT_ACTIONS, "51 items", (list) => ({ ...list, items: Array.from({ length: 51 }, () => list.items[0]) })],
 ];
 
-// ── Manifest row facts (UX-29, UX-38, UX-39l) ──
-// `isCommemorative` is sent only as true, like `vetoed`; `introducedDate`, `passedHouseOn` and `passedSenateOn` are
-// calendar days (YYYY-MM-DD); `latestAction` has a calendar-day `actionDate` and, when the action has any, a non-empty
-// `text`; `shortTitles` holds one or two titles of 1 to 120 characters, and is left out rather than sent empty. A row
-// written before them has none of them, so an item without any must validate. The fixture carries each (its H.Res. 826
-// is the ceremonial one), so check:swift decodes them.
-const MANIFEST_DAY_FIELDS = ["introducedDate", "passedHouseOn", "passedSenateOn"];
+// ── Manifest row facts (UX-29, UX-38, UX-39l, STAGE-VIEW) ──
+// `isCommemorative` is sent only as true, like `vetoed`; `introducedDate`, `passedHouseOn`, `passedSenateOn`, `stageOn`
+// and `lastFloorOn` are calendar days (YYYY-MM-DD); `latestAction` has a calendar-day `actionDate` and, when the action
+// has any, a non-empty `text`; `shortTitles` holds one or two titles of 1 to 120 characters, and is left out rather than
+// sent empty; `stage` is one of the stage table's stages. A row written before them has none of them, so an item without
+// any must validate. The fixture carries each (its H.Res. 826 is the ceremonial one), so check:swift decodes them.
+const MANIFEST_DAY_FIELDS = ["introducedDate", "passedHouseOn", "passedSenateOn", "stageOn", "lastFloorOn"];
 const NOT_CALENDAR_DAYS = ["2026-02-30", "2026-3-5", "2026-03-05T00:00:00.000Z", "March 5, 2026", ""];
 const withoutRowFacts = ({
   isCommemorative,
@@ -305,6 +317,9 @@ const withoutRowFacts = ({
   passedSenateOn,
   latestAction,
   shortTitles,
+  stage,
+  stageOn,
+  lastFloorOn,
   ...rest
 }) => rest;
 const withFirstManifestBill = (edit) => (manifest) => ({
@@ -316,13 +331,20 @@ const withShortTitles = (shortTitles) => withFirstManifestBill((bill) => ({ ...b
 const ROW_FACTS_MUST_ACCEPT = [
   [
     BILLS_MANIFEST,
-    "a manifest item without isCommemorative, introducedDate, passedHouseOn, passedSenateOn, latestAction or shortTitles",
+    "a manifest item without isCommemorative, introducedDate, passedHouseOn, passedSenateOn, latestAction, shortTitles, " +
+      "stage, stageOn or lastFloorOn",
     withManifestBills(withoutRowFacts),
   ],
+  [BILLS_MANIFEST, "a stage without a day", withFirstManifestBill(({ stageOn, ...bill }) => ({ ...bill, stage: "law" }))],
   [BILLS_MANIFEST, "a latestAction without text", withLatestAction({ actionDate: "2026-03-05" })],
   [BILLS_MANIFEST, "one short title of 120 characters", withShortTitles(["A".repeat(120)])],
 ];
 const ROW_FACTS_MUST_REJECT = [
+  ...["Law", "waiting", "", true, null].map((value) => [
+    BILLS_MANIFEST,
+    `stage ${JSON.stringify(value)} on a manifest item`,
+    withFirstManifestBill((bill) => ({ ...bill, stage: value })),
+  ]),
   ...[[], [""], ["A", "B", "C"], ["A".repeat(121)], [1], "SAVE Act", null].map((value) => [
     BILLS_MANIFEST,
     `shortTitles ${JSON.stringify(value).slice(0, 40)} on a manifest item`,
@@ -1177,6 +1199,64 @@ function checkCases(ajv, schemas, fixtures) {
   return count;
 }
 
+// ── The bill stage table (STAGE-VIEW) ──
+// A client looks a manifest row's stage up in the table and then its group, so a stage or group that is missing, listed
+// twice or never used would show a bill nowhere, or an empty group. The broken copies prove each rule is enforced.
+const BILL_STAGES = "schemas/tables/bill-stages.v1.schema.json";
+
+/** What is wrong with a table that matches its schema: one line for each broken rule. */
+function billStageTableProblems(table, stages) {
+  const problems = [];
+  const repeated = (values) => [...new Set(values.filter((value, index) => values.indexOf(value) !== index))];
+  const listed = table.stages.map((entry) => entry.stage);
+  for (const stage of repeated(listed)) problems.push(`stage ${stage} is listed twice`);
+  for (const stage of stages) if (!listed.includes(stage)) problems.push(`stage ${stage} is missing`);
+  for (const [groupField, list] of [
+    ["group", "groups"],
+    ["endedGroup", "endedGroups"],
+  ]) {
+    const groups = table[list].map((entry) => entry.group);
+    const used = table.stages.map((entry) => entry[groupField]);
+    for (const group of repeated(groups)) problems.push(`${list} has ${group} twice`);
+    for (const group of new Set(used)) {
+      if (!groups.includes(group)) problems.push(`a stage's ${groupField} is ${group}, which ${list} does not have`);
+    }
+    for (const group of groups) if (!used.includes(group)) problems.push(`${list} has ${group}, which no stage uses`);
+  }
+  return problems;
+}
+
+const withStageEntry = (stage, edit) => (table) => ({
+  ...table,
+  stages: table.stages.map((entry) => (entry.stage === stage ? { ...entry, ...edit } : entry)),
+});
+const BROKEN_STAGE_TABLES = [
+  ["without a stage", (table) => ({ ...table, stages: table.stages.filter((entry) => entry.stage !== "calendar") })],
+  ["with a stage twice", (table) => ({ ...table, stages: [...table.stages, table.stages[0]] })],
+  ["with a group that is not listed", withStageEntry("calendar", { group: "ended" })],
+  ["with an ended group that is not listed", withStageEntry("calendar", { endedGroup: "waiting" })],
+  ["with a group no stage uses", (table) => ({ ...table, groups: [...table.groups, table.endedGroups[0]] })],
+  ["with a group twice", (table) => ({ ...table, endedGroups: [...table.endedGroups, table.endedGroups[0]] })],
+];
+
+/** Checks the table and that every broken copy of it is refused. Returns the number of copies tried. */
+function checkBillStageTable(schemas, fixtures) {
+  const table = fixtures.get(BILL_STAGES);
+  const stages = schemas.get(BILL_STAGES)?.$defs?.billStage?.enum;
+  if (!table || !stages) return 0; // reported already
+  try {
+    for (const problem of billStageTableProblems(table, stages)) addError(`tables/bill-stages.v1.json: ${problem}`);
+    for (const [label, edit] of BROKEN_STAGE_TABLES) {
+      if (billStageTableProblems(edit(structuredClone(table)), stages).length === 0) {
+        addError(`tables/bill-stages.v1.json: a table ${label} is not refused`);
+      }
+    }
+  } catch (error) {
+    addError(`tables/bill-stages.v1.json: cannot check the table: ${error.message}`);
+  }
+  return BROKEN_STAGE_TABLES.length;
+}
+
 // ── Rules ajv cannot express ───────────────────────────────────────────────────────────────────
 
 // A companion group's plain member guid: BILLS-<congress><type><number>, with no text-version suffix.
@@ -1559,7 +1639,7 @@ async function main() {
   const openApi = readJson(path.join(contractsRoot, OPENAPI_FILE));
   addOpenApiComponents(ajv, openApi);
   const fixtures = validateFixtures(ajv, schemas);
-  const caseCount = checkCases(ajv, schemas, fixtures);
+  const caseCount = checkCases(ajv, schemas, fixtures) + checkBillStageTable(schemas, fixtures);
   checkCrossFieldRules(fixtures);
   checkClientMetadataFixture(ajv, schemas, fixtures);
   checkServiceEnums(schemas);

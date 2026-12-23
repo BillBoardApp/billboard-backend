@@ -766,6 +766,9 @@ describe("fetchBillsManifest bill facts (facts=1)", () => {
     passedSenateOn: { S: "2025-07-15" },
     latestAction: { M: { actionDate: { S: "2026-11-20" }, text: { S: "Vetoed by President." } } },
     shortTitles: { L: [{ S: "Rural Water Systems Act" }] },
+    stage: { S: "vetoed" },
+    stageOn: { S: "2026-11-20" },
+    lastFloorOn: { S: "2025-07-15" },
     civicProfile: { M: { localVsFederal: { N: "0.5" } } },
   };
 
@@ -794,6 +797,9 @@ describe("fetchBillsManifest bill facts (facts=1)", () => {
     passedSenateOn: "2025-07-15",
     latestAction: { actionDate: "2026-11-20", text: "Vetoed by President." },
     shortTitles: ["Rural Water Systems Act"],
+    stage: "vetoed",
+    stageOn: "2026-11-20",
+    lastFloorOn: "2025-07-15",
     civicProfile,
   };
   const bodyOf = (bill: object) =>

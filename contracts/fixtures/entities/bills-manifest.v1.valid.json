@@ -23,6 +23,8 @@
         "actionDate": "2026-03-05",
         "text": "Ordered to be Reported by Voice Vote."
       },
+      "stage": "committee",
+      "stageOn": "2026-02-10",
       "civicProfile": {
         "individualVsCommunity": 0.2,
         "localVsFederal": -0.1
@@ -87,7 +89,10 @@
         "actionDate": "2026-03-02",
         "text": "Failed of passage in House over veto by the Yeas and Nays: 250 - 180 (Roll no. 61)."
       },
-      "shortTitles": ["Rural Water Systems Act of 2026", "WELLS Act"]
+      "shortTitles": ["Rural Water Systems Act of 2026", "WELLS Act"],
+      "stage": "vetoed",
+      "stageOn": "2026-02-27",
+      "lastFloorOn": "2026-03-02"
     },
     {
       "guid": "BILLS-119hres826",
@@ -106,7 +111,9 @@
       "latestAction": {
         "actionDate": "2026-02-27",
         "text": "Referred to the House Committee on Education and Workforce."
-      }
+      },
+      "stage": "committee",
+      "stageOn": "2026-02-27"
     }
   ],
   "companionGroups": [

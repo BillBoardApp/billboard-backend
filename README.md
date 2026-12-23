@@ -74,7 +74,8 @@ python3 -m http.server 8080 --bind 127.0.0.1 --directory website
 
 `contracts/` is the single source of truth for the wire format between the app and the backend:
 
-- The schemas under `contracts/schemas/` and `contracts/openapi/user-api.v1.json` describe every entity and route.
+- The schemas under `contracts/schemas/` and `contracts/openapi/user-api.v1.json` describe every entity and route, and
+  `contracts/tables/` holds the values and words the server and its clients share.
   `npm run generate` turns them into `contracts/generated/ts/` and `contracts/generated/swift/UserAPIContractsV1.swift`.
 - `services/` and `infra/` import the generated TypeScript in place, by relative import; there is no copy.
   `npm run check` fails if `generated/` differs from what the schemas produce, or if a route in

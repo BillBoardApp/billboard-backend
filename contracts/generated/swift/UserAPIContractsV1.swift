@@ -109,6 +109,20 @@ nonisolated enum UserAPIContractsV1 {
         /// written before the server read them. Clients that predate it ignore it. Sent only in the snapshot and in
         /// inline answers to a request with facts=1 (a project decision, 2026-11-26).
         let shortTitles: [String]?
+        /// How far the bill got (STAGE-VIEW; billStages.ts billStageFacts). A client finds its group, and the group's
+        /// words, in the shared stage table (contracts/tables/bill-stages.v1.json), and shows a stage it does not know
+        /// in no group. It agrees with billStatus, vetoed, passedHouseOn and passedSenateOn on the same row. Absent on
+        /// a row written before the server worked it out. Clients that predate it ignore it. Sent only in the snapshot
+        /// and in inline answers to a request with facts=1 (a project decision, 2026-11-26).
+        let stage: String?
+        /// YYYY-MM-DD: the day the bill reached its stage; for committee, the day it was introduced (introducedDate).
+        /// Absent when that day is not known. Sent only with stage.
+        let stageOn: String?
+        /// YYYY-MM-DD: the last day the House or the Senate took the bill up, debated it or voted on it, or on a motion
+        /// about it (billStages.ts isFloorStep). Receiving it, a message about it and presenting it to the President do
+        /// not count. Absent when neither has. Newest first in a list of a stage group means the later of stageOn and
+        /// lastFloorOn. Sent only with stage.
+        let lastFloorOn: String?
         let civicProfile: CivicProfileScores?
     }
 
@@ -760,6 +774,103 @@ nonisolated enum UserAPIContractsV1 {
         /// Calendar days from votedOn to rollCallDate.
         let daysBefore: Int
     }
+
+    /// How far bills got, for a screen that sorts them (STAGE-VIEW). A manifest row carries the detailed stage; every
+    /// client reads the group, the order and the words from this one table, so they cannot disagree, and a stage can
+    /// change its group without a new row. The table is contracts/tables/bill-stages.v1.json.
+    nonisolated struct BillStageTable: Decodable, Equatable {
+        /// Every stage once, the furthest along first: of a pair of identical bills, the one whose stage comes first
+        /// here stands for both.
+        let stages: [BillStageEntry]
+        /// The groups of a Congress that has not ended, in the order they are shown.
+        let groups: [BillStageGroupEntry]
+        /// The groups of a Congress that has ended, in the order they are shown. A group can have other words here than
+        /// in groups.
+        let endedGroups: [BillStageGroupEntry]
+    }
+
+    nonisolated struct BillStageEntry: Decodable, Equatable {
+        let stage: String
+        /// Its group until the bill's Congress ends: one of the table's groups.
+        let group: String
+        /// Its group once the bill's Congress has ended: one of the table's endedGroups.
+        let endedGroup: String
+    }
+
+    nonisolated struct BillStageGroupEntry: Decodable, Equatable {
+        let group: String
+        /// The group's name, as readers see it.
+        let title: String
+        /// What the group holds, in a sentence or two.
+        let meaning: String
+    }
+
+    /// The values of contracts/tables/bill-stages.v1.json.
+    static let billStageTable = BillStageTable(
+        stages: [
+            BillStageEntry(stage: "law", group: "approved", endedGroup: "approved"),
+            BillStageEntry(stage: "vetoed", group: "rejected", endedGroup: "rejected"),
+            BillStageEntry(stage: "passed_both", group: "approved", endedGroup: "approved"),
+            BillStageEntry(stage: "adopted", group: "approved", endedGroup: "approved"),
+            BillStageEntry(stage: "passed_both_differ", group: "waiting", endedGroup: "ended"),
+            BillStageEntry(stage: "passed_house", group: "passed_one", endedGroup: "passed_one"),
+            BillStageEntry(stage: "passed_senate", group: "passed_one", endedGroup: "passed_one"),
+            BillStageEntry(stage: "failed", group: "rejected", endedGroup: "rejected"),
+            BillStageEntry(stage: "tabled", group: "rejected", endedGroup: "rejected"),
+            BillStageEntry(stage: "calendar", group: "waiting", endedGroup: "ended"),
+            BillStageEntry(stage: "reported", group: "in_committee", endedGroup: "ended"),
+            BillStageEntry(stage: "committee", group: "in_committee", endedGroup: "ended")
+        ],
+        groups: [
+            BillStageGroupEntry(
+                group: "in_committee",
+                title: "In committee",
+                meaning: "With a committee, or not yet lined up for a vote."
+            ),
+            BillStageGroupEntry(
+                group: "waiting",
+                title: "Waiting for a vote",
+                meaning: "Ready for the House or Senate to vote on. Includes bills both passed in different forms."
+            ),
+            BillStageGroupEntry(
+                group: "passed_one",
+                title: "Passed one chamber",
+                meaning: "The House or the Senate said yes. The other has not yet."
+            ),
+            BillStageGroupEntry(
+                group: "approved",
+                title: "Approved",
+                meaning: "Became law, or passed all the votes it needs."
+            ),
+            BillStageGroupEntry(
+                group: "rejected",
+                title: "Rejected",
+                meaning: "Voted down, set aside by a vote, or vetoed."
+            )
+        ],
+        endedGroups: [
+            BillStageGroupEntry(
+                group: "ended",
+                title: "Ended without passing",
+                meaning: "The Congress ended before the House or Senate passed it, or before they agreed on one version."
+            ),
+            BillStageGroupEntry(
+                group: "passed_one",
+                title: "Passed one chamber only",
+                meaning: "The House or the Senate said yes. The other did not before the Congress ended."
+            ),
+            BillStageGroupEntry(
+                group: "approved",
+                title: "Approved",
+                meaning: "Became law, or passed all the votes it needs."
+            ),
+            BillStageGroupEntry(
+                group: "rejected",
+                title: "Rejected",
+                meaning: "Voted down, set aside by a vote, or vetoed."
+            )
+        ]
+    )
 }
 
 // For fields whose schema allows a string or an integer. The first attempt uses try? because decoding a

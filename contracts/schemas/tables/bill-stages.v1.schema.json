@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.billboard/schemas/tables/bill-stages.v1.schema.json",
+  "title": "BillStageTableV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["stages", "groups", "endedGroups"],
+  "description": "How far bills got, for a screen that sorts them (STAGE-VIEW). A manifest row carries the detailed stage; every client reads the group, the order and the words from this one table, so they cannot disagree, and a stage can change its group without a new row. The table is contracts/tables/bill-stages.v1.json.",
+  "properties": {
+    "stages": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Every stage once, the furthest along first: of a pair of identical bills, the one whose stage comes first here stands for both.",
+      "items": { "$ref": "#/$defs/stageEntry" }
+    },
+    "groups": {
+      "type": "array",
+      "minItems": 1,
+      "description": "The groups of a Congress that has not ended, in the order they are shown.",
+      "items": { "$ref": "#/$defs/groupEntry" }
+    },
+    "endedGroups": {
+      "type": "array",
+      "minItems": 1,
+      "description": "The groups of a Congress that has ended, in the order they are shown. A group can have other words here than in groups.",
+      "items": { "$ref": "#/$defs/groupEntry" }
+    }
+  },
+  "$defs": {
+    "billStage": {
+      "title": "BillStageV1",
+      "type": "string",
+      "enum": [
+        "law",
+        "vetoed",
+        "passed_both",
+        "adopted",
+        "passed_both_differ",
+        "passed_house",
+        "passed_senate",
+        "failed",
+        "tabled",
+        "calendar",
+        "reported",
+        "committee"
+      ],
+      "description": "How far a bill got, the first of these that fits: law, it became law; vetoed, its veto stands; failed, its latest vote on the bill failed; adopted, a simple resolution its chamber agreed to; passed_both, both chambers passed the same text; passed_both_differ, both passed it and have not yet agreed on one text; passed_house and passed_senate, that chamber alone passed it; tabled, its chamber voted to lay it on the table, which ends it without a vote on the bill itself; calendar, a chamber can take it up; reported, a committee sent it on; committee, none of these."
+    },
+    "billStageGroup": {
+      "title": "BillStageGroupV1",
+      "type": "string",
+      "enum": ["in_committee", "waiting", "passed_one", "approved", "rejected", "ended"],
+      "description": "A group of stages, as a client lists bills."
+    },
+    "stageEntry": {
+      "title": "BillStageEntryV1",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stage", "group", "endedGroup"],
+      "properties": {
+        "stage": { "$ref": "#/$defs/billStage" },
+        "group": {
+          "$ref": "#/$defs/billStageGroup",
+          "description": "Its group until the bill's Congress ends: one of the table's groups."
+        },
+        "endedGroup": {
+          "$ref": "#/$defs/billStageGroup",
+          "description": "Its group once the bill's Congress has ended: one of the table's endedGroups."
+        }
+      }
+    },
+    "groupEntry": {
+      "title": "BillStageGroupEntryV1",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["group", "title", "meaning"],
+      "properties": {
+        "group": { "$ref": "#/$defs/billStageGroup" },
+        "title": { "type": "string", "minLength": 1, "description": "The group's name, as readers see it." },
+        "meaning": { "type": "string", "minLength": 1, "description": "What the group holds, in a sentence or two." }
+      }
+    }
+  }
+}

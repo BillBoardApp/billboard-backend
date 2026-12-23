@@ -38,6 +38,7 @@ import {
 import { billIntroducedDate, latestManifestAction } from "../../shared/billManifestFacts";
 import { chamberPassageDates, deriveBillVetoedFromActions } from "../../shared/billOutcomes";
 import { rawCongressUpdatedAt, readProcessedSource } from "../../shared/billSourceReconcile";
+import { billStageFacts } from "../../shared/billStages";
 import { isCommemorativeResolution, processedBillCommemorativeInput } from "../../shared/commemorativeResolutions";
 import { correlationIdFromMetadata, isRel56BackfillCorrelationId } from "../../shared/correlation";
 import { emitEmbeddedMetrics } from "../../shared/metrics";
@@ -375,8 +376,8 @@ const buildManifestItem = (
   if (entry.vetoed === true) {
     ddbItem.vetoed = { BOOL: true };
   }
-  // The bill facts (UX-29, UX-38, UX-39l): each only when the entry has it, so a whole-row Put drops one its document
-  // or raw bill no longer gives (a resolution relabelled as not ceremonial loses the flag).
+  // The bill facts (UX-29, UX-38, UX-39l, STAGE-VIEW): each only when the entry has it, so a whole-row Put drops one its
+  // document or raw bill no longer gives (a resolution relabelled as not ceremonial loses the flag).
   if (entry.isCommemorative === true) {
     ddbItem.isCommemorative = { BOOL: true };
   }
@@ -394,6 +395,9 @@ const buildManifestItem = (
   if (entry.shortTitles && entry.shortTitles.length > 0) {
     ddbItem.shortTitles = { L: entry.shortTitles.map((title) => ({ S: title })) };
   }
+  if (entry.stage) ddbItem.stage = { S: entry.stage };
+  if (entry.stageOn) ddbItem.stageOn = { S: entry.stageOn };
+  if (entry.lastFloorOn) ddbItem.lastFloorOn = { S: entry.lastFloorOn };
   if (entry.civicProfile && Object.keys(entry.civicProfile).length > 0) {
     ddbItem.civicProfile = {
       M: Object.fromEntries(Object.entries(entry.civicProfile).map(([k, v]) => [k, { N: String(v) }])),
@@ -406,7 +410,8 @@ const buildManifestItem = (
  * The entry with the facts of the raw bill (UX-39l, rawBillFacts.ts): its short titles, and congress.gov's
  * introducedDate in place of the day the document gives (billManifestFacts.ts billIntroducedDate), when it has one.
  * Without a raw bill (null: it could not be read) the row keeps the titles and introduced day it has, and a row without
- * a day takes the document's. None of it reaches the date decision, which reads the document alone.
+ * a day takes the document's. A bill still with its committee reached that stage the day it was introduced, so its
+ * stageOn is the same day. None of it reaches the date decision, which reads the document alone.
  */
 const withRawBillFacts = (
   entry: BillManifestEntry,
@@ -418,6 +423,7 @@ const withRawBillFacts = (
   return {
     ...entry,
     ...(introducedDate ? { introducedDate } : {}),
+    ...(introducedDate && entry.stage === "committee" ? { stageOn: introducedDate } : {}),
     ...(shortTitles.length > 0 ? { shortTitles } : {}),
   };
 };
@@ -1078,17 +1084,19 @@ const readManifestEntry = async (key: string, nowIso: string): Promise<ManifestR
     : Array.isArray(parsed?.actions)
       ? parsed.actions
       : [];
+  const vetoed = deriveBillVetoedFromActions(actions);
   // The row's bill facts (UX-29, UX-38; shared/billManifestFacts.ts, billOutcomes.ts chamberPassageDates), from the
   // same actions on every write, a kept one too: the actions GET /processed-bill serves, so latestAction is the one the
   // app's bill page shows. Like the veto flag, nothing of the date decision reads them, so a rows-only replay adds them
   // to a row that reflects its document without moving it. The upsert puts the raw bill's introducedDate over this one
-  // (withRawBillFacts).
+  // (withRawBillFacts). The stage (STAGE-VIEW; billStages.ts) follows the row's status, veto flag and passages.
   const introducedDate = billIntroducedDate(
     contentBill?.introducedDate ?? rawSnapshot?.introducedDate ?? parsed?.introducedDate,
     actions,
   );
   const passages = chamberPassageDates(actions);
   const latestAction = latestManifestAction(actions);
+  const stage = billStageFacts({ billType, billStatus, vetoed, passages, introducedDate, actions });
 
   // Extract civicProfile scores (object with axis name keys and number values)
   const rawCivicProfile = rawSnapshot?.civicProfile ?? parsed?.civicProfile;
@@ -1117,12 +1125,13 @@ const readManifestEntry = async (key: string, nowIso: string): Promise<ManifestR
     ...(billStatus && validStatuses.has(billStatus)
       ? { billStatus: billStatus as BillManifestEntry["billStatus"] }
       : {}),
-    ...(deriveBillVetoedFromActions(actions) ? { vetoed: true as const } : {}),
+    ...(vetoed ? { vetoed: true as const } : {}),
     ...(ceremonial ? { isCommemorative: true as const } : {}),
     ...(introducedDate ? { introducedDate } : {}),
     ...(passages.house ? { passedHouseOn: passages.house } : {}),
     ...(passages.senate ? { passedSenateOn: passages.senate } : {}),
     ...(latestAction ? { latestAction } : {}),
+    ...stage,
     ...(civicProfile && Object.keys(civicProfile).length > 0 ? { civicProfile } : {}),
   };
   const versionId = typeof getResp.VersionId === "string" && getResp.VersionId.length > 0 ? getResp.VersionId : null;

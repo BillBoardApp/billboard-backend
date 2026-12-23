@@ -172,7 +172,7 @@ const rowSk = (at = STORED_AT) => `${at}#${GUID}`;
 const row = (at = STORED_AT) => mockTable.get(`BILL|${rowSk(at)}`);
 const titleList = (titles: string[]): AttributeValue => ({ L: titles.map((S) => ({ S })) });
 
-/** The row and lookup a release before the raw read wrote from `doc`, dated `at`. */
+/** The row and lookup written from `doc`, dated `at`, with the facts of the raw bill in `facts` or none of them. */
 const seedRow = (doc: ReturnType<typeof processedDoc>, at = STORED_AT, facts: Item = {}) => {
   const strings = (values: string[]): AttributeValue => ({ L: values.map((S) => ({ S })) });
   mockTable.set(`BILL|${rowSk(at)}`, {
@@ -194,6 +194,8 @@ const seedRow = (doc: ReturnType<typeof processedDoc>, at = STORED_AT, facts: It
     billStatus: { S: doc.billStatus },
     introducedDate: { S: "2025-04-02" },
     latestAction: { M: { actionDate: { S: "2026-03-01" }, text: { S: "Ordered to be Reported by Voice Vote." } } },
+    stage: { S: "committee" },
+    stageOn: facts.introducedDate ?? { S: "2025-04-02" },
     ...facts,
   });
   mockTable.set(`BILL_GUID|${GUID}`, {
@@ -252,10 +254,32 @@ describe("createBillsManifest: short titles and the introduced date from the raw
       title: { S: "Fund rural water systems" },
       shortTitles: titleList(TITLES),
       introducedDate: { S: INTRODUCED },
+      // A bill still with its committee has been there since the day it was introduced (STAGE-VIEW).
+      stage: { S: "committee" },
+      stageOn: { S: INTRODUCED },
     });
     expect(mockTable.get(`BILL_GUID|${GUID}`)).not.toHaveProperty("shortTitles");
     expect(rawReads()).toHaveLength(1);
     expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("leaves the day of any other stage as the actions give it", async () => {
+    const reported = {
+      actionCode: "5000",
+      actionDate: "2026-03-01",
+      text: "Reported by the Committee on Agriculture. H. Rept. 119-90.",
+      type: "Committee",
+    };
+    mockS3.put(RAW_KEY, rawBill());
+    mockS3.put(KEY, processedDoc({ actions: [reported, ...processedDoc().actions] }), TEXT);
+
+    await handler(event());
+
+    expect(row()).toMatchObject({
+      introducedDate: { S: INTRODUCED },
+      stage: { S: "reported" },
+      stageOn: { S: "2026-03-01" },
+    });
   });
 
   it("reads the raw bill, and nothing else, with the client that asks for no checksum", async () => {
@@ -312,7 +336,12 @@ describe("createBillsManifest: short titles and the introduced date from the raw
     await replay();
 
     expect(mockTable.size).toBe(2);
-    expect(row(at)).toEqual({ ...before, shortTitles: titleList(TITLES), introducedDate: { S: INTRODUCED } });
+    expect(row(at)).toEqual({
+      ...before,
+      shortTitles: titleList(TITLES),
+      introducedDate: { S: INTRODUCED },
+      stageOn: { S: INTRODUCED },
+    });
     expect(mockTable.get(`BILL_GUID|${GUID}`)).toEqual(lookup);
     expect(mockSqsSends).toEqual([]);
   });
@@ -447,7 +476,7 @@ describe("createBillsManifest: short titles and the introduced date from the raw
 
     it.each<[string, Item]>([
       ["short titles", { shortTitles: titleList(TITLES) }],
-      ["introduced date", { introducedDate: { S: INTRODUCED } }],
+      ["introduced date", { introducedDate: { S: INTRODUCED }, stageOn: { S: INTRODUCED } }],
     ])("carries the %s another writer of the same document stored meanwhile", async (_label, facts) => {
       const doc = processedDoc();
       seedRow(doc);
