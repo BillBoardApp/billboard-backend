@@ -1,0 +1,235 @@
+{
+  "bills": [
+    {
+      "guid": "BILLS-120hr9001",
+      "congress": "120",
+      "billType": "hr",
+      "billNumber": "9001",
+      "title": "Pays for clean drinking water tests in rural towns",
+      "shortTitles": ["Rural Water Testing Act"],
+      "subCategories": ["Conservation and Natural Resources"],
+      "lifeAreas": ["Utility Bills"],
+      "updatedAt": "2027-02-16T15:00:00.000Z",
+      "introducedDate": "2027-01-12",
+      "latestAction": {
+        "actionDate": "2027-02-15",
+        "text": "Received in the Senate."
+      },
+      "billStatus": "Passed",
+      "passedHouseOn": "2027-02-11",
+      "stage": "passed_house",
+      "stageOn": "2027-02-11",
+      "lastFloorOn": "2027-02-11",
+      "group": "passed_one"
+    },
+    {
+      "guid": "BILLS-120hr9003",
+      "congress": "120",
+      "billType": "hr",
+      "billNumber": "9003",
+      "title": "Extends the repair deadline for county bridges",
+      "shortTitles": ["County Bridge Repair Act of 2027", "BRIDGE Act"],
+      "subCategories": ["Transportation"],
+      "lifeAreas": ["Transportation", "Local Development"],
+      "updatedAt": "2027-02-15T20:30:00.000Z",
+      "introducedDate": "2027-01-06",
+      "latestAction": {
+        "actionDate": "2027-02-14",
+        "text": "Became Public Law No: 120-1."
+      },
+      "billStatus": "Finalized",
+      "passedHouseOn": "2027-01-14",
+      "passedSenateOn": "2027-01-28",
+      "stage": "law",
+      "stageOn": "2027-02-14",
+      "lastFloorOn": "2027-01-28",
+      "group": "approved"
+    },
+    {
+      "guid": "BILLS-120s9004",
+      "congress": "120",
+      "billType": "s",
+      "billNumber": "9004",
+      "title": "Sets a yearly report on hospital closures",
+      "subCategories": ["Healthcare", "Transparency and Accountability"],
+      "lifeAreas": ["Medical Costs"],
+      "updatedAt": "2027-02-14T18:00:00.000Z",
+      "introducedDate": "2027-01-21",
+      "latestAction": {
+        "actionDate": "2027-02-12",
+        "text": "Placed on Senate Legislative Calendar under General Orders. Calendar No. 11."
+      },
+      "billStatus": "New",
+      "stage": "calendar",
+      "stageOn": "2027-02-12",
+      "group": "waiting"
+    },
+    {
+      "guid": "BILLS-120s9005",
+      "congress": "120",
+      "billType": "s",
+      "billNumber": "9005",
+      "title": "Changes how federal grants for school buses are shared",
+      "subCategories": ["Education"],
+      "lifeAreas": ["Transportation"],
+      "updatedAt": "2027-02-13T17:00:00.000Z",
+      "introducedDate": "2027-01-19",
+      "latestAction": {
+        "actionDate": "2027-02-12",
+        "text": "Message on House action received in Senate and at desk: House amendment to Senate bill."
+      },
+      "billStatus": "Passed",
+      "passedHouseOn": "2027-02-12",
+      "passedSenateOn": "2027-02-02",
+      "stage": "passed_both_differ",
+      "stageOn": "2027-02-12",
+      "lastFloorOn": "2027-02-12",
+      "group": "waiting"
+    },
+    {
+      "guid": "BILLS-120hr9006",
+      "congress": "120",
+      "billType": "hr",
+      "billNumber": "9006",
+      "title": "Ends a fee on small farm exports",
+      "subCategories": ["Trade and Globalization"],
+      "lifeAreas": ["Taxes"],
+      "updatedAt": "2027-02-12T16:00:00.000Z",
+      "introducedDate": "2027-01-13",
+      "latestAction": {
+        "actionDate": "2027-02-11",
+        "text": "On passage Failed by the Yeas and Nays: 201 - 226 (Roll no. 41)."
+      },
+      "billStatus": "Failed",
+      "stage": "failed",
+      "stageOn": "2027-02-11",
+      "lastFloorOn": "2027-02-11",
+      "group": "rejected"
+    },
+    {
+      "guid": "BILLS-120sres9007",
+      "congress": "120",
+      "billType": "sres",
+      "billNumber": "9007",
+      "title": "Creates a Senate committee on emergency communications",
+      "subCategories": ["Telecommunications"],
+      "lifeAreas": [],
+      "updatedAt": "2027-02-11T16:00:00.000Z",
+      "introducedDate": "2027-02-04",
+      "latestAction": {
+        "actionDate": "2027-02-10",
+        "text": "Resolution agreed to in Senate without amendment by Unanimous Consent."
+      },
+      "billStatus": "Passed",
+      "passedSenateOn": "2027-02-10",
+      "stage": "adopted",
+      "stageOn": "2027-02-10",
+      "lastFloorOn": "2027-02-10",
+      "group": "approved"
+    },
+    {
+      "guid": "BILLS-120hres9008",
+      "congress": "120",
+      "billType": "hres",
+      "billNumber": "9008",
+      "title": "Supports designating a week in March as National Library Week",
+      "subCategories": [],
+      "lifeAreas": [],
+      "updatedAt": "2027-02-10T16:00:00.000Z",
+      "introducedDate": "2027-02-09",
+      "latestAction": {
+        "actionDate": "2027-02-09",
+        "text": "Referred to the House Committee on Education and Workforce."
+      },
+      "billStatus": "New",
+      "isCommemorative": true,
+      "stage": "committee",
+      "stageOn": "2027-02-09",
+      "group": "in_committee"
+    },
+    {
+      "guid": "BILLS-120hjres9009",
+      "congress": "120",
+      "billType": "hjres",
+      "billNumber": "9009",
+      "title": "Overturns a rule on energy use in public buildings",
+      "subCategories": ["Energy"],
+      "lifeAreas": ["Home Energy", "Utility Bills"],
+      "updatedAt": "2027-02-09T16:00:00.000Z",
+      "introducedDate": "2027-01-07",
+      "latestAction": {
+        "actionDate": "2027-02-08",
+        "text": "Vetoed by President."
+      },
+      "billStatus": "Passed",
+      "vetoed": true,
+      "passedHouseOn": "2027-01-15",
+      "passedSenateOn": "2027-01-26",
+      "stage": "vetoed",
+      "stageOn": "2027-02-08",
+      "lastFloorOn": "2027-01-26",
+      "group": "rejected"
+    },
+    {
+      "guid": "BILLS-120s9002",
+      "congress": "120",
+      "billType": "s",
+      "billNumber": "9002",
+      "title": "Pays for clean drinking water tests in rural towns",
+      "shortTitles": ["Rural Water Testing Act"],
+      "subCategories": ["Conservation and Natural Resources"],
+      "lifeAreas": ["Utility Bills"],
+      "updatedAt": "2027-01-20T15:00:00.000Z",
+      "introducedDate": "2027-01-19",
+      "latestAction": {
+        "actionDate": "2027-01-19",
+        "text": "Read twice and referred to the Committee on Environment and Public Works."
+      },
+      "billStatus": "New",
+      "stage": "committee",
+      "stageOn": "2027-01-19",
+      "group": "in_committee"
+    },
+    {
+      "guid": "BILLS-120hr9010",
+      "congress": "120",
+      "billType": "hr",
+      "billNumber": "9010",
+      "title": "Asks for a study of airport noise near homes",
+      "subCategories": ["Transportation", "Research and Innovation"],
+      "lifeAreas": [],
+      "updatedAt": "2027-01-16T15:00:00.000Z",
+      "introducedDate": "2027-01-08",
+      "latestAction": {
+        "actionDate": "2027-01-15",
+        "text": "Ordered to be Reported by Voice Vote."
+      },
+      "billStatus": "New",
+      "stage": "reported",
+      "stageOn": "2027-01-15",
+      "group": "in_committee"
+    },
+    {
+      "guid": "BILLS-120hr9011",
+      "congress": "120",
+      "billType": "hr",
+      "billNumber": "9011",
+      "title": "Requires a warning before a phone plan's price goes up",
+      "subCategories": [],
+      "lifeAreas": [],
+      "updatedAt": "2027-01-11T15:00:00.000Z",
+      "introducedDate": "2027-01-11",
+      "latestAction": {
+        "actionDate": "2027-01-11"
+      },
+      "billStatus": "New"
+    }
+  ],
+  "companionGroups": [
+    {
+      "primaryGuid": "BILLS-120hr9001",
+      "memberGuids": ["BILLS-120hr9001", "BILLS-120s9002"],
+      "relationship": "identical"
+    }
+  ]
+}

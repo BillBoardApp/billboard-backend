@@ -377,6 +377,70 @@ const ROW_FACTS_MUST_REJECT = [
   [BILLS_MANIFEST, "a latestAction given as text", withLatestAction("Introduced in House")],
 ];
 
+// ── Public bill files ──
+// Anyone may read these files, so a bill in them has named fields only: each field of a manifest row that is private, or
+// that the project does not show without an account (the theme scores, In the news, sponsors and cosponsors, a vote
+// count), must be refused, and so must any other. A bill the server has no facts for has none of the optional fields.
+const PUBLIC_BILLS_INDEX = "schemas/entities/public-bills-index.v1.schema.json";
+const PUBLIC_BILLS_FILE = "schemas/entities/public-bills-file.v1.schema.json";
+const withFirstPublicBill = (edit) => (file) => ({ ...file, bills: [edit(file.bills[0]), ...file.bills.slice(1)] });
+const withFirstPublicCongress = (edit) => (index) => ({
+  ...index,
+  congresses: [edit(index.congresses[0]), ...index.congresses.slice(1)],
+});
+const PRIVATE_ROW_FIELDS = {
+  voteCount: 12,
+  civicProfile: { localVsFederal: 0.2 },
+  isPriority: true,
+  priorityRank: 1,
+  priorityReason: "Major national coverage.",
+  priorityExpiresAt: "2027-02-17T08:00:00.000Z",
+  sponsors: ["D000001"],
+  cosponsors: ["S000001"],
+  results: { yea: 3 },
+};
+const PUBLIC_BILLS_MUST_ACCEPT = [
+  [
+    PUBLIC_BILLS_FILE,
+    "a public bill with only its number, headline, topics and life areas",
+    withFirstPublicBill(({ guid, congress, billType, billNumber, title, subCategories, lifeAreas }) => ({
+      guid,
+      congress,
+      billType,
+      billNumber,
+      title,
+      subCategories,
+      lifeAreas,
+    })),
+  ],
+  [PUBLIC_BILLS_FILE, "a file without bills or groups", { bills: [], companionGroups: [] }],
+  [PUBLIC_BILLS_INDEX, "browsing switched on", (index) => ({ ...index, browseEnabled: true })],
+];
+const PUBLIC_BILLS_MUST_REJECT = [
+  ...Object.entries(PRIVATE_ROW_FIELDS).map(([field, value]) => [
+    PUBLIC_BILLS_FILE,
+    `${field} on a public bill`,
+    withFirstPublicBill((bill) => ({ ...bill, [field]: value })),
+  ]),
+  ...["house-bill", "HR", ""].map((billType) => [
+    PUBLIC_BILLS_FILE,
+    `billType ${JSON.stringify(billType)} on a public bill`,
+    withFirstPublicBill((bill) => ({ ...bill, billType })),
+  ]),
+  [
+    PUBLIC_BILLS_FILE,
+    "a group outside the stage table",
+    withFirstPublicBill((bill) => ({ ...bill, group: "on_the_floor" })),
+  ],
+  ...["https://example.com/congress-120-81d2f6c07a94be35.json", "../index.json", "congress-120.json"].map((file) => [
+    PUBLIC_BILLS_INDEX,
+    `the file name ${JSON.stringify(file)}`,
+    withFirstPublicCongress((entry) => ({ ...entry, file })),
+  ]),
+  [PUBLIC_BILLS_INDEX, "the 118th Congress", withFirstPublicCongress((entry) => ({ ...entry, congress: 118 }))],
+  [PUBLIC_BILLS_INDEX, "no Congress", (index) => ({ ...index, congresses: [] })],
+];
+
 // ── Member facts (REL-52, REL-46) ──
 // A member with no 119th counts (REL-46) or whose stats could not be read has none of the three 119th counts (no 0 for
 // a member with no 119th counts or for an unknown count; a row with zeros keeps them), and a senator's per-Congress
@@ -1054,6 +1118,7 @@ const MUST_REJECT = [
   ...YOUR_BILLS_MUST_REJECT,
   ...RECENT_ACTIONS_MUST_REJECT,
   ...ROW_FACTS_MUST_REJECT,
+  ...PUBLIC_BILLS_MUST_REJECT,
   ...LABEL_MUST_REJECT,
   ...STATS_MUST_REJECT,
   ...VERIFICATION_MUST_REJECT,
@@ -1154,6 +1219,7 @@ const MUST_ACCEPT = [
   ...YOUR_BILLS_MUST_ACCEPT,
   ...RECENT_ACTIONS_MUST_ACCEPT,
   ...ROW_FACTS_MUST_ACCEPT,
+  ...PUBLIC_BILLS_MUST_ACCEPT,
   ...MEMBER_MUST_ACCEPT,
   ...SPONSOR_MUST_ACCEPT,
   ...RECORD_MUST_ACCEPT,
@@ -1303,6 +1369,8 @@ function checkCrossFieldRules(fixtures) {
     }
   }
 
+  checkPublicBillsFixtures(fixtures);
+
   const release = fixtures.get("schemas/release/lambda-release-manifest.v1.schema.json");
   for (const field of ["logicalName", "functionName"]) {
     const values = (release?.artifacts ?? []).map((artifact) => artifact[field]);
@@ -1330,6 +1398,47 @@ function checkCrossFieldRules(fixtures) {
     if (JSON.stringify(sorted) !== JSON.stringify(vote.reasons))
       addError(`${VOTE_EXPORT} fixture votes[${index}]: reasons must be sorted and distinct`);
   });
+}
+
+/**
+ * The public bill file sample and the index sample's entry for its Congress, as publishPublicBills writes them: each
+ * bill's group is its stage's in the stage table, and the entry counts the file's bills, a pair of identical bills once,
+ * in the group of the one whose stage comes first in the table.
+ */
+function checkPublicBillsFixtures(fixtures) {
+  const file = fixtures.get(PUBLIC_BILLS_FILE);
+  const index = fixtures.get(PUBLIC_BILLS_INDEX);
+  const table = fixtures.get(BILL_STAGES);
+  if (!file || !index || !table) return; // reported already
+  const where = `${PUBLIC_BILLS_FILE} fixture`;
+  const entry = index.congresses.find(({ congress }) => String(congress) === file.bills[0]?.congress);
+  if (!entry || file.bills.some(({ congress }) => congress !== String(entry.congress))) {
+    addError(`${where}: its bills must be of one Congress, which the index sample has`);
+    return;
+  }
+  const groupOf = new Map(table.stages.map((row) => [row.stage, entry.ended ? row.endedGroup : row.group]));
+  const order = table.stages.map(({ stage }) => stage);
+  for (const { guid, stage, group } of file.bills) {
+    if (group !== groupOf.get(stage)) addError(`${where}: the group of ${guid} must be ${groupOf.get(stage)}`);
+  }
+  file.companionGroups.forEach((group, at) => checkCompanionGroup(group, `${where} companionGroups[${at}]`));
+
+  const standsFor = new Map(
+    file.companionGroups.flatMap(({ primaryGuid, memberGuids }) => memberGuids.map((guid) => [guid, primaryGuid])),
+  );
+  const furthest = new Map();
+  for (const { guid, stage } of file.bills) {
+    const key = standsFor.get(guid) ?? guid;
+    const kept = furthest.get(key);
+    if (stage && (!kept || order.indexOf(stage) < order.indexOf(kept))) furthest.set(key, stage);
+  }
+  const groups = table[entry.ended ? "endedGroups" : "groups"].map(({ group }) => ({
+    group,
+    count: [...furthest.values()].filter((stage) => groupOf.get(stage) === group).length,
+  }));
+  if (entry.count !== file.bills.length) addError(`${where}: the index sample must count ${file.bills.length} bills`);
+  if (JSON.stringify(entry.groups) !== JSON.stringify(groups))
+    addError(`${where}: the index sample's groups must be ${JSON.stringify(groups)}`);
 }
 
 /**

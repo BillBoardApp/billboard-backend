@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.billboard/schemas/entities/public-bills-file.v1.schema.json",
+  "title": "PublicBillsFileV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["bills", "companionGroups"],
+  "description": "A public bill file: every bill of one Congress, or the bills of the last 4 weeks. The index (public-bills-index) names it. Anyone may read it, so a bill carries only the fields below, all public records or Billboard's own headline, topics and life areas: never votes, results, theme scores, In the news marks, sponsors, cosponsors or anything about a user.",
+  "properties": {
+    "bills": {
+      "type": "array",
+      "description": "The newest updatedAt first, then by guid.",
+      "items": { "$ref": "#/$defs/publicBill" }
+    },
+    "companionGroups": {
+      "type": "array",
+      "items": { "$ref": "processed-bill.v1.schema.json#/$defs/companionGroup" },
+      "description": "The groups of identical bills with a member in the file, sorted by primaryGuid. A Congress's file holds every member; in the recent file one of the two can be missing."
+    }
+  },
+  "$defs": {
+    "publicBill": {
+      "title": "PublicBillV1",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["guid", "congress", "billType", "billNumber", "title", "subCategories", "lifeAreas"],
+      "description": "One bill: the public fields of its bills manifest row, under the same names and with the same meaning (bills-manifest.v1.schema.json), and its group.",
+      "properties": {
+        "guid": { "type": "string", "minLength": 1 },
+        "congress": { "type": "string", "pattern": "^\\d+$" },
+        "billType": {
+          "type": "string",
+          "enum": ["hr", "s", "hjres", "sjres", "hconres", "sconres", "hres", "sres"],
+          "description": "Always the short code, never a slug such as house-bill."
+        },
+        "billNumber": { "type": "string", "pattern": "^\\d+$" },
+        "title": { "type": "string", "description": "Billboard's plain-language headline, written by AI from the official text." },
+        "shortTitles": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2,
+          "description": "Congress's short titles of the bill. Absent when it has none.",
+          "items": { "type": "string", "minLength": 1, "maxLength": 120 }
+        },
+        "subCategories": {
+          "type": "array",
+          "description": "The bill's topics under their current names only. A ceremonial resolution has none.",
+          "items": { "$ref": "processed-bill.v1.schema.json#/$defs/subCategory" }
+        },
+        "lifeAreas": {
+          "type": "array",
+          "description": "The bill's life areas. A ceremonial resolution has none.",
+          "items": { "$ref": "processed-bill.v1.schema.json#/$defs/lifeArea" }
+        },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "When something last happened to the bill." },
+        "introducedDate": { "type": "string", "format": "date" },
+        "latestAction": { "$ref": "bills-manifest.v1.schema.json#/$defs/billManifestItem/properties/latestAction" },
+        "billStatus": { "$ref": "bills-manifest.v1.schema.json#/$defs/billManifestItem/properties/billStatus" },
+        "vetoed": { "type": "boolean", "const": true, "description": "Only as true, when a veto of the bill stands." },
+        "isCommemorative": { "type": "boolean", "const": true, "description": "Only as true, on a ceremonial resolution." },
+        "passedHouseOn": { "type": "string", "format": "date" },
+        "passedSenateOn": { "type": "string", "format": "date" },
+        "stage": {
+          "$ref": "../tables/bill-stages.v1.schema.json#/$defs/billStage",
+          "description": "How far the bill got. Absent on a bill the server has not worked it out for yet."
+        },
+        "stageOn": { "type": "string", "format": "date", "description": "The day the bill reached its stage." },
+        "lastFloorOn": {
+          "type": "string",
+          "format": "date",
+          "description": "The last day a chamber took the bill up or voted on it. Newest first in a list of a stage group means the later of stageOn and lastFloorOn, with the ceremonial resolutions last."
+        },
+        "group": {
+          "$ref": "../tables/bill-stages.v1.schema.json#/$defs/billStageGroup",
+          "description": "The group of the bill's stage in the shared stage table, while its Congress sits or once it has ended. Sent only with stage."
+        }
+      }
+    }
+  }
+}

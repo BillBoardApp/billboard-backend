@@ -1,0 +1,38 @@
+{
+  "lastCheckedAt": "2027-02-16T20:10:00.000Z",
+  "browseEnabled": false,
+  "recent": {
+    "file": "recent-3f0c9a1be27d4458.json",
+    "since": "2027-01-19",
+    "count": 9
+  },
+  "congresses": [
+    {
+      "congress": 120,
+      "ended": false,
+      "file": "congress-120-81d2f6c07a94be35.json",
+      "writtenAt": "2027-02-16T17:00:00.000Z",
+      "count": 11,
+      "groups": [
+        { "group": "in_committee", "count": 2 },
+        { "group": "waiting", "count": 2 },
+        { "group": "passed_one", "count": 1 },
+        { "group": "approved", "count": 2 },
+        { "group": "rejected", "count": 2 }
+      ]
+    },
+    {
+      "congress": 119,
+      "ended": true,
+      "file": "congress-119-5b7e30d9c1f8a264.json",
+      "writtenAt": "2027-02-14T05:00:00.000Z",
+      "count": 20400,
+      "groups": [
+        { "group": "ended", "count": 18500 },
+        { "group": "passed_one", "count": 840 },
+        { "group": "approved", "count": 690 },
+        { "group": "rejected", "count": 30 }
+      ]
+    }
+  ]
+}

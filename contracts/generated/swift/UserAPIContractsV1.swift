@@ -775,6 +775,107 @@ nonisolated enum UserAPIContractsV1 {
         let daysBefore: Int
     }
 
+    /// The index of the public bill files (v1/index.json at the public bills address), which anyone may read without an
+    /// account. It names the other files. A reader takes a Congress's file and lays the recent file over it, bill by
+    /// bill, as the recent file is the newer of the two. Clients skip fields they do not know.
+    nonisolated struct PublicBillsIndex: Decodable {
+        /// When the bill list was last checked: the end of the list job's last good run, whether or not it found
+        /// anything new. It stands still when that job has stopped.
+        let lastCheckedAt: String
+        /// Whether the app offers its bills without an account. When false the app says that browsing is off. The
+        /// website's page does not read it.
+        let browseEnabled: Bool
+        /// The file of the bills something happened to in the last 4 weeks, of every Congress.
+        let recent: PublicBillsRecent
+        /// The Congresses with bills, from the 119th on, the newest first.
+        let congresses: [PublicBillsCongress]
+    }
+
+    /// The file of the bills something happened to in the last 4 weeks, of every Congress.
+    nonisolated struct PublicBillsRecent: Decodable {
+        /// The file's name, beside the index. It changes with the contents, so a file already downloaded never has to
+        /// be downloaded again.
+        let file: String
+        /// YYYY-MM-DD (UTC): the file holds the bills whose updatedAt is on this day or later.
+        let since: String
+        /// How many bills the file holds.
+        let count: Int
+    }
+
+    nonisolated struct PublicBillsCongress: Decodable {
+        let congress: Int
+        /// Whether the Congress has ended (noon Eastern on January 3). It decides which of the stage table's two lists
+        /// of groups applies: endedGroups when true, groups when false.
+        let ended: Bool
+        /// The name of the file with every bill of the Congress, beside the index. It changes with the contents.
+        let file: String
+        /// When the file was written: at most every 6 hours, so a corrected older bill, which is not in the recent
+        /// file, can take that long to show.
+        let writtenAt: String
+        /// How many bills the Congress has now, each of a pair of identical bills counted.
+        let count: Int
+        /// How many bills are in each group now, every group of the stage table's list in its order, the empty ones
+        /// too. A pair of identical bills counts once, in the group of the one whose stage comes first in the table. A
+        /// bill without a stage is in no group.
+        let groups: [PublicBillsGroupCount]
+    }
+
+    nonisolated struct PublicBillsGroupCount: Decodable {
+        let group: String
+        let count: Int
+    }
+
+    /// A public bill file: every bill of one Congress, or the bills of the last 4 weeks. The index (public-bills-index)
+    /// names it. Anyone may read it, so a bill carries only the fields below, all public records or Billboard's own
+    /// headline, topics and life areas: never votes, results, theme scores, In the news marks, sponsors, cosponsors or
+    /// anything about a user.
+    nonisolated struct PublicBillsFile: Decodable {
+        /// The newest updatedAt first, then by guid.
+        let bills: [PublicBill]
+        /// The groups of identical bills with a member in the file, sorted by primaryGuid. A Congress's file holds
+        /// every member; in the recent file one of the two can be missing.
+        let companionGroups: [CompanionGroup]
+    }
+
+    /// One bill: the public fields of its bills manifest row, under the same names and with the same meaning
+    /// (bills-manifest.v1.schema.json), and its group.
+    nonisolated struct PublicBill: Decodable {
+        let guid: String
+        let congress: String
+        /// Always the short code, never a slug such as house-bill.
+        let billType: String
+        let billNumber: String
+        /// Billboard's plain-language headline, written by AI from the official text.
+        let title: String
+        /// Congress's short titles of the bill. Absent when it has none.
+        let shortTitles: [String]?
+        /// The bill's topics under their current names only. A ceremonial resolution has none.
+        let subCategories: [String]
+        /// The bill's life areas. A ceremonial resolution has none.
+        let lifeAreas: [String]
+        /// When something last happened to the bill.
+        let updatedAt: String?
+        let introducedDate: String?
+        let latestAction: BillsManifestLatestAction?
+        let billStatus: String?
+        /// Only as true, when a veto of the bill stands.
+        let vetoed: Bool?
+        /// Only as true, on a ceremonial resolution.
+        let isCommemorative: Bool?
+        let passedHouseOn: String?
+        let passedSenateOn: String?
+        /// How far the bill got. Absent on a bill the server has not worked it out for yet.
+        let stage: String?
+        /// The day the bill reached its stage.
+        let stageOn: String?
+        /// The last day a chamber took the bill up or voted on it. Newest first in a list of a stage group means the
+        /// later of stageOn and lastFloorOn, with the ceremonial resolutions last.
+        let lastFloorOn: String?
+        /// The group of the bill's stage in the shared stage table, while its Congress sits or once it has ended. Sent
+        /// only with stage.
+        let group: String?
+    }
+
     /// How far bills got, for a screen that sorts them (STAGE-VIEW). A manifest row carries the detailed stage; every
     /// client reads the group, the order and the words from this one table, so they cannot disagree, and a stage can
     /// change its group without a new row. The table is contracts/tables/bill-stages.v1.json.
