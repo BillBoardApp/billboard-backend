@@ -197,7 +197,7 @@ export const resolveBillDifferQueueUrl = async (sqs: QueueSender, config: Reconc
   return response.QueueUrl;
 };
 
-const listRawKeys = async (s3: Sender, bucket: string, prefix: string): Promise<string[]> => {
+export const listRawKeys = async (s3: Sender, bucket: string, prefix: string): Promise<string[]> => {
   const keys: string[] = [];
   let continuationToken: string | undefined;
   do {

@@ -124,6 +124,16 @@ jest.mock("https", () => ({
   request: (...args: Parameters<typeof mockHttpsRequest>) => mockHttpsRequest(...args),
 }));
 
+// The checked-in table with a fixed as-of date, so an update of the table does not move what counts as a later vote, and
+// with a made-up senator (S9801) whose made-up successor has the same surname.
+jest.mock("../shared/senateMemberIds.generated", () => {
+  const actual = jest.requireActual("../shared/senateMemberIds.generated");
+  return {
+    SENATE_MEMBER_IDS_SOURCE: { ...actual.SENATE_MEMBER_IDS_SOURCE, asOf: "2026-12-22" },
+    SENATE_MEMBER_IDS: { ...actual.SENATE_MEMBER_IDS, S9801: "P000901" },
+  };
+});
+
 // Pass-through spy so tests can check the fan-out bound.
 jest.mock("../shared/concurrency", () => {
   const actual = jest.requireActual("../shared/concurrency");
@@ -246,6 +256,51 @@ const createSQSEvent = (guid: string, attempt?: number): SQSEvent => ({
     },
   ],
 });
+
+/** A row of the members list (CongressMembersManifest), as the handler's scan projects it. */
+const rosterSenator = (bioguideId: string, name: string, state: string, chamber = "Senate") => ({
+  bioguideId: { S: bioguideId },
+  name: { S: name },
+  chamber: { S: chamber },
+  state: { S: state },
+});
+
+interface SenateVoterFixture {
+  id: string;
+  first?: string;
+  last: string;
+  state: string;
+}
+
+/** The next response: a Senate roll call as the Senate publishes it, last changed on January 20, 2027. */
+const pushSenateRollCall = (voteDate: string | null, voters: SenateVoterFixture[]) => {
+  const members = voters.map(
+    ({ id, first, last, state }) => `
+      <member>
+        <member_full>${last} (D-${state})</member_full>
+        <last_name>${last}</last_name>
+        ${first ? `<first_name>${first}</first_name>` : ""}
+        <party>D</party>
+        <state>${state}</state>
+        <vote_cast>Yea</vote_cast>
+        <lis_member_id>${id}</lis_member_id>
+      </member>`,
+  );
+  httpResponses.push({
+    statusCode: 200,
+    body: `<roll_call_vote>
+      ${voteDate ? `<vote_date>${voteDate}</vote_date>` : ""}
+      <modify_date>January 20, 2027,  09:00 AM</modify_date>
+      <members>${members.join("")}</members>
+    </roll_call_vote>`,
+  });
+};
+
+/** The member IDs of the Senate vote the handler stored last, in the roll call's order. */
+const storedSenateIds = () =>
+  contentOf(storeMock.mock.calls[storeMock.mock.calls.length - 1][0] as RawBill).officialVotes!.senate!.members.map(
+    (member) => member.bioguideId,
+  );
 
 beforeEach(() => {
   jest.resetModules();
@@ -525,23 +580,6 @@ describe("enrichOfficialVotes handler", () => {
     const guid = "BILLS-119s25is";
     getByGuidMock.mockResolvedValue(baseSenateRawBill(guid));
 
-    mockDdbSend.mockResolvedValueOnce({
-      Items: [
-        {
-          bioguideId: { S: "A000382" },
-          name: { S: "Angela D. Alsobrooks" },
-          chamber: { S: "Senate" },
-          state: { S: "MD" },
-        },
-        {
-          bioguideId: { S: "B001288" },
-          name: { S: "John Barrasso" },
-          chamber: { S: "Senate" },
-          state: { S: "WY" },
-        },
-      ],
-    });
-
     httpResponses.push({
       statusCode: 200,
       body: `
@@ -586,20 +624,22 @@ describe("enrichOfficialVotes handler", () => {
       votePosition: "Yea",
     });
     expect(officialVotes.senate!.members[1]).toEqual({
-      bioguideId: "B001288",
+      bioguideId: "B001261",
       displayName: "Barrasso (R-WY)",
       party: "R",
       state: "WY",
       votePosition: "Nay",
     });
 
+    // The IDs decide, so the members list is not even read.
+    expect(mockDdbSend).not.toHaveBeenCalled();
     expect(mockSqsSend).toHaveBeenCalledTimes(1);
     expect(mockSqsSend.mock.calls[0][0].input.QueueUrl).toBe(
       "https://sqs.us-east-1.amazonaws.com/123456789012/bill-differ",
     );
   });
 
-  it("overrides a mismatched canonical-looking Senate member id using manifest name+state", async () => {
+  it("keeps a Bioguide ID the roll call gives, also when a senator of that name and state has another", async () => {
     const guid = "BILLS-119s26is";
     getByGuidMock.mockResolvedValue(baseSenateRawBill(guid));
 
@@ -640,71 +680,126 @@ describe("enrichOfficialVotes handler", () => {
     const officialVotes = contentOf(storedRawBill).officialVotes!;
     expect(officialVotes.senate!.members[0]).toEqual(
       expect.objectContaining({
-        bioguideId: "A000382",
+        bioguideId: "A000380",
         displayName: "Alsobrooks (D-MD)",
         state: "MD",
       }),
     );
   });
 
-  it("canonicalizes Senate lis ids for accented and suffixed member names", async () => {
-    const guid = "BILLS-119s2296";
-    getByGuidMock.mockResolvedValue(baseSenateRawBill(guid));
+  it("credits the senator whose member ID the roll call has, not a successor with the same surname and state", async () => {
+    getByGuidMock.mockResolvedValue(baseSenateRawBill("BILLS-119s2296"));
+    mockDdbSend.mockResolvedValue({ Items: [rosterSenator("Z000901", "Robin Sample", "SC")] });
+    pushSenateRollCall("2026-02-02T18:15:00Z", [
+      { id: "S9801", first: "Jordan", last: "Sample", state: "SC" },
+      { id: "S363", first: "Angus", last: "King", state: "ME" },
+    ]);
 
-    mockDdbSend.mockResolvedValueOnce({
-      Items: [
-        {
-          bioguideId: { S: "K000383" },
-          name: { S: "Angus S. King Jr." },
-          chamber: { S: "Senate" },
-          state: { S: "ME" },
-        },
-        {
-          bioguideId: { S: "L000570" },
-          name: { S: "Ben Ray Luján" },
-          chamber: { S: "Senate" },
-          state: { S: "NM" },
-        },
-      ],
-    });
+    const result = await handler(createSQSEvent("BILLS-119s2296"));
 
-    httpResponses.push({
-      statusCode: 200,
-      body: `
-        <roll_call_vote>
-          <vote_date>2026-02-02T18:15:00Z</vote_date>
-          <vote_result_text>Passed Senate</vote_result_text>
-          <members>
-            <member>
-              <lis_member_id>S363</lis_member_id>
-              <member_full>King (I-ME)</member_full>
-              <party>I</party>
-              <state>ME</state>
-              <vote_cast>Yea</vote_cast>
-            </member>
-            <member>
-              <lis_member_id>S409</lis_member_id>
-              <member_full>Lujan (D-NM)</member_full>
-              <party>D</party>
-              <state>NM</state>
-              <vote_cast>Yea</vote_cast>
-            </member>
-          </members>
-        </roll_call_vote>
-      `,
-    });
-
-    const result = await handler(createSQSEvent(guid));
     expect(result.batchItemFailures).toHaveLength(0);
+    expect(storedSenateIds()).toEqual(["P000901", "K000383"]);
+  });
 
-    const storedRawBill = storeMock.mock.calls[0][0] as RawBill;
-    const officialVotes = contentOf(storedRawBill).officialVotes!;
-    expect(officialVotes.senate!.members).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ bioguideId: "K000383", displayName: "King (I-ME)", state: "ME" }),
-        expect.objectContaining({ bioguideId: "L000570", displayName: "Lujan (D-NM)", state: "NM" }),
-      ]),
-    );
+  describe("a Senate member ID the checked-in table does not know", () => {
+    const guid = "BILLS-120s1is";
+    const AFTER_TABLE = "January 15, 2027,  02:30 PM";
+    const newcomer = { id: "S9901", first: "Robin", last: "Example", state: "MD" };
+    const unknownIdMetrics = () =>
+      (console.log as jest.Mock).mock.calls
+        .map(([line]) => String(line))
+        .filter((line) => line.includes("SenateMemberIdUnknown"))
+        .map((line) => (JSON.parse(line) as { SenateMemberIdUnknown: number }).SenateMemberIdUnknown);
+    const enrich = async (voteDate: string | null, voters: SenateVoterFixture[], roster: unknown[]) => {
+      getByGuidMock.mockResolvedValue(baseSenateRawBill(guid));
+      mockDdbSend.mockResolvedValue({ Items: roster });
+      pushSenateRollCall(voteDate, voters);
+      const result = await handler(createSQSEvent(guid));
+      expect(result.batchItemFailures).toHaveLength(0);
+      return storedSenateIds();
+    };
+
+    it("credits a senator sworn in since the table by name and state, and counts the ID", async () => {
+      const ids = await enrich(
+        AFTER_TABLE,
+        [newcomer, { id: "S428", first: "Angela", last: "Alsobrooks", state: "MD" }],
+        [rosterSenator("Z000901", "Robin Q. Example", "MD"), rosterSenator("A000382", "Angela D. Alsobrooks", "MD")],
+      );
+
+      expect(ids).toEqual(["Z000901", "A000382"]);
+      expect(unknownIdMetrics()).toEqual([1]);
+      expect(logLines(console.warn)).toContainEqual(
+        expect.objectContaining({
+          event: "senate_member_id_unknown",
+          unknownIds: ["S9901"],
+          matchedByName: 1,
+          keptRaw: 0,
+        }),
+      );
+    });
+
+    it.each([
+      ["an accent", "Ana María Ejemplo Luján", { first: "Ana Maria", last: "Ejemplo Lujan" }],
+      ["a suffix", "Angus S. Example Jr.", { first: "Angus", last: "Example" }],
+      ["initials and a hyphen", "J. D. Example-Smith", { first: "J.D.", last: "Example-Smith" }],
+    ])("matches a name with %s", async (_what, rosterName, name) => {
+      const ids = await enrich(AFTER_TABLE, [{ ...newcomer, ...name }], [rosterSenator("Z000901", rosterName, "MD")]);
+      expect(ids).toEqual(["Z000901"]);
+    });
+
+    const robin = rosterSenator("Z000901", "Robin Example", "MD");
+    it.each<[string, string | null, SenateVoterFixture, unknown[]]>([
+      ["a vote from before the table's date", "2026-12-22", newcomer, [robin]],
+      ["a roll call dated only by its last change, on an earlier action", null, newcomer, [robin]],
+      [
+        "a namesake the table lists under another ID",
+        AFTER_TABLE,
+        newcomer,
+        [rosterSenator("A000382", "Robin Example", "MD")],
+      ],
+      ["a namesake with another first name", AFTER_TABLE, { ...newcomer, first: "Jordan" }, [robin]],
+      ["a roll call without first names", AFTER_TABLE, { ...newcomer, first: undefined }, [robin]],
+      ["a surname that is only part of the senator's", AFTER_TABLE, { ...newcomer, last: "Exam" }, [robin]],
+      ["a namesake from another state", AFTER_TABLE, { ...newcomer, state: "VA" }, [robin]],
+      [
+        "a namesake in the House",
+        AFTER_TABLE,
+        newcomer,
+        [rosterSenator("Z000901", "Robin Example", "MD", "House of Representatives")],
+      ],
+      ["two namesakes", AFTER_TABLE, newcomer, [robin, rosterSenator("Z000902", "Robin T. Example", "MD")]],
+    ])("keeps the raw ID for %s", async (_what, voteDate, voter, roster) => {
+      expect(await enrich(voteDate, [voter], roster)).toEqual(["S9901"]);
+      expect(unknownIdMetrics()).toEqual([1]);
+    });
+
+    it("keeps the raw ID when neither the roll call nor its action has a date", async () => {
+      const bill = baseSenateRawBill(guid);
+      for (const action of contentOf(bill).actions.actions) delete action.actionDate;
+      delete contentOf(bill).officialVotes!.senate!.actionDate;
+      getByGuidMock.mockResolvedValue(bill);
+      mockDdbSend.mockResolvedValue({ Items: [robin] });
+      pushSenateRollCall(null, [newcomer]);
+      await handler(createSQSEvent(guid));
+      expect(storedSenateIds()).toEqual(["S9901"]);
+    });
+
+    it("keeps the raw ID, and every other vote, when the members list cannot be read", async () => {
+      getByGuidMock.mockResolvedValue(baseSenateRawBill(guid));
+      mockDdbSend.mockRejectedValue(new Error("scan failed"));
+      pushSenateRollCall(AFTER_TABLE, [newcomer, { id: "S428", first: "Angela", last: "Alsobrooks", state: "MD" }]);
+
+      const result = await handler(createSQSEvent(guid));
+
+      expect(result.batchItemFailures).toHaveLength(0);
+      expect(storedSenateIds()).toEqual(["S9901", "A000382"]);
+    });
+
+    it("counts nothing when the table knows every ID", async () => {
+      await enrich(AFTER_TABLE, [{ id: "S428", first: "Angela", last: "Alsobrooks", state: "MD" }], []);
+      expect(unknownIdMetrics()).toEqual([]);
+      expect(mockDdbSend).not.toHaveBeenCalled();
+    });
   });
 });
 
@@ -1147,26 +1242,12 @@ describe("enrichOfficialVotes unprocessable messages (C1.8)", () => {
 describe("Senate member lookup refresh (REL-46)", () => {
   const TTL_MS = 60 * 60 * 1000;
   const guid = "BILLS-119s25is";
-  const senateXml = `
-    <roll_call_vote>
-      <vote_date>2026-02-02T18:15:00Z</vote_date>
-      <vote_result_text>Passed Senate</vote_result_text>
-      <members>
-        <member>
-          <member_id>S428</member_id>
-          <member_full>Alsobrooks (D-MD)</member_full>
-          <party>D</party>
-          <state>MD</state>
-          <vote_cast>Yea</vote_cast>
-        </member>
-      </members>
-    </roll_call_vote>
-  `;
   const manifestScans = () =>
     mockDdbSend.mock.calls.filter(([cmd]) => cmd?.input?.TableName === "CongressMembersManifest").length;
   const runOnce = async () => {
     getByGuidMock.mockResolvedValue(baseSenateRawBill(guid));
-    httpResponses.push({ statusCode: 200, body: senateXml });
+    // Only an ID the checked-in table does not know needs the members list.
+    pushSenateRollCall("January 15, 2027,  02:30 PM", [{ id: "S9901", first: "Robin", last: "Example", state: "MD" }]);
     return handler(createSQSEvent(guid));
   };
   let nowMs = 0;

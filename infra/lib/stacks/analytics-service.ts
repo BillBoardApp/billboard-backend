@@ -149,6 +149,8 @@ export class AnalyticsServiceStack extends cdk.Stack {
       })
     );
     billStoreBucket.grantRead(congressMemberStatsFn);
+    // Not read since Senate votes are credited by member ID (services/src/shared/senateMemberIds.ts). The grant, and the
+    // table's name above, stay so that the function's version before that still works after a rollback.
     storeTable(this, 'congressMembersManifest').grantReadData(congressMemberStatsFn);
     storeTable(this, 'congressMemberStats').grantReadWriteData(congressMemberStatsFn);
     storeTable(this, 'congressMemberVoteProfiles').grantReadWriteData(congressMemberStatsFn);
