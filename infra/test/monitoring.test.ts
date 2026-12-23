@@ -94,6 +94,8 @@ const STANDALONE_ALARM_NAMES = [
   "Billboard-Ingestion-BillPollerLateRows",
   // REL-58: routine.
   "Billboard-Ingestion-FetchRawBillFailing",
+  // The House's weekly lists: routine.
+  "Billboard-Freshness-HouseWeeklyList",
   "Billboard-Bedrock-InvocationThrottles",
   "Billboard-Analytics-BillStatsAggregatorIteratorAge",
   "Billboard-Analytics-BillStatsAggregatorDuration",
@@ -213,9 +215,10 @@ describe("MonitoringStack", () => {
     // Ingestion-BillPollerPageDrift, Ingestion-BillPollerFallback and Ingestion-BillPollerLateRows. REL-58 adds 1:
     // Ingestion-FetchRawBillFailing. UX-28 adds 2: WeeklyDigest-BriefPushFailed and WeeklyBriefPush's Errors. UX-39d
     // adds 1: FetchCongressMemberRecord's Errors. UX-35 adds 1: FetchRecentActions' Errors. UX-40 L7 adds 1:
-    // Accounts-VoteExportFailed. The public bill files add 1: PublishPublicBills' Errors.
-    test("MonitoringStack has 150 metric alarms and 3 composites", () => {
-      expect(Object.keys(metricAlarms())).toHaveLength(150);
+    // Accounts-VoteExportFailed. The public bill files add 1: PublishPublicBills' Errors. The House's weekly lists add 2:
+    // Freshness-HouseWeeklyList and HouseWeeklyListPoller's Errors.
+    test("MonitoringStack has 152 metric alarms and 3 composites", () => {
+      expect(Object.keys(metricAlarms())).toHaveLength(152);
       expect(Object.values(compositeAlarms()).map((resource) => resource.Properties.AlarmName).sort()).toEqual([
         "Billboard-Ingest-Unhealthy",
         "Billboard-Page-AppBroken",
@@ -332,7 +335,7 @@ describe("MonitoringStack", () => {
         MONITORED_DLQ_NAMES,
       ].forEach((list) => expect(new Set(list).size).toBe(list.length));
 
-      expect(MONITORED_LAMBDA_NAMES).toHaveLength(52);
+      expect(MONITORED_LAMBDA_NAMES).toHaveLength(53);
       expect(MONITORED_LAMBDA_NAMES).toEqual(expect.arrayContaining([
         "ExportCognitoUsers",
         "PublishBillsManifest",
@@ -1029,6 +1032,31 @@ describe("MonitoringStack", () => {
         AlarmActions: [alarmTopicRef],
         AlarmDescription: Match.stringLikeRegexp(description),
       });
+    });
+
+    test("alarms when the House's weekly lists had no good run for 6 hours, or no run at all", () => {
+      templates.monitoringTemplate.hasResourceProperties("AWS::CloudWatch::Alarm", {
+        AlarmName: "Billboard-Freshness-HouseWeeklyList",
+        MetricName: "HouseWeeklyListAgeMinutes",
+        Namespace: "BillBoard/BillIngestion",
+        Dimensions: Match.absent(),
+        Statistic: "Maximum",
+        Period: 6 * 3600,
+        Threshold: 360,
+        ComparisonOperator: "GreaterThanOrEqualToThreshold",
+        EvaluationPeriods: 1,
+        DatapointsToAlarm: 1,
+        TreatMissingData: "breaching",
+        AlarmActions: [alarmTopicRef],
+      });
+      const handler = fs.readFileSync(
+        path.join(__dirname, "../../services/src/handlers/houseWeeklyListPoller/index.ts"),
+        "utf8",
+      );
+      expect(handler).toContain('METRIC_NAMESPACE = "BillBoard/BillIngestion"');
+      expect(handler).toContain('"HouseWeeklyListAgeMinutes"');
+      // It names a log line; the handler has to write it.
+      expect(handler).toContain("A file of the House could not be used");
     });
 
     test("has no alarm on CongressApiUnavailable itself: the lag is the user-impact signal", () => {
@@ -2607,12 +2635,14 @@ describe("MonitoringStack", () => {
     // UX-35: FetchRecentActions' Errors alarm here and its alias's error alarm make it 151 and 205 (54 in the service
     // stacks). UX-40 L7: Billboard-Accounts-VoteExportFailed makes it 152 and 206. The public bill files:
     // PublishPublicBills' Errors alarm here makes it 153, and PublicBillsStack's three (the alias error alarm,
-    // Billboard-PublicBills-LastCheckedStale and Billboard-PublicBills-DataSent) 57 in the service stacks: 210.
-    test("the app has 210 alarms: 153 in MonitoringStack and 57 in the service stacks", () => {
+    // Billboard-PublicBills-LastCheckedStale and Billboard-PublicBills-DataSent) 57 in the service stacks: 210. The
+    // House's weekly lists: Billboard-Freshness-HouseWeeklyList and HouseWeeklyListPoller's Errors alarm make it 155,
+    // and its alias error alarm 58: 213.
+    test("the app has 213 alarms: 155 in MonitoringStack and 58 in the service stacks", () => {
       const alarms = resources.filter((resource) =>
         resource.Type === "AWS::CloudWatch::Alarm" || resource.Type === "AWS::CloudWatch::CompositeAlarm");
-      expect(alarms).toHaveLength(210);
-      expect(Object.keys({ ...metricAlarms(), ...compositeAlarms() })).toHaveLength(153);
+      expect(alarms).toHaveLength(213);
+      expect(Object.keys({ ...metricAlarms(), ...compositeAlarms() })).toHaveLength(155);
     });
 
     // infra/README.md gives the totals twice (the stack table and the alarm list); a PR that adds an alarm must move

@@ -20,6 +20,7 @@ import {
   PUBLIC_BILLS_RATE_LIMIT_PER_5_MINUTES,
   PUBLIC_BILLS_USAGE_PLAN_THROTTLE,
 } from '../config/abuse-limits';
+import { BILL_STORE_BUCKET_NAME, HOUSE_WEEKLY_LIST_KEY } from '../config/congress-store-constants';
 import {
   PUBLIC_BILLS_BROWSE_ENABLED,
   PUBLIC_BILLS_INDEX_PATH,
@@ -36,6 +37,7 @@ import {
 } from '../config/public-bills-constants';
 import { alarmTopicFromName } from './helpers/alarm-topic';
 import { addProdAliasWithDeployment } from './helpers/codedeploy-utils';
+import { storeBucket } from './helpers/data-store-refs';
 import { createReleasedNodeLambda } from './helpers/lambda-utils';
 import { grantScheduledJobFailuresSend, scheduledJobFailuresQueue } from './helpers/scheduled-job-failures';
 import { SHARE_PUBLIC_API_QUERY_STRINGS } from './share-site';
@@ -83,7 +85,7 @@ const rateLimitRule = (
  * The public bill files: the bill list for people without an account, which the app's Browse and the website's Where
  * bills stand page read. PublishPublicBills copies the named public fields of the finished private list into a bucket of
  * its own every 30 minutes, and CloudFront serves that bucket, and single bills from the public API route, at an address
- * of its own.
+ * of its own. Their index also has the House's weekly lists, for the signed-in app too.
  *
  * - Its own bucket, because each website deploy deletes what it does not know from the website's.
  * - Its own address, because the website's keeps access logs with IP addresses and this one keeps no record of who read
@@ -92,8 +94,8 @@ const rateLimitRule = (
  * - Its own API key and speed limit, made here, so UserAPIServiceStack, which is close to CloudFormation's limit of 500
  *   resources, gets none.
  *
- * To stop everything in an emergency, disable the distribution: Browse and the page's list stop, and nothing signed in
- * depends on it. To stop only Browse, set PUBLIC_BILLS_BROWSE_ENABLED to 'false'.
+ * To stop everything in an emergency, disable the distribution: Browse, the page's list and the lines from the House's
+ * weekly lists stop, and nothing else signed in depends on it. To stop only Browse, set PUBLIC_BILLS_BROWSE_ENABLED to 'false'.
  */
 export class PublicBillsStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props: PublicBillsStackProps) {
@@ -122,13 +124,20 @@ export class PublicBillsStack extends cdk.Stack {
         MANIFEST_LAST_RUN_KEY: PUBLIC_BILLS_LAST_RUN_KEY,
         PUBLIC_BILLS_BUCKET: filesBucket.bucketName,
         BROWSE_ENABLED: PUBLIC_BILLS_BROWSE_ENABLED,
+        BILL_STORE_BUCKET: BILL_STORE_BUCKET_NAME,
+        HOUSE_WEEKLY_LIST_KEY,
       },
     });
+    const billStoreBucket = storeBucket(this, 'billStore');
     publisher.addToRolePolicy(
       new iam.PolicyStatement({
         actions: ['s3:GetObject'],
-        resources: [PUBLIC_BILLS_SOURCE_KEY, PUBLIC_BILLS_LAST_RUN_KEY].map((key) =>
-          props.billsManifestSnapshotBucket.arnForObjects(key)),
+        resources: [
+          ...[PUBLIC_BILLS_SOURCE_KEY, PUBLIC_BILLS_LAST_RUN_KEY].map((key) =>
+            props.billsManifestSnapshotBucket.arnForObjects(key)),
+          // HouseWeeklyListPoller's file, and nothing else of the bill store.
+          billStoreBucket.arnForObjects(HOUSE_WEEKLY_LIST_KEY),
+        ],
       }),
     );
     publisher.addToRolePolicy(
@@ -142,7 +151,7 @@ export class PublicBillsStack extends cdk.Stack {
     publisher.addToRolePolicy(
       new iam.PolicyStatement({
         actions: ['s3:ListBucket'],
-        resources: [props.billsManifestSnapshotBucket.bucketArn, filesBucket.bucketArn],
+        resources: [props.billsManifestSnapshotBucket.bucketArn, billStoreBucket.bucketArn, filesBucket.bucketArn],
       }),
     );
 
@@ -289,7 +298,7 @@ export class PublicBillsStack extends cdk.Stack {
     const alarms = [
       new cloudwatch.Alarm(this, 'PublicBillsLastCheckedStaleAlarm', {
         alarmName: 'Billboard-PublicBills-LastCheckedStale',
-        alarmDescription: `The public bill files say the bill list was last checked more than ${lastCheckedHours} hours ago (LastCheckedAgeMinutes), or PublishPublicBills has not finished a run for ${lastCheckedHours} hours. Browse and the website's Where bills stand page then show an old list, with its time. If Billboard-Freshness-BillsManifestSnapshot is in ALARM too, PublishBillsManifest has stopped. If not, check /aws/lambda/PublishPublicBills, the PublishPublicBillsSchedule (every 30 minutes) and ScheduledJobFailures. The signed-in app does not read these files.`,
+        alarmDescription: `The public bill files say the bill list was last checked more than ${lastCheckedHours} hours ago (LastCheckedAgeMinutes), or PublishPublicBills has not finished a run for ${lastCheckedHours} hours. Browse and the website's Where bills stand page then show an old list, with its time. If Billboard-Freshness-BillsManifestSnapshot is in ALARM too, PublishBillsManifest has stopped. If not, check /aws/lambda/PublishPublicBills, the PublishPublicBillsSchedule (every 30 minutes) and ScheduledJobFailures. The signed-in app reads only the House's weekly lists there, which say themselves until when they may be shown.`,
         metric: new cloudwatch.Metric({
           namespace: PUBLIC_BILLS_METRIC_NAMESPACE,
           metricName: 'LastCheckedAgeMinutes',
@@ -303,7 +312,7 @@ export class PublicBillsStack extends cdk.Stack {
       }),
       new cloudwatch.Alarm(this, 'PublicBillsDataSentAlarm', {
         alarmName: 'Billboard-PublicBills-DataSent',
-        alarmDescription: `The public bills address sent ${PUBLIC_BILLS_DAILY_BYTES_ALARM_THRESHOLD / 1e9} GB or more in the last 24 hours. The first 1 TB a month is free (about 33 GB a day), then it costs money. One address downloading the largest file at the firewall's limit all day takes about 25 GB. No log says who it is, on purpose: look at the BlockedRequests metric of PublicBillFilesRateLimitRule, lower PUBLIC_BILL_FILES_RATE_LIMIT_PER_5_MINUTES (infra/lib/config/abuse-limits.ts), or in an emergency disable the distribution, which stops Browse and the website's list and nothing else.`,
+        alarmDescription: `The public bills address sent ${PUBLIC_BILLS_DAILY_BYTES_ALARM_THRESHOLD / 1e9} GB or more in the last 24 hours. The first 1 TB a month is free (about 33 GB a day), then it costs money. One address downloading the largest file at the firewall's limit all day takes about 25 GB. No log says who it is, on purpose: look at the BlockedRequests metric of PublicBillFilesRateLimitRule, lower PUBLIC_BILL_FILES_RATE_LIMIT_PER_5_MINUTES (infra/lib/config/abuse-limits.ts), or in an emergency disable the distribution, which stops Browse, the website's list and the lines from the House's weekly lists, and nothing else.`,
         metric: new cloudwatch.Metric({
           namespace: 'AWS/CloudFront',
           metricName: 'BytesDownloaded',

@@ -18,6 +18,7 @@ import {
   FETCH_RAW_BILL_RETRY_LADDER_SECONDS,
   FETCH_RAW_BILL_RETRY_OTHER_SECONDS,
   FETCH_RETRY_BACKOFF,
+  HOUSE_WEEKLY_LIST_AGE_ALARM_HOURS,
   INGEST_DLQ_RETENTION_DAYS,
   UPDATED_BILLS_QUEUE_MAX_RECEIVE_COUNT,
   UPDATED_BILLS_QUEUE_TIMEOUT_SECONDS,
@@ -200,6 +201,7 @@ export const MONITORED_LAMBDA_NAMES: readonly string[] = [
   'SignUpFilterCheck',
   'BillPriorityResolver',
   'BillsApiPoller',
+  'HouseWeeklyListPoller',
   'FetchRawBill',
   'EnrichOfficialVotes',
   'FetchCongressMembersList',
@@ -1326,6 +1328,20 @@ export class MonitoringStack extends cdk.Stack {
       evaluationPeriods: 1,
       datapointsToAlarm: 1,
       treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+    }));
+
+    // The House's weekly lists come from two public sites that promise nothing about their files. HouseWeeklyListPoller
+    // counts the time since every file last answered as it should; no datapoint means that it stopped. Nobody is shown
+    // an old list meanwhile (each has a time it may be shown until), so routine, not a member of Billboard-Ingest-Unhealthy.
+    notify('ingestion', new cloudwatch.Alarm(this, 'HouseWeeklyListFreshnessAlarm', {
+      alarmName: 'Billboard-Freshness-HouseWeeklyList',
+      alarmDescription: `HouseWeeklyListPoller has had no good run for ${HOUSE_WEEKLY_LIST_AGE_ALARM_HOURS} hours (HouseWeeklyListAgeMinutes), or has not finished one in that time. The House's weekly list (docs.house.gov) or the Clerk's record of its votes (clerk.house.gov) does not answer, is gone after it was there or cannot be read, the list has no entries or more than a quarter that we do not understand, or a day the House met has no record. A week without a list is not this. The app and the website stop saying that the House may vote on a bill 24 hours after the last good read, by themselves. Look for "A file of the House could not be used" in /aws/lambda/HouseWeeklyListPoller (the address and the reason), and open the address: if the format changed, services/src/shared/houseWeeklyList.ts needs the change. A list the House took down clears this by itself after 24 hours.`,
+      metric: this.ingestionMetric('HouseWeeklyListAgeMinutes', 'Maximum', undefined, cdk.Duration.hours(HOUSE_WEEKLY_LIST_AGE_ALARM_HOURS)),
+      threshold: HOUSE_WEEKLY_LIST_AGE_ALARM_HOURS * 60,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+      evaluationPeriods: 1,
+      datapointsToAlarm: 1,
+      treatMissingData: cloudwatch.TreatMissingData.BREACHING,
     }));
 
     // REL-58: FetchRawBill's retry ladder holds a bill about 6 hours of congress.gov failures before UpdatedBillsDLQ.

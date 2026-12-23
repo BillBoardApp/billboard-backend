@@ -181,7 +181,7 @@ describe("CongressStoreStack", () => {
     const billNoncurrentPrefixes = lifecycleRules(templates.congressStoreTemplate, BILL_STORE_BUCKET_NAME)
       .map((rule) => rule.Prefix)
       .sort();
-    expect(billNoncurrentPrefixes).toEqual(["processed-bills/", "raw-bills/"]);
+    expect(billNoncurrentPrefixes).toEqual(["house-weekly-list.json", "processed-bills/", "raw-bills/"]);
   });
 
   test("versions the congress-member bucket and expires noncurrent versions after 7 days", () => {

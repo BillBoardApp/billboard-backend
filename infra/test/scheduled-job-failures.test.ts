@@ -138,11 +138,12 @@ describe('every schedule has a dead-letter queue (C1.1)', () => {
   const schedules = resourcesOfType('AWS::Scheduler::Schedule');
 
   // CB-07 added SignUpFilterCheckSchedule (always ENABLED; its switch decides whether a run does anything).
-  test('the app has exactly 7 EventBridge rules and 5 Scheduler schedules', () => {
+  test('the app has exactly 8 EventBridge rules and 5 Scheduler schedules', () => {
     expect(rules.map(({ stack, logicalId }) => `${stack}/${logicalId.replace(/[0-9A-F]{8}$/, '')}`).sort()).toEqual([
       'CongressIntegrationServiceStack/BillsApiPollerSchedule',
       'CongressIntegrationServiceStack/CongressMembersChangeoverSchedule',
       'CongressIntegrationServiceStack/CongressMembersSchedule',
+      'CongressIntegrationServiceStack/HouseWeeklyListPollerSchedule',
       'NotificationServiceStack/NotificationDispatcherSchedule',
       'UserAPIServiceStack/CleanupOrphanedUsersSchedule',
       'UserAPIServiceStack/ExportCognitoUsersSchedule',
@@ -180,6 +181,7 @@ describe('every schedule has a dead-letter queue (C1.1)', () => {
       rules.find(({ logicalId }) => logicalId.startsWith(prefix))?.resource.Properties.ScheduleExpression;
     expect(expressionOf('BillsApiPollerSchedule')).toBe('rate(5 minutes)');
     expect(expressionOf('CongressMembersSchedule')).toBe('rate(7 days)');
+    expect(expressionOf('HouseWeeklyListPollerSchedule')).toBe('rate(1 hour)');
     // REL-46: daily at 22:00 UTC (17:00 EST) from 2027-01-02 to 2027-01-17; the year field ends it.
     expect(expressionOf('CongressMembersChangeoverSchedule')).toBe('cron(0 22 2-17 1 ? 2027)');
     expect(expressionOf('NotificationDispatcherSchedule')).toBe('rate(5 minutes)');
@@ -276,7 +278,7 @@ describe('failure destinations on the prod alias (C1.1)', () => {
         destination: undefined,
       }),
     );
-    ['BillsApiPoller', 'NotificationDispatcher', 'BillPriorityResolver'].forEach((functionName) =>
+    ['BillsApiPoller', 'HouseWeeklyListPoller', 'NotificationDispatcher', 'BillPriorityResolver'].forEach((functionName) =>
       expect({ functionName, config: configOf(functionName) }).toEqual({ functionName, config: undefined }),
     );
     expect(invokeConfigs.map((config) => config.functionName).sort()).toEqual([
