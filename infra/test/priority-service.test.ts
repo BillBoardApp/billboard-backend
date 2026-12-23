@@ -3,7 +3,11 @@ import { Match, Template } from "aws-cdk-lib/assertions";
 import { SharedInfraStack } from "../lib/stacks/shared-infra";
 import { PriorityServiceStack } from "../lib/stacks/priority-service";
 import { BILL_PRIORITY_MODEL } from "../lib/config/bedrock-models";
-import { BILL_PRIORITY_NEWS_FEED_QUERIES, BILL_PRIORITY_NEWS_FEED_URLS } from "../lib/config/priority-service-constants";
+import {
+  BILL_PRIORITY_GDELT_QUERY,
+  BILL_PRIORITY_NEWS_FEED_QUERIES,
+  BILL_PRIORITY_NEWS_FEED_URLS,
+} from "../lib/config/priority-service-constants";
 import { isDataWrite, roleStatementsOf, storeActions } from "./helpers/cdk-test-helpers";
 import { BILL_STORE_BUCKET_NAME, DEPLOYMENT_ACCOUNT_ID } from "../lib/config/deployment-identity";
 
@@ -248,6 +252,19 @@ describe("PriorityServiceStack", () => {
       const configured = resolver.Properties.Environment.Variables.NEWS_FEED_URLS as string;
       expect(configured.split(",")).toEqual([...BILL_PRIORITY_NEWS_FEED_URLS]);
       TOPIC_WORDS.forEach((word) => expect(decodeURIComponent(configured).toLowerCase()).not.toContain(word));
+    });
+
+    // CON-15 (project decision of 2026-12-22): GDELT is read beside the feed only to compare, and ships off.
+    test("the GDELT comparison ships off, with the feed's own search in GDELT's operators", () => {
+      const [resolver] = Object.values(priorityTemplate().findResources("AWS::Lambda::Function", {
+        Properties: { FunctionName: "BillPriorityResolver" },
+      }));
+      expect(resolver.Properties.Environment.Variables).toMatchObject({
+        GDELT_COMPARISON: "off",
+        GDELT_QUERY: BILL_PRIORITY_GDELT_QUERY,
+      });
+      const inFeedTerms = BILL_PRIORITY_GDELT_QUERY.replace(/domainis:/g, "site:");
+      expect(inFeedTerms.toLowerCase()).toBe(BILL_PRIORITY_NEWS_FEED_QUERIES[0].toLowerCase());
     });
   });
 });

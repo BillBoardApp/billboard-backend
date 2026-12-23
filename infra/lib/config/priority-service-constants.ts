@@ -61,3 +61,11 @@ export const BILL_PRIORITY_NEWS_FEED_QUERIES: readonly string[] = [
 ];
 
 export const BILL_PRIORITY_NEWS_FEED_URLS: readonly string[] = BILL_PRIORITY_NEWS_FEED_QUERIES.map(buildGoogleNewsSearchFeed);
+
+// CON-15 (project decision of 2026-12-22): while this is "on", each run also reads the GDELT Project's public search and
+// logs which bills it and the feed above each find (gdelt_comparison; counts and bill guids only). The picks stay on
+// the feed. It ships off: check the query by hand first (services/README.md, "GDELT comparison"), then turn it on here.
+export const BILL_PRIORITY_GDELT_COMPARISON: 'on' | 'off' = 'off';
+// The feed's search in GDELT's operators: the same three outlets, by exact domain, and the same words.
+export const BILL_PRIORITY_GDELT_QUERY =
+  '(domainis:apnews.com OR domainis:reuters.com OR domainis:npr.org) (congress OR house OR senate) bill';

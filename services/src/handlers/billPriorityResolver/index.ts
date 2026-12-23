@@ -21,6 +21,7 @@ import { logger, type LambdaContextLike } from "../../shared/logger";
 import { emitEmbeddedMetric, emitEmbeddedMetrics } from "../../shared/metrics";
 import { activityOf, calendarDay, daysSince, utcDayOf, type Activity } from "./activity";
 import { capTitle, titlesFromRawBill, type BillTitles } from "./billTitles";
+import { compareFinds, fetchGdeltArticles, type GdeltAnswer, type GdeltArticle, type HeadlineFinds } from "./gdelt";
 import {
   candidateExclusion,
   candidateTypeOf,
@@ -61,6 +62,9 @@ const NEWS_FEED_URLS = (process.env.NEWS_FEED_URLS ?? "")
   .split(",")
   .map((value) => value.trim())
   .filter(Boolean);
+// CON-15 (project decision of 2026-12-22): "on" also reads the GDELT Project's search and logs which bills it and today's
+// feed each find (gdelt_comparison). The run itself never uses it. Anything but "on", or no query, is off.
+const GDELT_QUERY = process.env.GDELT_COMPARISON?.trim() === "on" ? (process.env.GDELT_QUERY?.trim() ?? "") : "";
 const BILL_LOOKBACK_DAYS = Number(process.env.BILL_LOOKBACK_DAYS ?? "7");
 // REL-51, the activity rule (activity.ts): inside the window a bill is a candidate when Congress acted on it in the last
 // PRIORITY_ACTIVE_DAYS, when it passed or became law with its latest action in the last PRIORITY_ENACTED_DAYS, or when a
@@ -497,26 +501,30 @@ const loadHeadlines = async (): Promise<ParsedHeadline[]> => {
 
   const results = await Promise.allSettled(NEWS_FEED_URLS.map(async (url) => parseFeedItems(await fetchFeedText(url))));
 
+  return newestHeadlines(
+    results.flatMap((result) => {
+      if (result.status === "fulfilled") return result.value;
+      console.warn("Failed to load priority news feed", result.reason);
+      return [];
+    }),
+  );
+};
+
+/** The headlines a run uses: each once, of the last HEADLINE_MAX_AGE_HOURS, the newest MAX_HEADLINES of them. */
+const newestHeadlines = (headlines: ParsedHeadline[]): ParsedHeadline[] => {
   const deduped = new Map<string, ParsedHeadline>();
   const maxAgeMs = HEADLINE_MAX_AGE_HOURS * 60 * 60 * 1000;
   const now = Date.now();
 
-  for (const result of results) {
-    if (result.status !== "fulfilled") {
-      console.warn("Failed to load priority news feed", result.reason);
+  for (const headline of headlines) {
+    const publishedAt = parseIsoDate(headline.publishedAt);
+    if (publishedAt && now - publishedAt.getTime() > maxAgeMs) {
       continue;
     }
 
-    for (const headline of result.value) {
-      const publishedAt = parseIsoDate(headline.publishedAt);
-      if (publishedAt && now - publishedAt.getTime() > maxAgeMs) {
-        continue;
-      }
-
-      const key = headlineKey(headline);
-      if (!deduped.has(key)) {
-        deduped.set(key, headline);
-      }
+    const key = headlineKey(headline);
+    if (!deduped.has(key)) {
+      deduped.set(key, headline);
     }
   }
 
@@ -731,11 +739,12 @@ const titleReadTier = (candidate: CandidateBill): number => {
  * then the latest action. At most MAX_TITLE_LOOKUPS of them, TITLE_LOOKUP_CONCURRENCY at a time (a large one alone),
  * starting none after TITLE_LOOKUP_BUDGET_MS. So every bill the activity rule keeps is read before any it would leave
  * out, however many re-dated rows a backfill or the poller's catch-up puts in the window. A bill whose raw bill cannot
- * be read keeps Billboard's headline only: a lookup never fails the run.
+ * be read keeps Billboard's headline only: a lookup never fails the run. Titles in `alreadyRead` are not read again.
  */
 const lookUpTitles = async (
   pool: PoolBill[],
   context: MatchContext,
+  alreadyRead: ReadonlyMap<string, BillTitles> = new Map(),
 ): Promise<{ titlesByGuid: Map<string, BillTitles>; stats: TitleLookupStats }> => {
   const titlesByGuid = new Map<string, BillTitles>();
   const stats: TitleLookupStats = { found: 0, missing: 0, failed: 0, skipped: 0, tooLarge: 0 };
@@ -753,6 +762,12 @@ const lookUpTitles = async (
   const largeBodies = oneAtATime();
 
   await mapWithConcurrency(toRead, Math.max(1, TITLE_LOOKUP_CONCURRENCY), async (candidate) => {
+    const known = alreadyRead.get(candidate.guid);
+    if (known) {
+      titlesByGuid.set(candidate.guid, known);
+      stats.found += 1;
+      return;
+    }
     if (Date.now() >= deadline) {
       stats.skipped += 1;
       return;
@@ -795,6 +810,32 @@ const withTitlesOf = (candidate: PoolBill, titlesByGuid: Map<string, BillTitles>
         ...(titles.officialTitle ? { officialTitle: titles.officialTitle } : {}),
       }
     : candidate;
+};
+
+/** The pool with the titles some headlines had read first, and what to match those headlines with. */
+type TitledPool = {
+  titledPool: PoolBill[];
+  matching: MatchContext;
+  titlesByGuid: ReadonlyMap<string, BillTitles>;
+  titleLookups: TitleLookupStats;
+};
+
+/** Reads the pool's titles for the headlines of `context` (lookUpTitles). Titles in `alreadyRead` are not read again. */
+const withTitlesFor = async (
+  pool: PoolBill[],
+  context: Omit<MatchContext, "newestShortTitleCongress">,
+  alreadyRead?: ReadonlyMap<string, BillTitles>,
+): Promise<TitledPool> => {
+  const { titlesByGuid, stats } = await lookUpTitles(
+    pool,
+    { ...context, newestShortTitleCongress: new Map() },
+    alreadyRead,
+  );
+  const titledPool = pool.map((candidate) => withTitlesOf(candidate, titlesByGuid));
+  // REL-46: the newest Congress of each short title, from every bill whose titles were read, so a 119th bill whose short
+  // title the 120th reuses takes no headline (and no guaranteed place) from the 120th's.
+  const matching = { ...context, newestShortTitleCongress: newestCongressByShortTitle(titledPool) };
+  return { titledPool, matching, titlesByGuid, titleLookups: stats };
 };
 
 /**
@@ -1136,6 +1177,129 @@ const materializeInactiveRecord = (record: BillPriorityRecord, now: Date): BillP
   ttl: Math.floor(now.getTime() / 1000) + 30 * 24 * 60 * 60,
 });
 
+// ─── GDELT comparison (CON-15) ────────────────────────────────────────────────
+
+/**
+ * The comparison starts nothing, and waits for nothing, with less than this left in the invocation: a run that times out
+ * is started again, with a second call to the model.
+ */
+const GDELT_MIN_REMAINING_MS = 20_000;
+
+/** GDELT's articles as the run's headlines. One title is one headline, whichever outlets carry it. */
+const headlinesFromGdelt = (articles: GdeltArticle[]): ParsedHeadline[] =>
+  newestHeadlines(
+    articles.map(({ title: fullTitle, seenAt }) => {
+      const title = capTitle(fullTitle, HEADLINE_TITLE_MAX_CHARS);
+      return {
+        title,
+        source: "GDELT",
+        publishedAt: seenAt,
+        normalizedTitle: normalizeText(title),
+        sourceKey: "gdelt",
+      };
+    }),
+  );
+
+/** The bills the headlines of `context` find in the pool, by the run's own rules for a candidate and for a match. */
+const findsOf = (pool: PoolBill[], context: MatchContext, companions: CompanionIndex): HeadlineFinds => {
+  const named = new Set<string>();
+  const overlapping = new Set<string>();
+  for (const candidate of excludeCandidates(pool, context).eligible) {
+    const { explicitHeadlineMatches = 0, headlineOverlapCount = 0 } = scoreCandidate(candidate, context);
+    const key = companionGroupKey(candidate.guid, companions);
+    if (explicitHeadlineMatches > 0) named.add(key);
+    else if (headlineOverlapCount > 0) overlapping.add(key);
+  }
+  for (const key of named) overlapping.delete(key);
+  return { named, overlapping };
+};
+
+/** What the comparison takes of a run that had headlines. */
+type ComparedRun = {
+  pool: PoolBill[];
+  /** The pool as today's feed's headlines were matched against it. */
+  feed: TitledPool;
+  companions: CompanionIndex;
+  pickedGuids: string[];
+};
+
+/**
+ * What the gdelt_comparison line says: which bills today's feed and GDELT each find, or why there is nothing to compare.
+ * `run` is null for a run without headlines, which reads no titles.
+ *
+ * Each source is matched as if it were the run's feed. The headlines decide whose titles are read when the window holds
+ * more bills than MAX_TITLE_LOOKUPS, so GDELT's side then has the titles its own headlines put first: matched against
+ * the feed's choice, it would miss bills that it names.
+ */
+const compareWithGdelt = async (
+  answered: Promise<GdeltAnswer>,
+  run: ComparedRun | null,
+): Promise<{ compared: boolean } & Record<string, unknown>> => {
+  const answer = await answered;
+  if (!answer.ok) return { compared: false, reason: answer.reason };
+  const headlines = headlinesFromGdelt(answer.articles);
+  const read = { gdeltArticles: answer.articles.length, gdeltHeadlines: headlines.length };
+  if (!run) return { compared: false, reason: "no_feed_headlines", ...read };
+  // Two days without one story about Congress is a search that did not work, not one that today's feed beat.
+  if (headlines.length === 0) return { compared: false, reason: "no_gdelt_headlines", ...read };
+
+  const { pool, feed, companions, pickedGuids } = run;
+  const gdelt =
+    feed.titleLookups.skipped === 0
+      ? { ...feed, matching: { ...feed.matching, headlines } }
+      : await withTitlesFor(pool, { ...feed.matching, headlines }, feed.titlesByGuid);
+  return {
+    compared: true,
+    feedHeadlines: feed.matching.headlines.length,
+    ...read,
+    feedTitlesSkipped: feed.titleLookups.skipped,
+    gdeltTitlesSkipped: gdelt.titleLookups.skipped,
+    ...compareFinds(
+      findsOf(feed.titledPool, feed.matching, companions),
+      findsOf(gdelt.titledPool, gdelt.matching, companions),
+      pickedGuids.map((guid) => companionGroupKey(guid, companions)),
+    ),
+  };
+};
+
+/** What `work` gives, or null when it is not done (or not started) with GDELT_MIN_REMAINING_MS left. */
+const whileTimeLasts = async <T>(
+  remainingMs: (() => number) | undefined,
+  work: () => Promise<T>,
+): Promise<T | null> => {
+  if (!remainingMs) return work();
+  const timeLeft = remainingMs() - GDELT_MIN_REMAINING_MS;
+  if (timeLeft <= 0) return null;
+  let timer: NodeJS.Timeout | undefined;
+  const timeUp = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), timeLeft);
+  });
+  try {
+    return await Promise.race([work(), timeUp]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+/**
+ * Logs one gdelt_comparison line (compareWithGdelt), once the run's records are written: counts and guids only. Never
+ * throws, and ends before the invocation would, so nothing about GDELT can fail a run.
+ */
+const logGdeltComparison = async (
+  answered: Promise<GdeltAnswer>,
+  run: ComparedRun | null,
+  remainingMs: (() => number) | undefined,
+): Promise<void> => {
+  const event = "gdelt_comparison";
+  try {
+    const result = await whileTimeLasts(remainingMs, () => compareWithGdelt(answered, run));
+    if (result?.compared) logger.info(event, { event, ...result });
+    else logger.warn(event, { event, ...(result ?? { compared: false, reason: "no_time" }) });
+  } catch (error) {
+    logger.warn(event, { event, compared: false, reason: "error", error });
+  }
+};
+
 /**
  * modelAnswer in the result: "ok" when the model answered (possibly with no bills), "none" when it gave
  * no usable answer (noAnswerReason says why; active records carry over), "not_asked" with no headlines
@@ -1145,6 +1309,8 @@ export async function handler(_event?: unknown, context?: InvocationContext): Pr
   logger.resetContext(context);
   const remainingMs = context?.getRemainingTimeInMillis?.bind(context);
   const now = new Date();
+  // Asked now and read after the run's work, so it adds no wait before the model's call.
+  const gdelt = GDELT_QUERY ? fetchGdeltArticles(GDELT_QUERY, HEADLINE_MAX_AGE_HOURS) : null;
   const [recentBills, existingActiveRecords, headlines] = await Promise.all([
     loadRecentBills(),
     priorityDao.listActive(),
@@ -1156,6 +1322,7 @@ export async function handler(_event?: unknown, context?: InvocationContext): Pr
 
   if (headlines.length === 0) {
     await Promise.all(expiredRecords.map((record) => priorityDao.put(materializeInactiveRecord(record, now))));
+    if (gdelt) await logGdeltComparison(gdelt, null, remainingMs);
     return {
       status: "ok",
       headlinesProcessed: 0,
@@ -1172,22 +1339,9 @@ export async function handler(_event?: unknown, context?: InvocationContext): Pr
   // REL-46: from the whole pool, so a newer bill the run does not rank (a new House's rules resolution) still takes
   // the headlines that name its number from an older bill.
   const newestCongress = newestCongressByNumber(pool);
-  const { titlesByGuid, stats: titleLookups } = await lookUpTitles(pool, {
-    headlines,
-    newestCongress,
-    newestShortTitleCongress: new Map(),
-    now,
-  });
-  const poolWithTitles = pool.map((candidate) => withTitlesOf(candidate, titlesByGuid));
-  // REL-46: likewise for short titles, from every bill whose titles were read, so a 119th bill whose short title the
-  // 120th reuses takes no headline (and no guaranteed place) from the 120th's.
-  const matching: MatchContext = {
-    headlines,
-    newestCongress,
-    newestShortTitleCongress: newestCongressByShortTitle(poolWithTitles),
-    now,
-  };
-  const { eligible, excluded, activity } = excludeCandidates(poolWithTitles, matching);
+  const feed = await withTitlesFor(pool, { headlines, newestCongress, now });
+  const { matching, titleLookups } = feed;
+  const { eligible, excluded, activity } = excludeCandidates(feed.titledPool, matching);
   const candidates = selectCandidates(eligible, matching, companions);
   const candidateByGuid = new Map(candidates.map((candidate) => [candidate.guid, candidate]));
   logCandidates({
@@ -1272,6 +1426,10 @@ export async function handler(_event?: unknown, context?: InvocationContext): Pr
   }
   for (const record of inactiveRecords) {
     await priorityDao.put(record);
+  }
+  if (gdelt) {
+    const pickedGuids = activeDecisions.map((decision) => decision.guid);
+    await logGdeltComparison(gdelt, { pool, feed, companions, pickedGuids }, remainingMs);
   }
 
   return {
