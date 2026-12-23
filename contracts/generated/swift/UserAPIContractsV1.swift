@@ -789,6 +789,12 @@ nonisolated enum UserAPIContractsV1 {
         let recent: PublicBillsRecent
         /// The Congresses with bills, from the 119th on, the newest first.
         let congresses: [PublicBillsCongress]
+        /// The House's own weekly lists of the bills it may vote on (docs.house.gov/floor), for this week and the next
+        /// two, the earliest first. The House only: the Senate publishes no such list. Absent when there is nothing to
+        /// show: the House published no list, it has voted on every listed bill or gone home for the week, or its list
+        /// could not be read for 24 hours. The House's majority leaders choose a list and can change it, and it gives
+        /// no day or time, so a reader says that the House may vote, never that it will.
+        let houseLists: [PublicHouseList]?
     }
 
     /// The file of the bills something happened to in the last 4 weeks, of every Congress.
@@ -823,6 +829,32 @@ nonisolated enum UserAPIContractsV1 {
     nonisolated struct PublicBillsGroupCount: Decodable {
         let group: String
         let count: Int
+    }
+
+    nonisolated struct PublicHouseList: Decodable {
+        /// The Monday of the week the list is for. The week runs through Sunday, in Eastern time; before that Monday
+        /// the list is of a coming week.
+        let weekOf: String
+        /// When the House's list was last read.
+        let readAt: String
+        /// Show nothing from the list from this time on, also when the index is an old copy: the end of its week, the
+        /// end of its Congress, or 24 hours after the list, or the House's record of its votes, was last read,
+        /// whichever comes first.
+        let showUntil: String
+        /// The listed bills the House has not voted on since, in the list's order. Each is in the files the index
+        /// names. A bill leaves within about an hour and a half of the House's vote, and within about three hours of
+        /// the House taking it off its list. The bills left when the House goes home until a later week leave together,
+        /// within about an hour and a half.
+        let bills: [PublicHouseListedBill]
+    }
+
+    nonisolated struct PublicHouseListedBill: Decodable {
+        /// The bill's guid, as in the files.
+        let guid: String
+        /// Only as true: the House passed the bill before, and may now vote on changes to it and not on the bill
+        /// itself. The House's list says so, or the bill's own record does: its stage is passed_both_differ, and the
+        /// House passed it before the list's week.
+        let senateChanges: Bool?
     }
 
     /// A public bill file: every bill of one Congress, or the bills of the last 4 weeks. The index (public-bills-index)

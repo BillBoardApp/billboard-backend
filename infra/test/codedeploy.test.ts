@@ -148,8 +148,8 @@ const analyticsTemplate = memo(() => {
 describe('Lambda prod aliases', () => {
   it('CongressIntegrationServiceStack has prod alias for each Lambda', () => {
     const t = congressTemplate();
-    // 5 Lambdas → 5 aliases
-    t.resourceCountIs('AWS::Lambda::Alias', 5);
+    // 6 Lambdas → 6 aliases
+    t.resourceCountIs('AWS::Lambda::Alias', 6);
     t.allResourcesProperties('AWS::Lambda::Alias', {
       Name: 'prod',
     });
@@ -237,8 +237,8 @@ describe('CodeDeploy deployment groups', () => {
     });
   });
 
-  it('CongressIntegrationServiceStack has 5 deployment groups (one per Lambda)', () => {
-    congressTemplate().resourceCountIs('AWS::CodeDeploy::DeploymentGroup', 5);
+  it('CongressIntegrationServiceStack has 6 deployment groups (one per Lambda)', () => {
+    congressTemplate().resourceCountIs('AWS::CodeDeploy::DeploymentGroup', 6);
   });
 
   it('PriorityServiceStack has 1 deployment group', () => {

@@ -9,10 +9,12 @@ import {
   type PublicBillsGroupCountV1,
   type PublicBillsIndexV1,
   type PublicBillV1,
+  type PublicHouseListV1,
 } from "../../contracts";
 import { canonicalSubCategory } from "../../models/categories";
 import { parseBillGuid } from "../../shared/billCompanions";
 import { billStageGroup } from "../../shared/billStages";
+import type { HouseWeek } from "../../shared/houseWeeklyList";
 import { congressInSessionAt } from "../../shared/memberCounters";
 
 // What the public bill files hold (contracts: public-bills-index and public-bills-file). Everything here is pure; the
@@ -107,6 +109,40 @@ export const countGroups = (
   };
 };
 
+/**
+ * The House's weekly lists a reader may show at `atMs`, each with the bills that still wait for the House's vote, and the
+ * listed bills left out because the files do not hold them. In the index, not on the bills: the index is written every
+ * run, so a bill leaves with the next one, while a Congress's file can be 6 hours old. A passage congress.gov dates in
+ * the week counts too, for one that the House's record did not name. The list mostly says that a bill came back with
+ * changes, and when it does not, the bill's own record does (H.R. 6500 on the list of August 31, 2026).
+ */
+const publicHouseLists = (
+  weeks: readonly HouseWeek[],
+  published: ReadonlyMap<string, PublicBillV1>,
+  atMs: number,
+): { houseLists: PublicHouseListV1[]; leftOut: string[] } => {
+  const leftOut: string[] = [];
+  const houseLists = weeks
+    .filter(({ showUntil }) => Date.parse(showUntil) > atMs)
+    .map(
+      ({ weekOf, readAt, showUntil, bills }): PublicHouseListV1 => ({
+        weekOf,
+        readAt,
+        showUntil,
+        bills: bills.flatMap(({ guid, senateChanges, voted }) => {
+          const bill = published.get(guid);
+          if (!bill) leftOut.push(guid);
+          const passedHouseOn = bill?.passedHouseOn ?? "";
+          if (!bill || voted || passedHouseOn >= weekOf) return [];
+          const cameBack = senateChanges || (bill.stage === "passed_both_differ" && passedHouseOn !== "");
+          return [{ guid: bill.guid, ...(cameBack ? { senateChanges: true as const } : {}) }];
+        }),
+      }),
+    )
+    .filter(({ bills }) => bills.length > 0);
+  return { houseLists, leftOut };
+};
+
 /** A file to write, beside the index. */
 export interface PublicFile {
   name: string;
@@ -135,6 +171,8 @@ export interface PublicFilesInput {
   /** When the private list was last checked (ISO). */
   lastCheckedAt: string;
   browseEnabled: boolean;
+  /** The House's weekly lists as HouseWeeklyListPoller last left them; empty for none. */
+  houseWeeks: readonly HouseWeek[];
   /** The index readers have now; null for none. */
   previous: PublicBillsIndexV1 | null;
   atMs: number;
@@ -146,16 +184,21 @@ export interface PublicFilesPlan {
   files: PublicFile[];
   /** Bills, or pairs, in no group because the server has not worked out their stage. */
   withoutStage: number;
+  /** Bills on the House's weekly lists that the files do not hold. */
+  houseListsLeftOut: string[];
 }
 
 /** The index of a run, and the files that have to be written for it. */
 export const planPublicFiles = (input: PublicFilesInput): PublicFilesPlan => {
-  const { list, lastCheckedAt, browseEnabled, previous, atMs } = input;
+  const { list, lastCheckedAt, browseEnabled, houseWeeks, previous, atMs } = input;
   const pairs = list.companionGroups ?? [];
   const byCongress = new Map<number, PublicBillV1[]>();
+  /** By guid without a text-version suffix, as the House's lists name them. */
+  const published = new Map<string, PublicBillV1>();
   for (const row of list.bills) {
     const bill = toPublicBill(row, atMs);
     if (!bill) continue;
+    published.set(`BILLS-${bill.congress}${bill.billType}${bill.billNumber}`, bill);
     const congress = Number(bill.congress);
     const bills = byCongress.get(congress);
     if (bills) bills.push(bill);
@@ -195,14 +238,17 @@ export const planPublicFiles = (input: PublicFilesInput): PublicFilesPlan => {
       };
     });
 
+  const { houseLists, leftOut } = publicHouseLists(houseWeeks, published, atMs);
   return {
     index: {
       lastCheckedAt,
       browseEnabled,
       recent: { file: recent.name, since, count: recentBills.length },
       congresses,
+      ...(houseLists.length ? { houseLists } : {}),
     },
     files,
     withoutStage,
+    houseListsLeftOut: leftOut,
   };
 };

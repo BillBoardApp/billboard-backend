@@ -123,6 +123,12 @@ The bill list for people without an account, read by the app's Browse and the we
   `guid`. A Congress's file is written at most every 6 hours, so the recent file is the newer one. For the first screen
   the recent file alone is enough. A pair of identical bills (`companionGroups`) counts once, in the group of the bill
   whose stage comes first in the stage table.
+- **The House's weekly lists** (`houseLists`, in the index): the bills the House's leaders listed for this week and the
+  next two, less the ones it has voted on. The House only. For the signed-in app too: no manifest row carries this.
+  With `senateChanges` the vote is on changes to a bill the House passed before; a reader needs no rule of its own.
+  Compare `showUntil` with the clock each time a list is shown, and show nothing from that time on. Say "this week" from
+  `weekOf` (a Monday, Eastern time) on, and name the week before it. Say that the House may vote, never that it will or
+  on which day: the list does not say, and it can change.
 - **Only named fields.** A public bill has the fields of its manifest row that are public records or Billboard's own
   headline, topics and life areas, and its `group`. It never has votes, results, theme scores, In the news marks,
   sponsors or cosponsors; `check-contracts.mjs` and the handler's test refuse each of them. A new field on a manifest row

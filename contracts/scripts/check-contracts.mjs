@@ -388,6 +388,10 @@ const withFirstPublicCongress = (edit) => (index) => ({
   ...index,
   congresses: [edit(index.congresses[0]), ...index.congresses.slice(1)],
 });
+const withFirstHouseList = (edit) => (index) => ({
+  ...index,
+  houseLists: [edit(index.houseLists[0]), ...index.houseLists.slice(1)],
+});
 const PRIVATE_ROW_FIELDS = {
   voteCount: 12,
   civicProfile: { localVsFederal: 0.2 },
@@ -415,6 +419,7 @@ const PUBLIC_BILLS_MUST_ACCEPT = [
   ],
   [PUBLIC_BILLS_FILE, "a file without bills or groups", { bills: [], companionGroups: [] }],
   [PUBLIC_BILLS_INDEX, "browsing switched on", (index) => ({ ...index, browseEnabled: true })],
+  [PUBLIC_BILLS_INDEX, "no list of the House", (index) => ({ ...index, houseLists: undefined })],
 ];
 const PUBLIC_BILLS_MUST_REJECT = [
   ...Object.entries(PRIVATE_ROW_FIELDS).map(([field, value]) => [
@@ -439,6 +444,15 @@ const PUBLIC_BILLS_MUST_REJECT = [
   ]),
   [PUBLIC_BILLS_INDEX, "the 118th Congress", withFirstPublicCongress((entry) => ({ ...entry, congress: 118 }))],
   [PUBLIC_BILLS_INDEX, "no Congress", (index) => ({ ...index, congresses: [] })],
+  // A House list says until when it may be shown, and only which bills it names: nothing to show is no list at all.
+  [PUBLIC_BILLS_INDEX, "a House list with no showUntil", withFirstHouseList((list) => ({ ...list, showUntil: undefined }))],
+  [PUBLIC_BILLS_INDEX, "a House list without bills", withFirstHouseList((list) => ({ ...list, bills: [] }))],
+  [PUBLIC_BILLS_INDEX, "an empty houseLists", (index) => ({ ...index, houseLists: [] })],
+  [
+    PUBLIC_BILLS_INDEX,
+    "a day for a vote on a House list's bill",
+    withFirstHouseList((list) => ({ ...list, bills: [{ ...list.bills[0], voteOn: "2027-02-17" }] })),
+  ],
 ];
 
 // ── Member facts (REL-52, REL-46) ──
@@ -1403,7 +1417,7 @@ function checkCrossFieldRules(fixtures) {
 /**
  * The public bill file sample and the index sample's entry for its Congress, as publishPublicBills writes them: each
  * bill's group is its stage's in the stage table, and the entry counts the file's bills, a pair of identical bills once,
- * in the group of the one whose stage comes first in the table.
+ * in the group of the one whose stage comes first in the table. The House's lists name bills of the file.
  */
 function checkPublicBillsFixtures(fixtures) {
   const file = fixtures.get(PUBLIC_BILLS_FILE);
@@ -1439,6 +1453,11 @@ function checkPublicBillsFixtures(fixtures) {
   if (entry.count !== file.bills.length) addError(`${where}: the index sample must count ${file.bills.length} bills`);
   if (JSON.stringify(entry.groups) !== JSON.stringify(groups))
     addError(`${where}: the index sample's groups must be ${JSON.stringify(groups)}`);
+
+  const guids = new Set(file.bills.map(({ guid }) => guid));
+  for (const { guid } of index.houseLists.flatMap(({ bills }) => bills)) {
+    if (!guids.has(guid)) addError(`${where}: the index sample's House lists name ${guid}, which it does not hold`);
+  }
 }
 
 /**

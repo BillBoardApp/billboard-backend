@@ -7,6 +7,7 @@ import {
 } from "@aws-sdk/client-s3";
 import { gunzipSync, gzipSync } from "node:zlib";
 import type { BillsManifestV1, PublicBillsIndexV1 } from "../../contracts";
+import { parseHouseWeeklyList, type HouseWeek } from "../../shared/houseWeeklyList";
 import { logger, type LambdaContextLike } from "../../shared/logger";
 import { emitEmbeddedMetrics } from "../../shared/metrics";
 import { planPublicFiles } from "./publicFiles";
@@ -26,6 +27,9 @@ import { planPublicFiles } from "./publicFiles";
 // "Last checked" is the time PublishBillsManifest writes after each good run to a small file beside the list. The list's
 // own time will not do: it moves only when a bill changed. While there is no such file, or the list is newer than it
 // says, the list's own time is used, which is never too late.
+//
+// The index also carries the House's weekly lists, from HouseWeeklyListPoller's file in the bill store: the one place
+// for every reader, the signed-in app included. They are an extra: whatever is wrong with that file, the bills go out.
 //
 // Errors are thrown, so the Errors alarm sees them, and the next run is the retry. A reader keeps the files of the last
 // good run meanwhile, and its "last checked" shows their age.
@@ -74,6 +78,17 @@ const lastCheckedAt = (list: BillsManifestV1, lastRun: string | null): string =>
   const finishedMs = typeof finishedAt === "string" ? Date.parse(finishedAt) : NaN;
   const generatedMs = Date.parse(list.generatedAt);
   return new Date(finishedMs > generatedMs ? finishedMs : generatedMs).toISOString();
+};
+
+/** The House's weekly lists; none when there is no file or it cannot be read. */
+const readHouseWeeks = async (): Promise<HouseWeek[]> => {
+  try {
+    const text = await readText(requiredEnv("BILL_STORE_BUCKET"), requiredEnv("HOUSE_WEEKLY_LIST_KEY"));
+    return text === null ? [] : parseHouseWeeklyList(text).weeks;
+  } catch (error) {
+    logger.warn("Could not read the House's weekly lists; publishing without them", { error });
+    return [];
+  }
 };
 
 /** The index readers have now, or null when there is none or it cannot be read: every file is then written again. */
@@ -150,10 +165,11 @@ export const handler = async (_event?: unknown, context?: LambdaContextLike): Pr
   const checkedAt = lastCheckedAt(list, lastRun);
 
   const atMs = Date.now();
-  const { index, files, withoutStage } = planPublicFiles({
+  const { index, files, withoutStage, houseListsLeftOut } = planPublicFiles({
     list,
     lastCheckedAt: checkedAt,
     browseEnabled: process.env.BROWSE_ENABLED === "true",
+    houseWeeks: await readHouseWeeks(),
     previous: await readPreviousIndex(publicBucket),
     atMs,
   });
@@ -170,5 +186,5 @@ export const handler = async (_event?: unknown, context?: LambdaContextLike): Pr
 
   const named = new Set([index.recent, ...index.congresses].map(({ file }) => `${PUBLIC_PREFIX}${file}`));
   const deleted = await deleteOldFiles(publicBucket, named, atMs);
-  logger.info("Public bill files written", { written, withoutStage, deleted, index });
+  logger.info("Public bill files written", { written, withoutStage, houseListsLeftOut, deleted, index });
 };
