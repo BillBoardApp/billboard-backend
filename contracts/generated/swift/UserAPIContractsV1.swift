@@ -151,6 +151,7 @@ nonisolated enum UserAPIContractsV1 {
         let generatedAt: String
         let count: Int
         let members: [CongressMemberManifestItem]
+        let seatHistory: CongressSeatHistory?
     }
 
     nonisolated struct CongressMemberManifestItem: Decodable {
@@ -188,6 +189,70 @@ nonisolated enum UserAPIContractsV1 {
         let sponsored: Int
         /// Bills of that Congress that BillBoard tracks and this member cosponsored.
         let supported: Int
+    }
+
+    /// Who held a House or Senate seat on a past day, for the seats this answer's members cannot tell. It goes with the
+    /// members of the same answer only. A House seat that is not listed has been held since `from` by the member listed
+    /// for it in this answer, and a state with no Senate seat listed by its two senators in this answer (a state's two
+    /// Senate seats are listed together or not at all). In a listed seat a day belongs to each holder whose stretch
+    /// covers it, is empty only inside one of the seat's `empty` stretches, and is otherwise unknown: never read a
+    /// missing holder as an empty seat. Absent on an answer to updatedAfter and when the server has none: once such an
+    /// answer has changed the members, ask for the full list again before using this. Clients that predate it ignore
+    /// it.
+    nonisolated struct CongressSeatHistory: Decodable {
+        /// The first day covered: 2025-01-03, from the moment the 119th Congress began. Any earlier day is unknown.
+        let from: String
+        /// The day the source was read. A holder without `through` still held the seat that day; after it, only a
+        /// holder whom members lists in that same seat (for the Senate, in that state) is known to hold it.
+        let asOf: String
+        let house: [CongressHouseSeatHistory]
+        let senate: [CongressSenateSeatHistory]
+        /// New House maps. A person's district is known on today's map only, so once a change's `from` day has come, a
+        /// House vote before it cannot be tied to a district in those states.
+        let houseMapChanges: [CongressHouseMapChange]
+    }
+
+    nonisolated struct CongressHouseSeatHistory: Decodable {
+        let state: String
+        /// Two digits, as a member's district is written; 00 for an at-large seat, DC and the territories.
+        let district: String
+        /// Everyone who has held the seat since the history's `from`, oldest first.
+        let holders: [CongressSeatHolder]
+        /// The days no one held the seat, oldest first; an empty list when there were none.
+        let empty: [CongressSeatEmptyStretch]
+    }
+
+    /// One member's time in a seat. The first and last days both count as theirs, so a day the seat changed hands has
+    /// two holders. A holder missing from a roll call on their last day may have left before the vote.
+    nonisolated struct CongressSeatHolder: Decodable {
+        let bioguideId: String
+        /// The day they took the seat, or the history's `from` for a member already in it.
+        let from: String
+        /// Their last day in the seat. Absent while they held it on asOf.
+        let through: String?
+    }
+
+    /// Whole days with no one in the seat, the first and last included. A seat still empty on asOf has a stretch that
+    /// ends that day: what came after is unknown.
+    nonisolated struct CongressSeatEmptyStretch: Decodable {
+        let from: String
+        let through: String
+    }
+
+    nonisolated struct CongressSenateSeatHistory: Decodable {
+        let state: String
+        /// Which of the state's two seats: the class of its term. Members carry no class.
+        let senateClass: Int
+        /// Everyone who has held the seat since the history's `from`, oldest first.
+        let holders: [CongressSeatHolder]
+        /// The days no one held the seat, oldest first; an empty list when there were none.
+        let empty: [CongressSeatEmptyStretch]
+    }
+
+    /// States whose House districts were redrawn, and the first day of the new map.
+    nonisolated struct CongressHouseMapChange: Decodable {
+        let from: String
+        let states: [String]
     }
 
     nonisolated struct ProcessedCongressMember: Decodable {

@@ -779,7 +779,7 @@
         "parameters": [{ "$ref": "#/components/parameters/updatedAfter" }],
         "responses": {
           "200": {
-            "description": "Current members, sorted by bioguide ID. currentCongressBillsSupportedCount, trackedSponsoredCount and trackedSupportedCount (the 119th Congress's) are left out of a member with no 119th counts (REL-46); those three and currentCongressCounts (the newest Congress the member has counts in) are left out of a member whose stats could not be read (REL-52).",
+            "description": "Current members, sorted by bioguide ID. currentCongressBillsSupportedCount, trackedSponsoredCount and trackedSupportedCount (the 119th Congress's) are left out of a member with no 119th counts (REL-46); those three and currentCongressCounts (the newest Congress the member has counts in) are left out of a member whose stats could not be read (REL-52). seatHistory (who held a seat on a past day) comes with the full list only: an answer to updatedAfter has none.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "../schemas/entities/congress-member-manifest.v1.schema.json" }

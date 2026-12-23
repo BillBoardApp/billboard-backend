@@ -228,6 +228,39 @@ and `cursor`) it serves only the member's votes on those bills. New and additive
   `CongressMemberRecordVote`, `CongressMemberRecordBill` and `CongressMemberRecordCongressCount` in Swift (`position` and
   `chamber` are `String`).
 
+## Who held a seat on a past day
+
+`CongressMembersManifest.seatHistory` (title `CongressSeatHistoryV1`, optional and additive; clients that predate it
+ignore it) lets a client say how the seat a person lives in voted on a roll call, also when that member has left since,
+or that the seat was empty. Bioguide IDs and days only, no names. All days are `YYYY-MM-DD`, first and last included, to
+be compared with a roll call's own day as text.
+
+- It lists only the seats `members` cannot tell, and goes with the `members` of the same answer only. A House seat that
+  is not in `house` has been held since `from` (2025-01-03) by the member listed for it in that answer; a state that is
+  not in `senate`, by its two senators in that answer. A state's two Senate seats come together, because a member carries
+  no class.
+- On a day, a listed seat was held by each of its `holders` whose `from` to `through` covers it. The day one member left
+  and the day the next came both count as theirs, so a day can have two holders, and either may be the one on the roll
+  call. A holder who is not on a roll call says nothing about the seat: the Speaker is usually left off, and a member
+  may have left earlier that day.
+- A day is empty only inside one of the seat's `empty` stretches. The server makes these from the days its source gives,
+  and not from an end that was only scheduled for a special election; one that is not over ends on `asOf`, the day the
+  source was read, or when the seat's term ends. Any other day is unknown, such as one after January 3 while the source
+  has no successor, or a day after `asOf` for a holder whom `members` does not list in that same seat (for the Senate, in
+  that state): someone who moved to the Senate is still in `members`, but no longer in their House seat.
+- `houseMapChanges`: the states with new House maps and the first day of each. A client holds a person's district on
+  today's map only, so once that day has come, it cannot say who held the person's House seat before it.
+- DC and the territories are included, as they are in `members`: their delegates hold district `00`.
+- An answer to `updatedAfter` never carries it, since the seats to list depend on the full list. A client that applies
+  such an answer must ask for the full list again before it uses `seatHistory`: a newcomer to a seat that is not listed
+  would read as its holder since `from`. It is also absent when the server's file is invalid.
+- `check-contracts.mjs` accepts a manifest without it, one with no seats and an at-large seat, and rejects a null one, a
+  day with a time, a district as a number or in one digit, a seat with no holder, a holder with a name or without
+  `from`, an empty stretch without `through`, a Senate class of 4 and a state's name (`SEAT_HISTORY_*`).
+- Generated: `CongressSeatHistoryV1`, `CongressHouseSeatHistoryV1`, `CongressSenateSeatHistoryV1`,
+  `CongressSeatHolderV1`, `CongressSeatEmptyStretchV1` and `CongressHouseMapChangeV1` in TypeScript, and the same names
+  without `V1` in Swift.
+
 ## Bill facts on manifest rows (UX-29, UX-38)
 
 Facts the apps rank and label a bill by before they open it, on `BillsManifest.bills[]`, optional and additive;
