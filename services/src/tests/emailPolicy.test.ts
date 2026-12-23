@@ -417,6 +417,26 @@ describe("disposable domain matching", () => {
     for (const domain of GUARD_DOMAINS) expect(isDisposableDomain(domain, bad)).toBe(false);
   });
 
+  // The three endings Apple documents for a hidden address (emailPolicy.ts has the source). All three must stay on
+  // the guard list: relay services are what a disposable-domain list is made to collect.
+  it("never blocks Apple's private relay domains, even when a list names them or a parent", () => {
+    const relayDomains = ["privaterelay.appleid.com", "private.icloud.com", "icloud.com"];
+    expect(GUARD_DOMAINS).toEqual(expect.arrayContaining(relayDomains));
+    const listed = buildDomainLists({
+      blocklist: [...relayDomains, "appleid.com", "com"],
+      allowlist: [],
+      guard: GUARD_DOMAINS,
+    });
+    for (const domain of relayDomains) {
+      expect(isDisposableDomain(domain, listed)).toBe(false);
+      expect(isDisposableDomain(domain.toUpperCase(), listed)).toBe(false);
+      expect(isDisposableDomain(domain)).toBe(false);
+    }
+    // Only the relay itself is protected, not every name under Apple's domain or one that only looks like it.
+    expect(isDisposableDomain("other.appleid.com", listed)).toBe(true);
+    expect(isDisposableDomain("privaterelay.appleid.com.example.com", listed)).toBe(true);
+  });
+
   it("uses the generated lists, the extras and the guard list by default", () => {
     expect(isDisposableDomain("mailinator.com")).toBe(true);
     expect(isDisposableDomain("sub.mailinator.com")).toBe(true);
@@ -665,6 +685,17 @@ describe("update:disposable-domains", () => {
     expect(writeFile).not.toHaveBeenCalled();
     expect(blockedGuardDomains(["com"], [])).toEqual(GUARD_DOMAINS.filter((domain) => domain.endsWith(".com")));
   });
+
+  it.each(["privaterelay.appleid.com", "private.icloud.com"])(
+    "refuses a list that would block Apple's relay domain %s",
+    async (domain) => {
+      const { promise, writeFile } = run({
+        fetchText: fetchFrom({ [BLOCKLIST_FILE]: `${blockText}\n${domain}`, [ALLOWLIST_FILE]: "" }),
+      });
+      expect((await promise).refused).toEqual([`the lists would block guard domain(s): ${domain}`]);
+      expect(writeFile).not.toHaveBeenCalled();
+    },
+  );
 
   it("refuses an empty blocklist", async () => {
     const { promise, writeFile } = run({
