@@ -24,6 +24,14 @@ import { buildApiRateLimitRules, type SignUpRateLimitAction } from '../stacks/he
 /** Responses of at least this many bytes are gzip-compressed for clients that send Accept-Encoding: gzip. */
 const API_MIN_COMPRESSION_BYTES = 1024;
 
+/**
+ * A method's Lambda integration, without the second permission CDK adds for the API Gateway console's Test button
+ * (CAP-16: one resource per method in the stack nearest to CloudFormation's 500). The Test button fails for these
+ * methods; call the deployed stage instead.
+ */
+const lambdaIntegration = (handler: lambda.IFunction): apigateway.LambdaIntegration =>
+  new apigateway.LambdaIntegration(handler, { allowTestInvoke: false });
+
 export interface UserApiGatewayProps {
   /** Pool whose tokens the Cognito authorizer accepts. The web ACL is also associated with it (7B). */
   readonly userPool: cognito.IUserPool;
@@ -209,7 +217,7 @@ export class UserApiGateway extends Construct {
   ): apigateway.Method {
     return resource.addMethod(
       httpMethod,
-      new apigateway.LambdaIntegration(handler),
+      lambdaIntegration(handler),
       {
         authorizationType: apigateway.AuthorizationType.COGNITO,
         authorizer: this.cognitoAuthorizer,
@@ -227,7 +235,7 @@ export class UserApiGateway extends Construct {
   ): apigateway.Method {
     return resource.addMethod(
       httpMethod,
-      new apigateway.LambdaIntegration(handler),
+      lambdaIntegration(handler),
       {
         authorizationType: apigateway.AuthorizationType.NONE,
         ...methodOptions,

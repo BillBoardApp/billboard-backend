@@ -1,6 +1,7 @@
 import * as cdk from 'aws-cdk-lib';
 import * as codedeploy from 'aws-cdk-lib/aws-codedeploy';
 import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
+import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import { Construct } from 'constructs';
 
@@ -33,6 +34,12 @@ export interface ProdAliasDeploymentOptions {
    * @default none: the alarm is on Errors alone
    */
   readonly intentionalErrorMetrics?: readonly cloudwatch.Metric[];
+  /**
+   * The role CodeDeploy takes to shift this alias, for a stack whose groups share one (CAP-16: a role per function
+   * counts toward CloudFormation's 500 resources a stack). CDK adds the managed policy the group needs to it.
+   * @default a role of the group's own, made by CDK
+   */
+  readonly role?: iam.IRole;
 }
 
 const ALIAS_ERROR_ALARM_PERIOD = cdk.Duration.minutes(1);
@@ -90,8 +97,9 @@ export function billboardApiDeploymentConfig(): codedeploy.ILambdaDeploymentConf
  * @param deploymentConfig  Shared deployment config for this service; used for
  *                          `deploymentKind: 'api'` and ignored for `'worker'`
  * @param extraAlarms  Additional alarms to attach (API GW 5XX, Synthetics, etc.)
- * @param options      `deploymentKind` ('api' by default, or 'worker' for ALL_AT_ONCE), and
- *                     `intentionalErrorMetrics` (errors the alias error alarm does not count)
+ * @param options      `deploymentKind` ('api' by default, or 'worker' for ALL_AT_ONCE),
+ *                     `intentionalErrorMetrics` (errors the alias error alarm does not count) and
+ *                     `role` (the CodeDeploy role the stack's groups share)
  */
 export function addProdAliasWithDeployment(
   scope: Construct,
@@ -147,6 +155,7 @@ export function addProdAliasWithDeployment(
       deploymentInAlarm: true,
     },
     alarms: [errorAlarm, ...extraAlarms],
+    role: options.role,
   });
 
   cfnAlias.cfnOptions.updatePolicy = undefined;

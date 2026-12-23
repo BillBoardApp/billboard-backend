@@ -4,12 +4,12 @@
  * Asserts:
  *  - Lambda prod aliases exist for every release-backed function
  *  - Lambda prod alias versions are pinned from SSM so CloudFormation does not shift traffic
- *  - CodeDeploy deployment groups exist, one per Lambda
+ *  - CodeDeploy deployment groups exist, one per Lambda; in UserAPIServiceStack they share one role (CAP-16)
  *  - Deployment config is CodeDeploy's built-in 10% / 10-minute canary for 'api' functions (CON-08)
  *    and ALL_AT_ONCE for 'worker' functions; no stack creates a custom DeploymentConfig
  *  - Auto-rollback is configured for failedDeployment, stoppedDeployment, deploymentInAlarm
  *  - Per-alias error alarms are created and attached to each deployment group
- *  - API Gateway integrations reference the alias (resource URI contains ':prod')
+ *  - API Gateway integrations reference the alias (resource URI contains ':prod'), with no console Test permission
  *  - EventBridge rules target the alias
  *  - CfnSchedule targets the alias ARN
  *  - SQS event source mappings target the alias
@@ -263,6 +263,52 @@ describe('CodeDeploy deployment groups', () => {
 
   it('CongressStoreStack has 2 deployment groups', () => {
     templates.congressStoreTemplate.resourceCountIs('AWS::CodeDeploy::DeploymentGroup', 2);
+  });
+});
+
+// ── CAP-16: one CodeDeploy role for the whole user API stack ──────────────────
+
+describe('the CodeDeploy role of a deployment group', () => {
+  const codeDeployRoles = (t: Template): Array<[string, any]> =>
+    Object.entries(t.findResources('AWS::IAM::Role'))
+      .filter(([, role]) => JSON.stringify(role.Properties.AssumeRolePolicyDocument).includes('codedeploy.amazonaws.com'));
+
+  it('UserAPIServiceStack has one, which all 33 groups use and nothing else does', () => {
+    const t = userApiTemplate();
+    const roles = codeDeployRoles(t);
+    expect(roles).toHaveLength(1);
+    const [roleId] = roles[0];
+
+    const groups = Object.entries(t.findResources('AWS::CodeDeploy::DeploymentGroup'));
+    expect(groups).toHaveLength(33);
+    for (const [id, group] of groups) {
+      expect({ id, role: group.Properties.ServiceRoleArn }).toEqual({ id, role: { 'Fn::GetAtt': [roleId, 'Arn'] } });
+    }
+    const users = Object.entries(t.toJSON().Resources as Record<string, any>)
+      .filter(([, resource]) => JSON.stringify(resource).includes(`"${roleId}"`));
+    expect(users.map(([, resource]) => resource.Type)).toEqual(groups.map(() => 'AWS::CodeDeploy::DeploymentGroup'));
+  });
+
+  // The shared role may do exactly what each function's own role may: the other stacks still have those, made by CDK.
+  it('the shared role has the trust and the one managed policy of a group\'s own role, and no other grant', () => {
+    const shared = codeDeployRoles(userApiTemplate())[0][1].Properties;
+    const own = codeDeployRoles(priorityTemplate())[0][1].Properties;
+    expect(shared).toEqual(own);
+    expect(shared.ManagedPolicyArns).toHaveLength(1);
+    expect(shared.Policies).toBeUndefined();
+  });
+
+  it('the other stacks keep one role per group', () => {
+    for (const t of [
+      congressTemplate(),
+      priorityTemplate(),
+      notificationTemplate(),
+      summarizerTemplate(),
+      analyticsTemplate(),
+      templates.congressStoreTemplate,
+    ]) {
+      expect(codeDeployRoles(t)).toHaveLength(Object.keys(t.findResources('AWS::CodeDeploy::DeploymentGroup')).length);
+    }
   });
 });
 
@@ -590,6 +636,20 @@ describe('API Gateway integrations use prod alias', () => {
         expect(uriStr).toMatch(/prod/i);
       }
     }
+  });
+
+  // CAP-16: the console's Test button calls a method through the stage name test-invoke-stage, and CDK gives each
+  // method a second permission for it unless told not to. Nothing in the project uses it.
+  it('API Gateway may invoke each method\'s function through the API, and not from the console\'s Test button', () => {
+    const t = userApiTemplate();
+    const lambdaMethods = Object.values(t.findResources('AWS::ApiGateway::Method'))
+      .filter((method) => method.Properties.Integration.Type === 'AWS_PROXY');
+    const sources = Object.values(t.findResources('AWS::Lambda::Permission'))
+      .filter((permission) => permission.Properties.Principal === 'apigateway.amazonaws.com')
+      .map((permission) => JSON.stringify(permission.Properties.SourceArn));
+    expect(lambdaMethods).toHaveLength(30);
+    expect(sources).toHaveLength(30);
+    expect(sources.filter((source) => source.includes('test-invoke-stage'))).toEqual([]);
   });
 
   it('GET /health is a mock integration (no Lambda)', () => {
