@@ -66,8 +66,11 @@ pull request, with the test that pins it, plus a deploy.
 
 In creation order (`bin/billboard-infra.ts`). Every Lambda has a `prod` alias, an error alarm and a CodeDeploy
 deployment group in its stack. CloudFormation allows 500 resources in one stack: `npm test` fails when a stack reaches
-495, so move resources to another stack or split it first. A new function adds about 13 to 15, and
-`UserAPIServiceStack` is the nearest to the limit.
+495, so move resources to another stack or split it first. `UserAPIServiceStack` is the nearest to the limit. To save
+room there, its deployment groups share one CodeDeploy role (`CodeDeployRole`; in the other stacks each group has its
+own) and its API methods have no permission for the API Gateway console's Test button, which therefore fails: call the
+deployed API instead. A new function with one route adds about 11 resources there, and a new route on a function it
+already has adds 3.
 
 | Stack | What it holds |
 |---|---|

@@ -270,6 +270,11 @@ export class UserAPIServiceStack extends cdk.Stack {
     // 20% / 2-hour UserApiServiceDeploymentConfig resource is gone; the groups point at the built-in before
     // CodeDeploy runs, so the deploy that ships this already uses it. Workers still shift all at once.
     const deploymentConfig = billboardApiDeploymentConfig();
+    // CAP-16: the one role CodeDeploy takes to shift any alias of this stack. A role per function was 33 copies of
+    // the same trust and managed policy, in the stack nearest to CloudFormation's 500 resources.
+    const codeDeployRole = new iam.Role(this, 'CodeDeployRole', {
+      assumedBy: new iam.ServicePrincipal('codedeploy.amazonaws.com'),
+    });
 
     // Shared alarm for API Gateway 5XX — attached to every user-facing Lambda deployment group
     const apiGw5xxAlarm = new cloudwatch.Alarm(this, 'ApiGw5xxAlarm', {
@@ -409,12 +414,12 @@ export class UserAPIServiceStack extends cdk.Stack {
       artifactName: string,
       lambdaProps: ReleaseBackedLambdaFactoryProps,
       deploymentKind: LambdaDeploymentKind = 'api',
-      aliasOptions: Omit<ProdAliasDeploymentOptions, 'deploymentKind'> = {},
+      aliasOptions: Omit<ProdAliasDeploymentOptions, 'deploymentKind' | 'role'> = {},
     ): ProdFunction => {
       const fn = createUserApiLambda(functionName, artifactName, lambdaProps);
       const { alias, deploymentGroup } = addProdAliasWithDeployment(
         this, functionName, fn, codeDeployApp, deploymentConfig,
-        deploymentKind === 'api' ? [apiGw5xxAlarm] : [], { ...aliasOptions, deploymentKind },
+        deploymentKind === 'api' ? [apiGw5xxAlarm] : [], { ...aliasOptions, deploymentKind, role: codeDeployRole },
       );
       if (deploymentKind === 'api') apiDeploymentGroups.push(deploymentGroup);
       return { fn, alias };
