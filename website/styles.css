@@ -1339,6 +1339,427 @@ button:focus-visible {
   }
 }
 
+/* ---------- Where bills stand (bills.html, bills.js) ---------- */
+
+/* The groups in one row where they fit. Without JavaScript the list is plain; bills.js makes each group a button. */
+.bills-groups {
+  display: grid;
+  gap: var(--space-s);
+  margin-bottom: var(--space-xl);
+  padding: 0;
+  list-style: none;
+}
+
+.bills-groups li {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.bills-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-xs) var(--space-m);
+  align-items: baseline;
+  align-content: start;
+  flex: 1;
+  padding: var(--space-m);
+  border: 1px solid var(--control-rule);
+  border-radius: var(--radius-mark);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+}
+
+.bills-group:hover .name {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+.bills-group-count {
+  font: 500 1.125rem/1.2 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.bills-group-meaning {
+  grid-column: 1 / -1;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  color: var(--ink-2);
+}
+
+/* The picked group is filled with ink. A thicker border says the same where a reader's own colours replace the fill. */
+.bills-group[aria-pressed="true"] {
+  border: 3px solid var(--ink);
+  padding: calc(var(--space-m) - 2px);
+  background: var(--ink);
+}
+
+.bills-group[aria-pressed="true"] > span {
+  color: var(--on-fill);
+}
+
+@media (min-width: 48em) {
+  .bills-groups {
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+  }
+
+  .bills-group {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.bills-noscript {
+  margin-bottom: var(--space-xl);
+}
+
+.bills-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-m) var(--space-l);
+  padding-bottom: var(--space-l);
+}
+
+.bills-field {
+  display: grid;
+  gap: var(--space-xs);
+  align-content: start;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.bills-field label,
+.bills-field legend,
+.bills-filters summary {
+  padding: 0;
+  color: var(--ink);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.bills-field input,
+.bills-field select {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 var(--space-m);
+  border: 1px solid var(--control-rule);
+  border-radius: var(--radius-mark);
+  background-color: var(--sheet);
+  color: var(--ink);
+  /* At least 16 px, or iPhones zoom the page when the field is tapped. */
+  font: 400 1rem/1.2 var(--font-text);
+}
+
+.bills-field input:focus-visible,
+.bills-field select:focus-visible,
+.bills-check input:focus-visible,
+.bills-filters summary:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.bills-dates {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.bills-dates legend {
+  margin-bottom: var(--space-xs);
+}
+
+.bills-filters summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.bills-filters summary::before {
+  content: "+";
+  width: 1.25rem;
+  font-family: var(--font-mono);
+}
+
+.bills-filters[open] summary::before {
+  content: "\2212";
+}
+
+.bills-filter-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-m) var(--space-l);
+}
+
+.bills-check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+  min-height: 44px;
+}
+
+.bills-check input {
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin: 0;
+  accent-color: var(--ink);
+}
+
+/* A button that reads as a link: Clear filters, Copy link to this view, Try again. */
+.text-button {
+  justify-self: start;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: 600 1rem/1.2 var(--font-text);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.text-button:hover {
+  text-decoration-thickness: 2px;
+}
+
+@media (min-width: 48em) {
+  .bills-tools {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 1fr);
+  }
+
+  .bills-filters {
+    grid-column: 1 / -1;
+  }
+
+  /* The filters are always there (bills.js keeps them open), so there is nothing to fold. */
+  .bills-filters summary {
+    display: none;
+  }
+
+  .bills-filter-fields {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.bills-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 var(--space-l);
+  min-height: 44px;
+  padding-top: var(--space-s);
+  border-top: 2px solid var(--rule-heavy);
+}
+
+.bills-count {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.bills-notice {
+  padding: var(--space-l) 0;
+}
+
+.bills-table {
+  width: 100%;
+  margin-top: var(--space-m);
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.bills-table th,
+.bills-table td {
+  padding: var(--space-m) var(--space-m) var(--space-m) 0;
+  border-bottom: 1px solid var(--rule);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.bills-table thead th {
+  padding-block: 0;
+  border-bottom: 1.5px solid var(--rule-heavy);
+  color: var(--ink-2);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  vertical-align: middle;
+}
+
+.bills-table thead button {
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+/* The way a column is sorted. Screen readers get it from aria-sort, so the arrow has no words. An older browser drops the
+   line that says so, and keeps the plain one before it. */
+.bills-table [aria-sort] button::after {
+  content: " \2193";
+  content: " \2193" / "";
+}
+
+.bills-table [aria-sort="ascending"] button::after {
+  content: " \2191";
+  content: " \2191" / "";
+}
+
+.bills-table .bills-number {
+  color: var(--ink-2);
+  font: 600 0.8125rem/1.5 var(--font-mono);
+}
+
+.bills-also {
+  display: block;
+  font-weight: 400;
+}
+
+.bills-headline {
+  font-weight: 600;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+.bills-row-group,
+.bills-topic,
+.bills-step {
+  color: var(--ink-2);
+  font-size: 0.875rem;
+}
+
+.bills-row-group,
+.bills-step {
+  display: block;
+}
+
+.bills-day {
+  color: var(--ink-2);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.bills-more {
+  margin-top: var(--space-l);
+  border-color: var(--control-rule);
+  background: none;
+  color: var(--ink);
+}
+
+.bills-checked {
+  margin-top: var(--space-l);
+  color: var(--ink-2);
+  font-size: 0.875rem;
+}
+
+.bills-app-note {
+  margin-top: var(--space-xxl);
+  padding-top: var(--space-l);
+  border-top: 1px solid var(--rule);
+  color: var(--ink-2);
+}
+
+@media (min-width: 48em) {
+  .bills-table th:nth-child(1) {
+    width: 14%;
+  }
+
+  .bills-table th:nth-child(3) {
+    width: 16%;
+  }
+
+  .bills-table th:nth-child(4) {
+    width: 12%;
+  }
+
+  .bills-table th:nth-child(5) {
+    width: 27%;
+  }
+}
+
+/* On a narrow window each row is a small block, and the head keeps only its buttons, in a line. */
+@media (max-width: 47.99em) {
+  .bills-table,
+  .bills-table tbody,
+  .bills-table tbody tr,
+  .bills-table tbody th,
+  .bills-table tbody td {
+    display: block;
+  }
+
+  .bills-table thead {
+    display: block;
+    border-bottom: 1.5px solid var(--rule-heavy);
+  }
+
+  .bills-table thead tr {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--space-xl);
+  }
+
+  .bills-table thead th {
+    padding: 0;
+    border: 0;
+  }
+
+  .bills-table thead th:not([data-sort]) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+
+  .bills-table tbody tr {
+    padding: var(--space-m) 0;
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .bills-table tbody th,
+  .bills-table tbody td {
+    padding: 0 0 var(--space-xs);
+    border: 0;
+  }
+
+  .bills-table tbody td:empty {
+    display: none;
+  }
+
+  .bills-also {
+    display: inline;
+    margin-left: var(--space-s);
+  }
+
+  .bills-table tbody td[data-label]::before {
+    content: attr(data-label) " ";
+    color: var(--ink-3);
+    font-size: 0.8125rem;
+  }
+
+  .bills-step {
+    display: inline;
+  }
+
+  .bills-latest .bills-day {
+    margin-left: var(--space-xs);
+  }
+}
+
 /* ---------- Privacy policy: legal text, set as a document ---------- */
 
 .policy {

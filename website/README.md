@@ -1,9 +1,9 @@
 # website
 
 The static public site for Billboard: the landing page, Help, How Billboard works, the privacy policy, the
-acceptable-use rules, the roadmap and the read-only shared-bill page. There is no build step and no `package.json`:
-this directory is the site. `infra/lib/stacks/share-site.ts` (`ShareSiteStack`) publishes it to S3 behind CloudFront
-at `billboard-project.com` and `share.billboard-project.com`.
+acceptable-use rules, the roadmap, the page of every bill (Where bills stand) and the read-only shared-bill page. There
+is no build step and no `package.json`: this directory is the site. `infra/lib/stacks/share-site.ts`
+(`ShareSiteStack`) publishes it to S3 behind CloudFront at `billboard-project.com` and `share.billboard-project.com`.
 
 ## Files
 
@@ -17,6 +17,8 @@ at `billboard-project.com` and `share.billboard-project.com`.
 | `privacy.html` | Privacy policy (legal-facing text: say so in the pull request when you change it). Section 8 covers the open-source code, builds from source and copies run by others |
 | `acceptable-use.html` | Acceptable use: the rules for using the hosted service from a build made from source or from other code (legal-facing text, like the privacy policy). Its list is the same, word for word, as "Acceptable use of the hosted service" in `CONTRIBUTING.md` here and in billboard-ios: change them together. Link it as `/acceptable-use.html`, since CloudFront has no extensionless route for it |
 | `roadmap.html` | Roadmap page |
+| `bills.html` | Where bills stand, at `/bills` (below). No other page links to it yet: its menu link, a line on the landing page and Help come once it has been looked at live |
+| `bills.js` | Fills in `bills.html`: loads the public bill files, counts, searches, filters, sorts and pages the list |
 | `robots.txt` | `Disallow: /public/`, so crawlers do not call the bill API. `/b/` stays open, because some link previewers obey `robots.txt`; `app.js` keeps share views out of search with a `noindex` instead |
 | `.well-known/security.txt` | How to report a security problem, in the RFC 9116 format: the private GitHub report and contact@billboard-project.com as contacts, the security policy, the canonical URLs and an Expires date that has to be renewed every year ("security.txt", below) |
 | `favicon.ico`, `apple-touch-icon.png` | The 1.2 app icon at 16, 32 and 48 px (on its rounded navy tile) and at 180 px (full-bleed navy, which iOS rounds itself), drawn from the same layers as `assets/favicon.svg` |
@@ -80,6 +82,32 @@ When that contract changes, check the share page. CloudFront caches `/public/*` 
 5 minutes), so the page can trail the API by that much: a companion appears or disappears up to a minute after the API
 changes (section 12 of the operations runbook, which is kept private).
 
+## Where bills stand
+
+`/bills` sorts every bill of a Congress by how far it got, in the groups of the shared stage table, with a table to
+search, filter and sort. `bills.js` reads the public bill files (`public-bills-index` and `public-bills-file` in
+`contracts/`) at `https://bills.billboard-project.com/v1/`: the index first, for the counts and the time, then the picked
+Congress's file with the recent file laid over it.
+
+Rules the page keeps:
+
+- **It works nothing out about a bill.** The group is on each row. A pair of identical bills is one line, the one of the
+  bill that got furthest, and counts once.
+- **The groups' names and meanings are the shared table's** (`contracts/tables/bill-stages.v1.json`), word for word, in
+  `bills.html` for a reader without JavaScript and in `bills.js` for both lists. `test-website-bills.mjs` compares them.
+- **Never sorted by votes or party,** and never a vote, a result, a theme score or an In the news mark: the files hold
+  none. The usual order is the newest step or floor action first, with ceremonial resolutions last, as in the app.
+- **What a reader searches for stays in the browser.** The view is in the address after `#`, which browsers do not send.
+  Never put it after a `?`: the site's access logs keep that. `viewAddress` in `bills.js` makes every such address, and a
+  check holds it to that. Nothing is stored on the reader's computer.
+- **Search follows the app's** (`Features/BillBoard/BillsSearch.swift`): a bill's number in the usual spellings, or every
+  word of the search in the headline, short titles, topics and life areas.
+- **Accessible:** a real table with sort buttons (`aria-sort`), the new count read out after a change, everything by
+  keyboard, and no meaning by colour alone. On a narrow window each row becomes a block, down to 320 px, and the filters
+  fold away behind a line that says how many are on; the table's roles are written out in the markup because that styling
+  can make a browser drop them.
+- **It says how old it is:** when the list was last checked, with a warning over 3 hours.
+
 ## Design
 
 The site uses Civic Record, the design app 1.2 shipped with, so a shared bill reads like the bill page in the app. The
@@ -136,17 +164,24 @@ node --check website/app.js
 python3 -m http.server 8080 --bind 127.0.0.1 --directory website
 ```
 
+The page of bills needs its files, which only the live site may read, so serve it with
+`node scripts/preview-website.mjs` instead: it answers with the contracts' made-up sample, or with the files of a folder
+you name, and sends the site's Content Security Policy.
+
 Open http://127.0.0.1:8080/, `/support.html`, `/about.html`, `/privacy.html`, `/acceptable-use.html` and
 `/roadmap.html`. `--bind 127.0.0.1` keeps the server off your local network. Only CloudFront serves the share routes
-(`/b/<guid>`, `/share/<guid>`) and the extensionless `/privacy`, `/roadmap`, `/support` and `/about`, and proxies
+(`/b/<guid>`, `/share/<guid>`) and the extensionless `/privacy`, `/roadmap`, `/support`, `/about` and `/bills`, and proxies
 `/public/processed-bill` to the API, so locally `/?guid=<guid>` shows the share shell and then its plain "couldn't
 load" error.
 
-`npm run check` at the root checks `app.js` with `node --check`, runs `scripts/ci/check-website-chrome.mjs` (above),
+`npm run check` at the root checks `app.js` and `bills.js` with `node --check`, runs
+`scripts/ci/check-website-chrome.mjs` (above),
 `scripts/ci/check-security-txt.mjs` ("security.txt", below) and `scripts/ci/test-website-app.mjs`, which loads
 `app.js` in Node and checks the ended note on faked dates (January 3 before and after noon Eastern, February 1,
 resolutions, Passed bills, a later Congress), the action list, the roll-call wording, Report a problem and the source
-link. The infra tests package this directory.
+link. `scripts/ci/test-website-bills.mjs` does the same for `bills.html` and `bills.js`: the words and order of the shared
+stage table, the counts, search, filters, sorting, links to a view, and a file that is missing or old. The infra tests
+package this directory.
 
 ## security.txt
 
@@ -171,13 +206,15 @@ fields and fails from 30 days before `Expires`, with a message that says how to 
 ## Content Security Policy
 
 CloudFront serves every page with `SHARE_SITE_CONTENT_SECURITY_POLICY` from `infra/lib/stacks/share-site.ts`:
-`default-src 'none'`, with `script-src`, `style-src`, `img-src` and `connect-src` limited to `'self'`, plus
+`default-src 'none'`, with `script-src`, `style-src` and `img-src` limited to `'self'`, `connect-src` to `'self'` and the
+public bill files' address (`https://bills.billboard-project.com`, for `bills.js`), plus
 `base-uri 'none'`, `form-action 'none'` and `frame-ancestors 'none'`. The local server sends no policy, so anything
 it blocks works locally and breaks only in production. Do not add:
 
 - inline `<script>` or `<style>` blocks, `style="..."` attributes (in HTML or in markup that `app.js` builds), or `on*`
   handler attributes such as `onclick`;
-- `data:` or `blob:` URIs, or images, scripts, styles or `fetch` calls from any other origin (plain `<a href>` links to
+- `data:` or `blob:` URIs, images, scripts or styles from any other origin, or `fetch` calls to one that is not in
+  `connect-src` (plain `<a href>` links to
   other sites are fine);
 - fonts of any kind, including self-hosted ones (there is no `font-src`);
 - forms, iframes or a `<base>` tag.

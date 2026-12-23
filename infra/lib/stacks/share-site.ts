@@ -14,6 +14,7 @@ import * as wafv2 from "aws-cdk-lib/aws-wafv2";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { SHARE_SITE_RATE_LIMIT_PER_5_MINUTES } from "../config/abuse-limits";
+import { PUBLIC_BILLS_DOMAIN_NAME } from "../config/public-bills-constants";
 import { buildManagedRateLimitedWebAclRules } from "./helpers/waf-rules";
 
 const DEFAULT_SHARE_SITE_SOURCE_PATHS = [
@@ -45,14 +46,15 @@ const resolveShareSiteSourcePath = (scope: Construct): string => {
 
 const txtRecordGroupKey = (recordName?: string): string => recordName ?? "";
 
-// billboard-website loads only its own app.js, styles.css and /assets images, and
-// fetches /public/processed-bill. No inline scripts or styles, no third-party origins.
+// The website loads only its own scripts, styles.css and /assets images. app.js fetches /public/processed-bill, and
+// bills.js the public bill files from their own address (PublicBillsStack), the one other origin it may read. No inline
+// scripts or styles, no third-party origins.
 export const SHARE_SITE_CONTENT_SECURITY_POLICY = [
   "default-src 'none'",
   "script-src 'self'",
   "style-src 'self'",
   "img-src 'self'",
-  "connect-src 'self'",
+  `connect-src 'self' https://${PUBLIC_BILLS_DOMAIN_NAME}`,
   "base-uri 'none'",
   "form-action 'none'",
   "frame-ancestors 'none'",
@@ -211,9 +213,9 @@ function handler(event) {
     return request;
   }
 
-  // Serve the site's pages for their extensionless routes: /privacy, /roadmap, /support (Help) and
-  // /about (How Billboard works), with or without a trailing slash.
-  var pages = { "/privacy": 1, "/roadmap": 1, "/support": 1, "/about": 1 };
+  // Serve the site's pages for their extensionless routes: /privacy, /roadmap, /support (Help), /about
+  // (How Billboard works) and /bills (Where bills stand), with or without a trailing slash.
+  var pages = { "/privacy": 1, "/roadmap": 1, "/support": 1, "/about": 1, "/bills": 1 };
   var page = uri.length > 1 && uri.charAt(uri.length - 1) === "/" ? uri.slice(0, -1) : uri;
   if (pages[page] === 1) {
     request.uri = page + ".html";
