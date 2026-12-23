@@ -58,6 +58,10 @@ Rules the page keeps:
 - **Vetoed** (project decision 2026-11-19): a response with `vetoed: true` is stamped Vetoed, in the Failed colour with
   a single rule, whatever status it keeps (Passed, or Failed once an override fails), and never a law. Like any
   outcome it stands over the ended stamp, as app 1.3 plans to.
+- **Passed House and Passed Senate** (UX-38): a Passed bill that has passed one chamber only says which, in the Passed
+  colour, by app 1.3's rule. The chamber the bill began in has a dated passage among its actions (code 8000 for the
+  House, 17000 for the Senate) and the other chamber has none. A simple resolution is one chamber's own, so it reads
+  Passed, as does a bill whose actions record no passage.
 - **The ended note** (REL-46), worked out from the date: "The 119th Congress ended on January 3, 2027. This bill
   did not become law. To move forward it would have to be introduced again." A Congress ends at noon Eastern on
   January 3 of the odd year after it, and the text is built from the bill's Congress, so it works for every Congress.
@@ -66,7 +70,9 @@ Rules the page keeps:
   that became law, or whose actions say so, never gets it, and nor does a status the page does not know. Simple and
   concurrent resolutions never become law: a passed one gets none, an unpassed one "This resolution was not agreed
   to". Joint resolutions say "This joint resolution did not become law". With the note, a New or Updated bill is
-  stamped "Ended with the 119th Congress", as app 1.3 plans to.
+  stamped "Ended with the 119th Congress", as app 1.3 plans to. From February 1 a line above the note says how far a
+  bill got that passed one chamber only and never reached the President: "Passed the House only." or "Passed the
+  Senate only."
 - **Never shown:** Billboard users' votes or results (the public response carries none, INT-11), the AI's theme
   scores (`civicProfile`) and the In the news fields (`isPriority`, `priorityRank`, `priorityReason`), although the
   public response carries the last two.
@@ -145,8 +151,8 @@ load" error.
 `npm run check` at the root checks `app.js` with `node --check`, runs `scripts/ci/check-website-chrome.mjs` (above),
 `scripts/ci/check-security-txt.mjs` ("security.txt", below) and `scripts/ci/test-website-app.mjs`, which loads
 `app.js` in Node and checks the ended note on faked dates (January 3 before and after noon Eastern, February 1,
-resolutions, Passed bills, a later Congress), the action list, the roll-call wording, Report a problem and the source
-link. The infra tests package this directory.
+resolutions, Passed bills, a later Congress), the one-chamber stamps and line, the action list, the roll-call wording,
+Report a problem and the source link. The infra tests package this directory.
 
 ## security.txt
 
