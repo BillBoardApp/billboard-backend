@@ -136,9 +136,9 @@ adds an alarm changes both places in this file.
    and globally unique bucket names (the operator scripts in `../services/scripts` and
    `../scripts/ci/build-release.sh` default to the bucket names too). Review `lib/config/abuse-limits.ts`: it holds the
    production service's limits and switch positions.
-2. Change the domain in `lib/config/email-constants.ts`, the share site's domain, and the public bill files' address
-   (`PUBLIC_BILLS_DOMAIN_NAME` in `lib/config/public-bills-constants.ts`), and the App Attest app ID
-   (team and bundle ID) in `../services/src/shared/appAttest/config.ts`.
+2. Change the domain in `lib/config/email-constants.ts`, the share site's domain, the public bill files' address
+   (`PUBLIC_BILLS_DOMAIN_NAME` in `lib/config/public-bills-constants.ts`, and `../website/bills.js`), and the App Attest
+   app ID (team and bundle ID) in `../services/src/shared/appAttest/config.ts`.
 3. Bootstrap the account (`npx cdk bootstrap`), create a GitHub OIDC provider if you deploy from Actions, and
    authorize your Slack workspace in AWS Chatbot.
 4. Create the secrets the stacks read but do not create: `CongressAPIKey` (an api.data.gov key for Congress.gov) and

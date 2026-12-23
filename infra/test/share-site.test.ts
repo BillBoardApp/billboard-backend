@@ -4,6 +4,7 @@ import * as ddb from "aws-cdk-lib/aws-dynamodb";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { SHARE_SITE_RATE_LIMIT_PER_5_MINUTES } from "../lib/config/abuse-limits";
+import { PUBLIC_BILLS_DOMAIN_NAME, PUBLIC_BILLS_PREFIX } from "../lib/config/public-bills-constants";
 import { BILL_PRIORITY_TABLE_PARTITION_KEY } from "../lib/config/priority-service-constants";
 import { SharedInfraStack } from "../lib/stacks/shared-infra";
 import { UserAPIServiceStack } from "../lib/stacks/user-api-service";
@@ -219,12 +220,23 @@ describe("ShareSiteStack", () => {
       });
     });
 
+    // The one other origin is the public bill files' address, and only to read data from: bills.js names the same one.
+    test("the page of bills may read the public bill files, and nothing may load from anywhere else", () => {
+      const filesOrigin = `https://${PUBLIC_BILLS_DOMAIN_NAME}`;
+      expect(SHARE_SITE_CONTENT_SECURITY_POLICY).toBe(
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; " +
+          `connect-src 'self' ${filesOrigin}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+      );
+      const script = fs.readFileSync(path.join(__dirname, "../../website/bills.js"), "utf8");
+      expect(script).toContain(`const FILES_URL = "${filesOrigin}/${PUBLIC_BILLS_PREFIX}";`);
+    });
+
     test("serves a same-origin CSP alongside the standard security headers", () => {
       expect(SHARE_SITE_CONTENT_SECURITY_POLICY).toContain("default-src 'none'");
       ["script-src", "style-src", "img-src", "connect-src"].forEach((directive) => {
         expect(SHARE_SITE_CONTENT_SECURITY_POLICY).toContain(`${directive} 'self'`);
       });
-      expect(SHARE_SITE_CONTENT_SECURITY_POLICY).not.toMatch(/https?:|unsafe-inline|unsafe-eval|\*/);
+      expect(SHARE_SITE_CONTENT_SECURITY_POLICY).not.toMatch(/http:|unsafe-inline|unsafe-eval|\*/);
 
       // The site's policy, and security.txt's, which adds only its Content-Type (next test).
       const policies = template.findResources("AWS::CloudFront::ResponseHeadersPolicy");
@@ -357,7 +369,9 @@ describe("ShareSiteStack", () => {
           "support.html",
           "about.html",
           "acceptable-use.html",
+          "bills.html",
           "app.js",
+          "bills.js",
           "styles.css",
           "robots.txt",
           "favicon.ico",
@@ -387,6 +401,9 @@ describe("ShareSiteStack", () => {
       expect(rewrite("/support.html")).toBe("/support.html");
       expect(rewrite("/about")).toBe("/about.html");
       expect(rewrite("/about/")).toBe("/about.html");
+      expect(rewrite("/bills")).toBe("/bills.html");
+      expect(rewrite("/bills/")).toBe("/bills.html");
+      expect(rewrite("/bills/119")).toBe("/index.html");
       expect(rewrite("/b/some-guid")).toBe("/index.html");
       expect(rewrite("/share/some-guid")).toBe("/index.html");
       expect(rewrite("/")).toBe("/index.html");

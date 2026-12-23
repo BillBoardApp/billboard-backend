@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Billboard - Where bills stand</title>
+    <meta
+      name="description"
+      content="See where every bill in Congress stands: in committee, waiting for a vote, passed, approved or rejected."
+    />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#0b1d3a" />
+    <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="masthead">
+      <div class="masthead-inner">
+        <div class="masthead-bar">
+          <a href="/" class="wordmark" aria-label="Billboard home"
+            ><span class="wordmark-bill">Bill</span><span class="wordmark-board">board</span></a
+          >
+          <nav class="site-nav" aria-label="Primary navigation">
+            <a href="/">Home</a>
+            <a href="/roadmap.html">Roadmap</a>
+            <a href="/privacy.html">Privacy</a>
+            <a href="/support.html">Help</a>
+          </nav>
+        </div>
+        <div class="masthead-rule" aria-hidden="true"></div>
+      </div>
+    </header>
+
+    <main class="page">
+      <header class="page-front">
+        <h1 id="bills-title" class="page-title">Where bills stand</h1>
+        <p class="lead">Every bill in Congress, grouped by how far it got.</p>
+      </header>
+
+      <div class="double-rule" aria-hidden="true"></div>
+
+      <!-- The groups and their words are the shared stage table's (contracts/tables/bill-stages.v1.json), word for word.
+           bills.js turns this list into buttons with counts, in the words for the Congress that is picked. -->
+      <h2 class="visually-hidden">Group</h2>
+      <ul id="bills-groups" class="bills-groups">
+        <li>
+          <span class="name">In committee</span>
+          <span class="bills-group-meaning">With a committee, or not yet lined up for a vote.</span>
+        </li>
+        <li>
+          <span class="name">Waiting for a vote</span>
+          <span class="bills-group-meaning"
+            >Ready for the House or Senate to vote on. Includes bills both passed in different forms.</span
+          >
+        </li>
+        <li>
+          <span class="name">Passed one chamber</span>
+          <span class="bills-group-meaning">The House or the Senate said yes. The other has not yet.</span>
+        </li>
+        <li>
+          <span class="name">Approved</span>
+          <span class="bills-group-meaning">Became law, or passed all the votes it needs.</span>
+        </li>
+        <li>
+          <span class="name">Rejected</span>
+          <span class="bills-group-meaning">Voted down, set aside by a vote, or vetoed.</span>
+        </li>
+      </ul>
+
+      <noscript>
+        <p class="bills-noscript">
+          This list needs JavaScript. You can also search every bill on
+          <a href="https://www.congress.gov/">Congress.gov</a>.
+        </p>
+      </noscript>
+
+      <!-- Shown by bills.js, which fills it in. There is no form: nothing here is ever sent. -->
+      <section id="bills-list" class="bills-list hidden" aria-labelledby="bills-title">
+        <div id="bills-tools" class="bills-tools hidden">
+          <div class="bills-field bills-field-search">
+            <label for="bills-search">Bill number, name or topic</label>
+            <input id="bills-search" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" />
+          </div>
+          <div class="bills-field">
+            <label for="bills-congress">Congress</label>
+            <select id="bills-congress"></select>
+          </div>
+          <details id="bills-filters" class="bills-filters" open>
+            <summary id="bills-filters-label">Filters</summary>
+            <div class="bills-filter-fields">
+              <div class="bills-field">
+                <label for="bills-topic">Topic or life area</label>
+                <select id="bills-topic">
+                  <option value="">All</option>
+                </select>
+              </div>
+              <div class="bills-field">
+                <label for="bills-started">Started in</label>
+                <select id="bills-started">
+                  <option value="">House or Senate</option>
+                  <option value="house">House</option>
+                  <option value="senate">Senate</option>
+                </select>
+              </div>
+              <div class="bills-field">
+                <label for="bills-kind">Bills or resolutions</label>
+                <select id="bills-kind">
+                  <option value="">Both</option>
+                  <option value="bills">Bills</option>
+                  <option value="resolutions">Resolutions</option>
+                </select>
+              </div>
+              <fieldset class="bills-field bills-dates">
+                <legend>Introduced between</legend>
+                <input id="bills-introduced-from" type="date" aria-label="From" />
+                <input id="bills-introduced-to" type="date" aria-label="To" />
+              </fieldset>
+              <fieldset class="bills-field bills-dates">
+                <legend>Latest step between</legend>
+                <input id="bills-latest-from" type="date" aria-label="From" />
+                <input id="bills-latest-to" type="date" aria-label="To" />
+              </fieldset>
+              <label class="bills-check">
+                <input id="bills-ceremonial" type="checkbox" />
+                Leave out ceremonial resolutions
+              </label>
+              <button id="bills-clear" type="button" class="text-button">Clear filters</button>
+            </div>
+          </details>
+        </div>
+
+        <div class="bills-bar">
+          <p id="bills-count" class="bills-count" role="status"></p>
+          <button id="bills-copy" type="button" class="text-button hidden">Copy link to this view</button>
+          <span id="bills-copied" class="visually-hidden" role="status"></span>
+        </div>
+        <p id="bills-left-out" class="ai-note hidden"></p>
+        <p id="bills-ai-note" class="ai-note hidden">Headlines are written with AI from the official text.</p>
+
+        <p id="bills-error" class="bills-notice hidden" role="alert">
+          We couldn’t load the bills. <button id="bills-retry" type="button" class="text-button">Try again</button>, or
+          <a href="https://www.congress.gov/">search on Congress.gov</a>.
+        </p>
+        <p id="bills-empty" class="bills-notice hidden">No bills match. Try fewer filters.</p>
+
+        <!-- The roles are written out because styles.css turns the table into blocks on a narrow window, and a browser
+             may then no longer call it a table. -->
+        <table id="bills-table" class="bills-table hidden" role="table" aria-labelledby="bills-title">
+          <thead role="rowgroup">
+            <tr role="row">
+              <th scope="col" role="columnheader" data-sort="number"><button type="button">Number</button></th>
+              <th scope="col" role="columnheader">Headline</th>
+              <th scope="col" role="columnheader">Topic</th>
+              <th scope="col" role="columnheader" data-sort="introduced"><button type="button">Introduced</button></th>
+              <th scope="col" role="columnheader" data-sort="latest"><button type="button">Latest step</button></th>
+            </tr>
+          </thead>
+          <tbody id="bills-rows" role="rowgroup"></tbody>
+        </table>
+        <button id="bills-more" type="button" class="button bills-more hidden">Show 50 more</button>
+        <p id="bills-checked" class="bills-checked"></p>
+      </section>
+
+      <p class="bills-app-note">
+        Vote on bills in the Billboard app. Results are shown only in the app.
+        <a href="https://apps.apple.com/app/id6757132060" target="_blank" rel="noreferrer">Download on the App Store</a>
+      </p>
+    </main>
+
+    <footer class="site-footer">
+      <p>
+        Billboard is open source under the
+        <a href="https://www.apache.org/licenses/LICENSE-2.0">Apache License 2.0</a>. Read the code on GitHub:
+        <a href="https://github.com/BillBoardApp/billboard-ios">the iOS app</a> and
+        <a href="https://github.com/BillBoardApp/billboard-backend">the service and this website</a>.
+      </p>
+      <p>Billboard is an independent project and is not affiliated with Congress or any government agency.</p>
+      <ul class="footer-links">
+        <li><a href="/about.html">How Billboard works</a></li>
+        <li><a href="/support.html">Help</a></li>
+        <li><a href="/privacy.html">Privacy</a></li>
+        <li><a href="/acceptable-use.html">Acceptable use</a></li>
+        <li><a href="https://github.com/BillBoardApp/billboard-backend/blob/main/CODE_OF_CONDUCT.md">Code of conduct</a></li>
+        <li><a href="https://github.com/BillBoardApp/billboard-backend/blob/main/CONTRIBUTING.md">Contributing</a></li>
+        <li><a href="https://github.com/BillBoardApp/billboard-backend/blob/main/TRADEMARKS.md">Trademarks</a></li>
+        <li><a href="https://github.com/BillBoardApp/billboard-backend/security/policy">Report a security problem</a></li>
+      </ul>
+    </footer>
+
+    <script src="/bills.js" defer></script>
+  </body>
+</html>
