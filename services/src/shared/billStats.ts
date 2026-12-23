@@ -129,6 +129,8 @@ export type BillStatsResponse = {
   reasonBreakdown: BillReasonBreakdown;
   /** Added by toServedStats on every 200 body of GET /bill-stats; never stored. */
   comparison?: BillStatsComparison;
+  /** Added by holdSmallResults for a bill under the floor in all: every count is 0, whatever it is. Never stored. */
+  totalsWithheld?: true;
 };
 
 type ScopedBuckets = {
@@ -599,6 +601,84 @@ export function withComparison(stats: BillStatsResponse): BillStatsResponse {
  */
 export function toServedStats(stats: BillStatsResponse): BillStatsResponse {
   return withComparison(withCountedReasons(withEqualWeights(applyStatsSampleFloor(stats))));
+}
+
+/** A group's counts without its abstentions: `votes` is then its Yea and Nay votes. */
+function withoutAbstentions(bucket: VoteBucket): VoteBucket {
+  return equalWeightBucket({ ...bucket, votes: bucket.decisionVotes, abstain: 0 });
+}
+
+function withoutAbstentionsInScope<T extends ScopeWithSegments>(scope: T): T {
+  return {
+    ...scope,
+    totals: withoutAbstentions(scope.totals),
+    segments: {
+      verified: withoutAbstentions(scope.segments.verified),
+      selfAttested: withoutAbstentions(scope.segments.selfAttested),
+    },
+  };
+}
+
+/** 1 to STATS_MIN_DECISION_VOTES - 1: a group with votes, too few to show. */
+const isSmallGroup = (decisionVotes: number): boolean => decisionVotes > 0 && decisionVotes < STATS_MIN_DECISION_VOTES;
+
+/**
+ * A side's reasons, or none when 1 to 4 of its voters did not give one of them: its voteCount minus that reason's count
+ * would be those people. Such a reason is one of the side's most common, so all of them go: without it alone, the next
+ * one would read as the main reason.
+ */
+function holdReasons(side: ReasonBreakdownSide): ReasonBreakdownSide {
+  return side.reasons.some(({ count }) => isSmallGroup(side.voteCount - count)) ? { ...side, reasons: [] } : side;
+}
+
+/**
+ * UX-34 L5: the rule the apps draw Results by since 1.2 (VoteResultsFormatting), held by the server too, so an older
+ * app or a direct request gets no more than the page shows. Takes and gives a served body (toServedStats). It leaves no
+ * group of 1 to 4 Yea or Nay voters to work out by subtraction: the voters who are or are not verified, in a state or
+ * district or outside the ones shown, who gave a reason or did not. How a group that is shown split is not held: 5
+ * votes can show as 3 Yea and 2 Nay.
+ *
+ * - Under the floor in all: the body of a bill without votes, the same for the first voter and the fourth, with the
+ *   time of the answer, not of the last vote. It keeps every field, because the apps fail on a missing or null one.
+ * - Everyone minus verified voters is small: both segments are left empty, as the sample floor does.
+ * - Everyone minus the states shown is small: no state and no district.
+ * - Abstentions are counted for everyone only. A smaller group's would give away the ones outside it.
+ * - All but a few of a side gave the same reason: none of that side's reasons (holdReasons). The apps do not hold these.
+ *
+ * It does not say why verified voters or states are left out: "everyone minus them is small" would describe the group
+ * it hides. A body can show that they are left out, and no more.
+ *
+ * The sample floor (applyStatsSampleFloor) has already covered verified voters minus the states shown, and a state
+ * minus its districts shown. Pure and idempotent, but for the time of an answer under the floor.
+ */
+export function holdSmallResults(stats: BillStatsResponse): BillStatsResponse {
+  if (!meetsSampleFloor(stats.totals)) {
+    return { ...withComparison(createEmptyBillStats(stats.billId)), totalsWithheld: true };
+  }
+
+  const everyone = stats.totals.decisionVotes;
+  const inStates = Object.values(stats.rollups.byState).reduce((sum, rollup) => sum + decisionVotesOf(rollup), 0);
+  const holdsVerified = isSmallGroup(everyone - stats.segments.verified.decisionVotes);
+  const holdsRegions = isSmallGroup(everyone - inStates);
+  const emptyBucket = withPercentages(createBucket());
+
+  return withComparison({
+    ...stats,
+    segments: holdsVerified
+      ? { verified: emptyBucket, selfAttested: emptyBucket }
+      : withoutAbstentionsInScope({ totals: stats.totals, segments: stats.segments }).segments,
+    rollups: holdsRegions
+      ? { byState: {}, byDistrict: {} }
+      : {
+          byState: mapValues(stats.rollups.byState, withoutAbstentionsInScope),
+          byDistrict: mapValues(stats.rollups.byDistrict, withoutAbstentionsInScope),
+        },
+    reasonBreakdown: {
+      ...stats.reasonBreakdown,
+      yea: holdReasons(stats.reasonBreakdown.yea),
+      nay: holdReasons(stats.reasonBreakdown.nay),
+    },
+  });
 }
 
 /** Bill stats with the sample floor applied: safe to cache and serve. */

@@ -590,8 +590,13 @@ const STATS_MUST_ACCEPT = [
     "companion stats with comparison (scope=companions)",
     (stats) => ({ ...stats, companionBillIds: ["BILLS-119hr1285", "BILLS-119s570"] }),
   ],
+  [BILL_STATS, "results held back (UX-34 L5)", (stats) => ({ ...stats, totalsWithheld: true })],
 ];
 const STATS_MUST_REJECT = [
+  [BILL_STATS, "a totalsWithheld on results that are not held", (stats) => ({ ...stats, totalsWithheld: false })],
+  // Apps 1.2 and 1.3 cannot read a body without totals, so results under the floor are sent as zeros.
+  [BILL_STATS, "results held back by leaving totals out", without("totals")],
+  [BILL_STATS, "results held back by a null in totals", (stats) => ({ ...stats, totals: { ...stats.totals, yea: null } })],
   [BILL_STATS, "a null comparison", (stats) => ({ ...stats, comparison: null })],
   [BILL_STATS, "a comparison with an undeclared field", withComparison((c) => ({ ...c, selfAttested: c.allUsers }))],
   [BILL_STATS, "a comparison without allUsers", withComparison(without("allUsers"))],

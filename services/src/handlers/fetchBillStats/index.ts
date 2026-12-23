@@ -10,6 +10,7 @@ import {
   computeFreshCompanionStats,
   computeRawCompanionStats,
   createEmptyBillStats,
+  holdSmallResults,
   isCountedVote,
   readStoredStats,
   toServedStats,
@@ -38,6 +39,17 @@ const FEEDBACK_TABLE_NAME = process.env.FEEDBACK_TABLE_NAME?.trim();
 const FEEDBACK_PARTITION_KEY = process.env.FEEDBACK_PARTITION_KEY ?? "userId";
 const FEEDBACK_SORT_KEY = process.env.FEEDBACK_SORT_KEY ?? "billId";
 const FEEDBACK_BILL_ID_INDEX_NAME = process.env.FEEDBACK_BILL_ID_INDEX_NAME?.trim();
+
+/**
+ * UX-34 L5: "true" holds back every result of a group with 1 to 4 Yea or Nay votes (holdSmallResults); anything else
+ * serves them as before. A bill in a companion group then has one published result, the group's, under either bill and
+ * scope: the group's minus one bill's own would be the people who voted on the other bill only. So the bill's own
+ * votes are not a fallback either: a group, or its stats, that cannot be read answers 500, as the results gate does
+ * (resultsNotServed).
+ */
+const HOLD_SMALL_RESULTS = process.env.HOLD_SMALL_RESULTS?.trim() === "true";
+/** How a warning about an unreadable group ends: the bill's own stats answer then, unless small results are held. */
+const OWN_STATS_INSTEAD = HOLD_SMALL_RESULTS ? "" : "; answering with the bill's own stats";
 
 const COMPANION_GROUPS_MAX_AGE_MS = 60_000;
 const COMPUTED_GROUP_STATS_MAX_AGE_MS = 60_000;
@@ -147,10 +159,23 @@ function json(statusCode: number, body: Record<string, unknown>) {
 
 /**
  * Every 200 body goes through toServedStats (2C, INT-08): weighted* equal to the plain counts (also
- * for payloads cached at the old 1.25 weight) and the national `comparison` block.
+ * for payloads cached at the old 1.25 weight) and the national `comparison` block. Then, when the
+ * switch is on, holdSmallResults (UX-34 L5).
  */
 function served(stats: BillStatsResponse, extra: Record<string, unknown> = {}) {
-  return json(200, { ...toServedStats(stats), ...extra });
+  const body = toServedStats(stats);
+  return json(200, { ...(HOLD_SMALL_RESULTS ? holdSmallResults(body) : body), ...extra });
+}
+
+/**
+ * 500 when a read that decides whether results may be served failed. It is an answer, not a thrown error, so the
+ * function's Errors alarm never counts it: this metric is what Billboard-BillStats-ResultsGateReadFailed watches
+ * (RUNBOOK 17.4).
+ */
+function resultsNotServed(message: string, fields: Record<string, unknown>) {
+  logger.error(message, fields);
+  emitEmbeddedMetric(RESULTS_METRIC_NAMESPACE, "ResultsGateReadFailed", 1);
+  return json(500, { error: "Internal server error" });
 }
 
 /** "bill" when the parameter is absent or empty, null when it is not one of STATS_SCOPES. */
@@ -160,8 +185,8 @@ function parseScope(raw: unknown): StatsScope | null {
   return (STATS_SCOPES as readonly string[]).includes(value) ? (value as StatsScope) : null;
 }
 
-/** The bill's companion group, or undefined when it has none (or the groups cannot be read). */
-async function companionGroupOf(billId: string): Promise<CompanionGroupV1 | undefined> {
+/** The bill's companion group, undefined when it has none, or null when the groups cannot be read. */
+async function companionGroupOf(billId: string): Promise<CompanionGroupV1 | undefined | null> {
   if (!companionDao) return undefined;
   const plain = plainBillGuid(billId);
   if (!plain) return undefined;
@@ -172,9 +197,9 @@ async function companionGroupOf(billId: string): Promise<CompanionGroupV1 | unde
     }
     return companionIndexFor.index.get(plain);
   } catch (error) {
-    logger.warn("Could not read the companion groups; answering with the bill's own stats", { error });
+    logger.warn(`Could not read the companion groups${OWN_STATS_INSTEAD}`, { error });
     emitEmbeddedMetric(COMPANION_METRIC_NAMESPACE, "CompanionGroupsReadFailed", 1);
-    return undefined;
+    return null;
   }
 }
 
@@ -537,7 +562,7 @@ async function companionGroupStats(
     logger.warn(
       cached
         ? "Could not fold the companion group's votes; answering with the older stored group stats"
-        : "Could not fold the companion group's votes; answering with the bill's own stats",
+        : `Could not fold the companion group's votes${OWN_STATS_INSTEAD}`,
       { statsKey, error },
     );
     return cached;
@@ -579,15 +604,15 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
     try {
       caller = await readCallerVotes(userId, [...new Set([...(group?.memberGuids ?? []), plain, billId])]);
     } catch (error) {
-      logger.error("Could not read the caller's vote; not serving the bill stats", { error });
-      // An answer, not a thrown error, so the function's Errors alarm never counts it: this metric is what
-      // Billboard-BillStats-ResultsGateReadFailed watches (RUNBOOK 17.4).
-      emitEmbeddedMetric(RESULTS_METRIC_NAMESPACE, "ResultsGateReadFailed", 1);
-      return json(500, { error: "Internal server error" });
+      return resultsNotServed("Could not read the caller's vote; not serving the bill stats", { error });
     }
     if (!caller.unlocked) {
       emitEmbeddedMetric(RESULTS_METRIC_NAMESPACE, "ResultsLocked", 1);
       return json(403, { error: "RESULTS_LOCKED", message: "Vote or abstain on this bill to see its results." });
+    }
+
+    if (HOLD_SMALL_RESULTS && group === null) {
+      return resultsNotServed("Could not read the companion groups; not serving the bill stats", { billId });
     }
 
     const forceRefresh = parseForceRefresh(event?.queryStringParameters?.forceRefresh);
@@ -597,7 +622,8 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
     // REL-48: with forceRefresh=true, stats that hold the caller's vote on either member even before
     // billStatsAggregator has stored it in the group's document (callerGroupVotedAtMs,
     // groupStatsWithCallerVote). Apps 1.1 and 1.2 ask this for every grouped bill, under its primary.
-    if (scope === "companions") {
+    // While small results are held, scope=bill on a grouped bill gets the same answer (HOLD_SMALL_RESULTS).
+    if (scope === "companions" || (HOLD_SMALL_RESULTS && group)) {
       const groupVotedAtMs = group && forceRefresh ? callerGroupVotedAtMs(caller, group) : undefined;
       const stats = group
         ? await companionGroupStats(
@@ -607,6 +633,9 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
         : null;
       if (group && stats) {
         return served(stats, { billId, companionBillIds: [...group.memberGuids] });
+      }
+      if (HOLD_SMALL_RESULTS && group) {
+        return resultsNotServed("Could not read the companion group's votes; not serving the bill stats", { billId });
       }
     }
 
