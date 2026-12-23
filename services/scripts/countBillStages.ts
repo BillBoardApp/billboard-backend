@@ -9,8 +9,8 @@
 //   - every reported bill, and every bill whose text says a committee reported it without one of the codes the rule
 //     reads (the government's list of those codes says it is not complete). Neither changes a bill's group, as reported
 //     and committee bills share one;
-//   - every bill its chamber put aside for good (tabled, or postponed indefinitely) that counts as in committee, which
-//     is not quite true of it;
+//   - every bill its chamber put aside for good without a vote on that (tabled by consent or through a rule, or postponed
+//     indefinitely), which counts as in committee, and that is not quite true of it;
 //   - every bill presented to the President without a passage by both chambers in its actions: a vote is missing there,
 //     or congress.gov made a mistake;
 //   - with --list <stage>, every bill of that stage, with its days and its latest action.

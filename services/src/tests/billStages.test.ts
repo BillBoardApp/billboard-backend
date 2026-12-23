@@ -133,13 +133,41 @@ describe("billStageFacts (STAGE-VIEW)", () => {
         "Laid on the table.",
         "UNANIMOUS CONSENT REQUEST - Mr. Smith asked unanimous consent that H. Res. 1377 be laid on the table. " +
           "Agreed to without objection.",
-        "On motion to table Agreed to by the Yeas and Nays: 215 - 207, 2 Present (Roll no. 223).",
-      ])("takes a resolution the House tabled off the calendar: %s", (text) => {
+      ])("takes a resolution the House tabled without a vote on it off the calendar: %s", (text) => {
         const tabled = line("2025-09-03", "Floor", "H30000", text);
         expect(stageOf("hres", [tabled, ...onHouseCalendar])).toMatchObject({
           stage: "committee",
           stageOn: "2025-04-07",
         });
+      });
+
+      it.each([
+        "On motion to table Agreed to by the Yeas and Nays: 215 - 207, 2 Present (Roll no. 223).",
+        "On motion to table Agreed to by voice vote.",
+      ])("counts a resolution the House voted to table as tabled, that day: %s", (text) => {
+        // As the House's own lines end: the paperwork after the vote is the latest line.
+        const paperwork = line(
+          "2025-09-03",
+          "Floor",
+          "H38310",
+          "Motion to reconsider laid on the table Agreed to without objection.",
+        );
+        const tabled = line("2025-09-03", "Floor", "H30000", text);
+        expect(stageOf("hres", [paperwork, tabled, ...onHouseCalendar])).toMatchObject({
+          stage: "tabled",
+          stageOn: "2025-09-03",
+        });
+      });
+
+      it("keeps the vote on the measure itself when the House also tabled a motion about it", () => {
+        const tabledMotion = line("2025-09-03", "Floor", "H30000", "On motion to table Agreed to by voice vote.");
+        const failed = line(
+          "2025-09-04",
+          "Floor",
+          "9000",
+          "Failed of passage/not agreed to in House: On agreeing to the resolution Failed by voice vote.",
+        );
+        expect(stageOf("hres", [failed, tabledMotion, ...onHouseCalendar]).stage).toBe("failed");
       });
 
       it.each([
@@ -626,6 +654,7 @@ describe("the shared stage table (contracts/tables/bill-stages.v1.json)", () => 
     ["passed_house", "passed_one", "passed_one"],
     ["passed_senate", "passed_one", "passed_one"],
     ["failed", "rejected", "rejected"],
+    ["tabled", "rejected", "rejected"],
     ["calendar", "waiting", "ended"],
     ["reported", "in_committee", "ended"],
     ["committee", "in_committee", "ended"],

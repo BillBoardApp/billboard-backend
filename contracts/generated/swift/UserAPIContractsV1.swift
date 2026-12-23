@@ -816,6 +816,7 @@ nonisolated enum UserAPIContractsV1 {
             BillStageEntry(stage: "passed_house", group: "passed_one", endedGroup: "passed_one"),
             BillStageEntry(stage: "passed_senate", group: "passed_one", endedGroup: "passed_one"),
             BillStageEntry(stage: "failed", group: "rejected", endedGroup: "rejected"),
+            BillStageEntry(stage: "tabled", group: "rejected", endedGroup: "rejected"),
             BillStageEntry(stage: "calendar", group: "waiting", endedGroup: "ended"),
             BillStageEntry(stage: "reported", group: "in_committee", endedGroup: "ended"),
             BillStageEntry(stage: "committee", group: "in_committee", endedGroup: "ended")
@@ -841,7 +842,11 @@ nonisolated enum UserAPIContractsV1 {
                 title: "Approved",
                 meaning: "Became law, or passed all the votes it needs."
             ),
-            BillStageGroupEntry(group: "rejected", title: "Rejected", meaning: "Voted down or vetoed.")
+            BillStageGroupEntry(
+                group: "rejected",
+                title: "Rejected",
+                meaning: "Voted down, set aside by a vote, or vetoed."
+            )
         ],
         endedGroups: [
             BillStageGroupEntry(
@@ -859,7 +864,11 @@ nonisolated enum UserAPIContractsV1 {
                 title: "Approved",
                 meaning: "Became law, or passed all the votes it needs."
             ),
-            BillStageGroupEntry(group: "rejected", title: "Rejected", meaning: "Voted down or vetoed.")
+            BillStageGroupEntry(
+                group: "rejected",
+                title: "Rejected",
+                meaning: "Voted down, set aside by a vote, or vetoed."
+            )
         ]
     )
 }

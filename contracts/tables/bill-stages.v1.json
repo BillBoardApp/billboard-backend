@@ -8,6 +8,7 @@
     { "stage": "passed_house", "group": "passed_one", "endedGroup": "passed_one" },
     { "stage": "passed_senate", "group": "passed_one", "endedGroup": "passed_one" },
     { "stage": "failed", "group": "rejected", "endedGroup": "rejected" },
+    { "stage": "tabled", "group": "rejected", "endedGroup": "rejected" },
     { "stage": "calendar", "group": "waiting", "endedGroup": "ended" },
     { "stage": "reported", "group": "in_committee", "endedGroup": "ended" },
     { "stage": "committee", "group": "in_committee", "endedGroup": "ended" }
@@ -36,7 +37,7 @@
     {
       "group": "rejected",
       "title": "Rejected",
-      "meaning": "Voted down or vetoed."
+      "meaning": "Voted down, set aside by a vote, or vetoed."
     }
   ],
   "endedGroups": [
@@ -58,7 +59,7 @@
     {
       "group": "rejected",
       "title": "Rejected",
-      "meaning": "Voted down or vetoed."
+      "meaning": "Voted down, set aside by a vote, or vetoed."
     }
   ]
 }

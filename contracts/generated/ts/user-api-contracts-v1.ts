@@ -43,8 +43,8 @@ export type CivicProfileAxisV1 = (typeof CIVIC_PROFILE_AXES_V1)[number];
  * How far a bill got, the first of these that fits: law, it became law; vetoed, its veto stands; failed, its latest
  * vote on the bill failed; adopted, a simple resolution its chamber agreed to; passed_both, both chambers passed the
  * same text; passed_both_differ, both passed it and have not yet agreed on one text; passed_house and passed_senate,
- * that chamber alone passed it; calendar, a chamber can take it up; reported, a committee sent it on; committee, none
- * of these.
+ * that chamber alone passed it; tabled, its chamber voted to lay it on the table, which ends it without a vote on the
+ * bill itself; calendar, a chamber can take it up; reported, a committee sent it on; committee, none of these.
  */
 export const BILL_STAGE_VALUES_V1 = [
   "law",
@@ -55,6 +55,7 @@ export const BILL_STAGE_VALUES_V1 = [
   "passed_house",
   "passed_senate",
   "failed",
+  "tabled",
   "calendar",
   "reported",
   "committee",
@@ -931,6 +932,7 @@ export const BILL_STAGE_TABLE_V1: BillStageTableV1 = {
     { "stage": "passed_house", "group": "passed_one", "endedGroup": "passed_one" },
     { "stage": "passed_senate", "group": "passed_one", "endedGroup": "passed_one" },
     { "stage": "failed", "group": "rejected", "endedGroup": "rejected" },
+    { "stage": "tabled", "group": "rejected", "endedGroup": "rejected" },
     { "stage": "calendar", "group": "waiting", "endedGroup": "ended" },
     { "stage": "reported", "group": "in_committee", "endedGroup": "ended" },
     { "stage": "committee", "group": "in_committee", "endedGroup": "ended" }
@@ -959,7 +961,7 @@ export const BILL_STAGE_TABLE_V1: BillStageTableV1 = {
     {
       "group": "rejected",
       "title": "Rejected",
-      "meaning": "Voted down or vetoed."
+      "meaning": "Voted down, set aside by a vote, or vetoed."
     }
   ],
   "endedGroups": [
@@ -981,7 +983,7 @@ export const BILL_STAGE_TABLE_V1: BillStageTableV1 = {
     {
       "group": "rejected",
       "title": "Rejected",
-      "meaning": "Voted down or vetoed."
+      "meaning": "Voted down, set aside by a vote, or vetoed."
     }
   ]
 };

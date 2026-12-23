@@ -156,6 +156,12 @@ const PUT_ASIDE = [
   /\basked unanimous consent that [hs]\.[^,]*\d be laid on the table\. agreed to\b/i,
 ];
 export const isPutAsideAction = (action: LooseAction): boolean => PUT_ASIDE.some((form) => form.test(textOf(action)));
+/**
+ * The House voted, by roll call or by voice, to lay the measure itself on the table: that ends it, so it counts with the
+ * rejected (project decision 2026-12-22). A measure tabled by consent or through a rule for something else, and one the
+ * Senate postponed, had no such vote and stays where it was.
+ */
+const isTabledByVote = (action: LooseAction): boolean => /^on motion to table agreed to\b/i.test(textOf(action));
 
 /**
  * A committee sent the bill on: 5000 and H12200 in the House, 14000 in the Senate, and 1010 and H12100 for a bill a House
@@ -226,6 +232,7 @@ const stageAndDay = (input: BillStageInput, actions: LooseAction[]): [BillStageV
   }
   if (passedFirst !== null) return [first === "house" ? "passed_house" : "passed_senate", passedFirst];
 
+  if (actions.some(isTabledByVote)) return ["tabled", firstDay(actions, isTabledByVote)];
   if (actions.some(isCalendarAction) && !actions.some(isPutAsideAction)) {
     return ["calendar", firstDay(actions, isCalendarAction)];
   }
