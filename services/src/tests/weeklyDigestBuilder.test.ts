@@ -66,6 +66,8 @@ interface BuildOptions {
   lifeAreas?: string[];
   followed?: string[];
   watched?: string[];
+  /** The bills with the Bill row the apps save with a vote, which is not a watch. */
+  billRows?: string[];
   votedOn?: string[];
   memberNames?: Record<string, string>;
   /** The bill types the reader chose; default: all. */
@@ -85,7 +87,8 @@ async function build(options: BuildOptions): Promise<WeeklyDigest | null> {
       trackedTopics: options.topics ?? ["Energy"],
       trackedLifeAreas: options.lifeAreas ?? [],
       followedMembers: options.followed ?? [],
-      watchedBillGuids: options.watched ?? [],
+      watchedBillGuids: [...(options.watched ?? []), ...(options.billRows ?? [])],
+      watchRowBillGuids: options.watched ?? [],
       selectedBillContentTypes: options.contentTypes ?? [],
     },
     voteStatesByBillId: new Map(
@@ -373,6 +376,7 @@ describe("member items name their bills, counted over the whole week (S2)", () =
         trackedLifeAreas: [],
         followedMembers: [MEMBER],
         watchedBillGuids: watched.map((bill) => bill.guid),
+        watchRowBillGuids: watched.map((bill) => bill.guid),
         selectedBillContentTypes: [],
       },
       voteStatesByBillId: new Map(),
@@ -792,6 +796,7 @@ describe("your bills this week (yourBills)", () => {
         trackedLifeAreas: [],
         followedMembers: [],
         watchedBillGuids: [],
+        watchRowBillGuids: [],
         selectedBillContentTypes: [],
       },
       voteStatesByBillId: new Map([
@@ -1154,6 +1159,90 @@ describe("a decided bill the user voted on leaves Needs attention (S2)", () => {
     expect(section(digest, "needs_attention")).toEqual([
       expect.objectContaining({ billGuid: guid, reason: "You voted on this before" }),
     ]);
+  });
+});
+
+describe("the Bill row a vote saves chooses the bill as a watch does, and does not say the reader watches it", () => {
+  const GUID = "BILLS-119hr9";
+
+  it.each([
+    ["Updated", "needs_attention", "You voted on this before"],
+    ["New", "needs_attention", "You voted on this"],
+    ["Passed", "moved_this_week", "You voted on this"],
+    ["Failed", "moved_this_week", "You voted on this"],
+    ["Finalized", "moved_this_week", "You voted on this"],
+  ] as const)("a voted %s bill: under %s, %j", async (billStatus, kind, reason) => {
+    // Nothing but the row makes the bill the reader's, except the vote on an Updated one.
+    const options = { items: [entry(GUID, { billStatus, subCategories: [] })], votedOn: [GUID] };
+
+    const digest = await build({ ...options, billRows: [GUID] });
+    expect(items(digest)).toEqual([expect.objectContaining({ billGuid: GUID, reason })]);
+    expect(section(digest, kind)).toHaveLength(1);
+
+    const watched = await build({ ...options, watched: [GUID], billRows: [`${GUID}ih`] });
+    expect(section(watched, kind)).toEqual([
+      expect.objectContaining({ billGuid: GUID, reason: "You're watching this" }),
+    ]);
+  });
+
+  it("a row whose vote does not count (a 1.0 or 1.1 dismissal) says what else makes the bill the reader's", async () => {
+    const digest = await build({
+      items: [entry(GUID), entry("BILLS-119hr10", { subCategories: [] })],
+      billRows: [GUID, "BILLS-119hr10"],
+    });
+    expect(section(digest, "needs_attention")).toEqual([
+      expect.objectContaining({ billGuid: GUID, reason: "Matches your topic: Energy" }),
+      expect.objectContaining({ billGuid: "BILLS-119hr10", reason: undefined }),
+    ]);
+  });
+
+  it("a companion group says so for a Watch row on either bill, else for the vote", async () => {
+    const [house, senate] = ["BILLS-119hr1285", "BILLS-119s570"];
+    const options: BuildOptions = {
+      items: [entry(house), entry(senate, { updatedAt: "2026-03-19T15:00:00.000Z" })],
+      companions: [[house, senate]],
+      billRows: [house],
+      votedOn: [house],
+    };
+
+    expect(items(await build(options))).toEqual([
+      expect.objectContaining({ billGuid: senate, reason: "You voted on this before" }),
+    ]);
+    expect(items(await build({ ...options, watched: [senate] }))).toEqual([
+      expect.objectContaining({ billGuid: senate, reason: "You're watching this" }),
+    ]);
+  });
+
+  it("changes nothing in the brief but the reason", async () => {
+    const statuses = ["New", "Updated", "Passed", "Failed", "Finalized"] as const;
+    const bills = Array.from({ length: 20 }, (_, index) =>
+      entry(`BILLS-119hr${index + 1}`, {
+        billStatus: statuses[index % statuses.length],
+        updatedAt: `2026-03-${15 + (index % 6)}T15:00:00.000Z`,
+        subCategories: index % 3 === 0 ? ["Energy"] : [],
+        cosponsors: index % 4 === 0 ? ["D000001"] : [],
+      }),
+    );
+    const withoutReasons = (digest: WeeklyDigest | null) => ({
+      ...digest,
+      sections: digest!.sections.map((candidate) => ({
+        ...candidate,
+        items: candidate.items.map((item) => ({ ...item, reason: undefined })),
+      })),
+    });
+
+    // Each run of three bills, voted on or not: every status, with and without a topic or followed member.
+    for (let start = 0; start + 3 <= bills.length; start += 1) {
+      const rows = bills.slice(start, start + 3).map((bill) => bill.guid);
+      for (const votedOn of [rows, rows.slice(1), []]) {
+        const options = { items: bills, votedOn, followed: ["D000001"], memberNames: { D000001: "Rep. Jane Doe" } };
+        const byWatch = await build({ ...options, watched: rows });
+        const byVote = await build({ ...options, billRows: rows });
+
+        expect(withoutReasons(byVote)).toEqual(withoutReasons(byWatch));
+        expect(items(byVote).map((item) => item.reason)).not.toContain("You're watching this");
+      }
+    }
   });
 });
 
