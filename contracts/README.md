@@ -76,8 +76,8 @@ How the schemas map to code:
 - Every schema has a fixture, and every fixture validates against its schema. A shared table is its schema's sample
   instead. A few deliberately wrong payloads must be rejected (unknown sub-category or life area, a sponsor name instead of a bioguide ID, an extra field, a committee
   without a chamber, an action without a date, a breakdown without `who`, a relative snapshot URL, a companion group
-  with one member or without a `relationship`, a `vetoed` other than `true`), and the shapes seen on live bills must be
-  accepted (a committee activity without a date, a committee with only subcommittee activities, an action without
+  with one member or without a `relationship`, a `vetoed` other than `true`, any private field of a manifest row on a
+  public bill), and the shapes seen on live bills must be accepted (a committee activity without a date, a committee with only subcommittee activities, an action without
   `text`, a breakdown without `why` or with an extra key, a cosponsor listed twice), as must the companion-group shapes
   clients have to keep decoding (no `companionGroup` or `companionGroups`, an empty list, an unknown `relationship`,
   three members) and each shape without `vetoed`. The recent-actions list must reject any count or other user's vote
@@ -108,6 +108,28 @@ How the schemas map to code:
   routes (method, path and auth) declared in `infra/lib/stacks/user-api-service.ts`. `stackRoutes()` parses that file:
   one `const` per resource from `parent.addResource('segment')`, then `addCognitoMethod`, `addPublicMethod` or
   `x.addMethod`. If the route code is restructured, update `stackRoutes()` in the same change.
+
+## Public bill files
+
+The bill list for people without an account, read by the app's Browse and the website's Where bills stand page.
+`publishPublicBills` writes them every 30 minutes; anyone may read them at `https://bills.billboard-project.com/v1/`.
+
+- `public-bills-index.v1.schema.json` (`index.json`): when the list was last checked, whether the app offers browsing
+  (`browseEnabled`), and for each Congress from the 119th on whether it has ended, how many bills each group of the
+  stage table has, and the name of its file.
+- `public-bills-file.v1.schema.json`: the bills of one Congress (`congress-<n>-<hash>.json`) or of the last 4 weeks
+  (`recent-<hash>.json`). A name changes with the contents, so a reader keeps a file until the index names another.
+- **To read them:** take the index, then a Congress's file, and lay the recent file's bills of that Congress over it by
+  `guid`. A Congress's file is written at most every 6 hours, so the recent file is the newer one. For the first screen
+  the recent file alone is enough. A pair of identical bills (`companionGroups`) counts once, in the group of the bill
+  whose stage comes first in the stage table.
+- **Only named fields.** A public bill has the fields of its manifest row that are public records or Billboard's own
+  headline, topics and life areas, and its `group`. It never has votes, results, theme scores, In the news marks,
+  sponsors or cosponsors; `check-contracts.mjs` and the handler's test refuse each of them. A new field on a manifest row
+  stays private until it is added here.
+- A change that breaks readers gets a new version and a new folder (`v2/`); the old files stay while an app reads them.
+- The two samples in `fixtures/entities/` are made up and fit together: the index sample's first Congress counts the
+  bills of the file sample.
 
 ## Companion groups (APPF-23)
 

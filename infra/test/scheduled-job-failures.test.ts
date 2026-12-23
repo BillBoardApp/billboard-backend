@@ -138,7 +138,7 @@ describe('every schedule has a dead-letter queue (C1.1)', () => {
   const schedules = resourcesOfType('AWS::Scheduler::Schedule');
 
   // CB-07 added SignUpFilterCheckSchedule (always ENABLED; its switch decides whether a run does anything).
-  test('the app has exactly 7 EventBridge rules and 4 Scheduler schedules', () => {
+  test('the app has exactly 7 EventBridge rules and 5 Scheduler schedules', () => {
     expect(rules.map(({ stack, logicalId }) => `${stack}/${logicalId.replace(/[0-9A-F]{8}$/, '')}`).sort()).toEqual([
       'CongressIntegrationServiceStack/BillsApiPollerSchedule',
       'CongressIntegrationServiceStack/CongressMembersChangeoverSchedule',
@@ -150,6 +150,7 @@ describe('every schedule has a dead-letter queue (C1.1)', () => {
     ]);
     expect(schedules.map(({ stack, logicalId }) => `${stack}/${logicalId}`).sort()).toEqual([
       'PriorityServiceStack/BillPriorityResolverSchedule',
+      'PublicBillsStack/PublishPublicBillsSchedule',
       'UserAPIServiceStack/PublishBillsManifestSchedule',
       'UserAPIServiceStack/WeeklyBriefPushSchedule',
       'UserAPIServiceStack/WeeklyDigestGenerationSchedule',
@@ -214,6 +215,7 @@ describe('every schedule has a dead-letter queue (C1.1)', () => {
     expect(retryOf('WeeklyDigestGenerationSchedule')).toBeUndefined();
     expect(retryOf('WeeklyBriefPushSchedule')).toBeUndefined();
     expect(retryOf('PublishBillsManifestSchedule')).toEqual({ MaximumEventAgeInSeconds: 540, MaximumRetryAttempts: 2 });
+    expect(retryOf('PublishPublicBillsSchedule')).toEqual({ MaximumEventAgeInSeconds: 1500, MaximumRetryAttempts: 2 });
   });
 
   test('every stack with a schedule deploys after SharedInfraStack, which creates the queue and its policy', () => {
@@ -222,6 +224,7 @@ describe('every schedule has a dead-letter queue (C1.1)', () => {
       'CongressIntegrationServiceStack',
       'NotificationServiceStack',
       'PriorityServiceStack',
+      'PublicBillsStack',
       'UserAPIServiceStack',
     ]);
     scheduleStacks.forEach((name) =>
@@ -264,9 +267,10 @@ describe('failure destinations on the prod alias (C1.1)', () => {
   test('the jobs whose next run is the rerun get no destination, with their retries unchanged', () => {
     expect(configOf('ExportCognitoUsers')).toEqual(expect.objectContaining({ MaximumRetryAttempts: 2 }));
     expect(configOf('PublishBillsManifest')).toEqual(expect.objectContaining({ MaximumRetryAttempts: 0 }));
+    expect(configOf('PublishPublicBills')).toEqual(expect.objectContaining({ MaximumRetryAttempts: 0 }));
     // CB-07: never retried (a retry would sign up again and send more email); its metrics report a failed run.
     expect(configOf('SignUpFilterCheck')).toEqual(expect.objectContaining({ MaximumRetryAttempts: 0 }));
-    ['ExportCognitoUsers', 'PublishBillsManifest', 'SignUpFilterCheck'].forEach((functionName) =>
+    ['ExportCognitoUsers', 'PublishBillsManifest', 'PublishPublicBills', 'SignUpFilterCheck'].forEach((functionName) =>
       expect({ functionName, destination: configOf(functionName)?.DestinationConfig }).toEqual({
         functionName,
         destination: undefined,
@@ -281,12 +285,13 @@ describe('failure destinations on the prod alias (C1.1)', () => {
       'FetchCongressMembersList',
       'GenerateWeeklyDigests',
       'PublishBillsManifest',
+      'PublishPublicBills',
       'SignUpFilterCheck',
       'WeeklyBriefPush',
     ]);
   });
 
-  test('only the four destination functions and the four Scheduler roles may send to the queue', () => {
+  test('only the four destination functions and the five Scheduler roles may send to the queue', () => {
     const senders = [
       ...new Set(identityStatements().filter(({ statement }) => sendsToFailureQueue(statement)).flatMap(({ owners }) => owners)),
     ].sort();
@@ -296,6 +301,7 @@ describe('failure destinations on the prod alias (C1.1)', () => {
       'fn:GenerateWeeklyDigests',
       'fn:WeeklyBriefPush',
       'role:PriorityServiceStack/BillPriorityResolverSchedulerRole',
+      'role:PublicBillsStack/PublishPublicBillsSchedulerRole',
       'role:UserAPIServiceStack/PublishBillsManifestSchedulerRole',
       'role:UserAPIServiceStack/WeeklyBriefPushSchedulerRole',
       'role:UserAPIServiceStack/WeeklyDigestSchedulerRole',

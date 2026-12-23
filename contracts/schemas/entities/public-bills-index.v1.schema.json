@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.billboard/schemas/entities/public-bills-index.v1.schema.json",
+  "title": "PublicBillsIndexV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["lastCheckedAt", "browseEnabled", "recent", "congresses"],
+  "description": "The index of the public bill files (v1/index.json at the public bills address), which anyone may read without an account. It names the other files. A reader takes a Congress's file and lays the recent file over it, bill by bill, as the recent file is the newer of the two. Clients skip fields they do not know.",
+  "properties": {
+    "lastCheckedAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the bill list was last checked: the end of the list job's last good run, whether or not it found anything new. It stands still when that job has stopped."
+    },
+    "browseEnabled": {
+      "type": "boolean",
+      "description": "Whether the app offers its bills without an account. When false the app says that browsing is off. The website's page does not read it."
+    },
+    "recent": {
+      "title": "PublicBillsRecentV1",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "since", "count"],
+      "description": "The file of the bills something happened to in the last 4 weeks, of every Congress.",
+      "properties": {
+        "file": {
+          "type": "string",
+          "pattern": "^recent-[0-9a-f]{16}\\.json$",
+          "description": "The file's name, beside the index. It changes with the contents, so a file already downloaded never has to be downloaded again."
+        },
+        "since": {
+          "type": "string",
+          "format": "date",
+          "description": "YYYY-MM-DD (UTC): the file holds the bills whose updatedAt is on this day or later."
+        },
+        "count": { "type": "integer", "minimum": 0, "description": "How many bills the file holds." }
+      }
+    },
+    "congresses": {
+      "type": "array",
+      "minItems": 1,
+      "description": "The Congresses with bills, from the 119th on, the newest first.",
+      "items": {
+        "title": "PublicBillsCongressV1",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["congress", "ended", "file", "writtenAt", "count", "groups"],
+        "properties": {
+          "congress": { "type": "integer", "minimum": 119 },
+          "ended": {
+            "type": "boolean",
+            "description": "Whether the Congress has ended (noon Eastern on January 3). It decides which of the stage table's two lists of groups applies: endedGroups when true, groups when false."
+          },
+          "file": {
+            "type": "string",
+            "pattern": "^congress-\\d+-[0-9a-f]{16}\\.json$",
+            "description": "The name of the file with every bill of the Congress, beside the index. It changes with the contents."
+          },
+          "writtenAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the file was written: at most every 6 hours, so a corrected older bill, which is not in the recent file, can take that long to show."
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many bills the Congress has now, each of a pair of identical bills counted."
+          },
+          "groups": {
+            "type": "array",
+            "description": "How many bills are in each group now, every group of the stage table's list in its order, the empty ones too. A pair of identical bills counts once, in the group of the one whose stage comes first in the table. A bill without a stage is in no group.",
+            "items": {
+              "title": "PublicBillsGroupCountV1",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["group", "count"],
+              "properties": {
+                "group": { "$ref": "../tables/bill-stages.v1.schema.json#/$defs/billStageGroup" },
+                "count": { "type": "integer", "minimum": 0 }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -186,6 +186,8 @@ export const MONITORED_LAMBDA_NAMES: readonly string[] = [
   'FetchCongressMembersManifest',
   'FetchBillsManifest',
   'PublishBillsManifest',
+  // The public bill files (PublicBillsStack).
+  'PublishPublicBills',
   'WeeklyDigestWorker',
   // UX-28: the Sunday Weekly Brief push.
   'WeeklyBriefPush',

@@ -218,6 +218,8 @@ interface ProdFunction {
 export class UserAPIServiceStack extends cdk.Stack {
   public readonly userApi: apigateway.RestApi;
   public readonly sharePublicOriginApiKeyValue: string;
+  /** The private bill list's bucket, which PublicBillsStack reads (its output is an export, not a resource). */
+  public readonly billsManifestSnapshotBucket: s3.IBucket;
   /** prod aliases — use for all downstream invocations */
   public readonly registerUserDevice: lambda.IFunction;
   public readonly deviceNotificationSettings: lambda.IFunction;
@@ -1656,6 +1658,7 @@ export class UserAPIServiceStack extends cdk.Stack {
       versioned: false,
       removalPolicy: cdk.RemovalPolicy.RETAIN,
     });
+    this.billsManifestSnapshotBucket = billsManifestSnapshotBucket;
     const billsManifestSnapshotObjectArn =
       billsManifestSnapshotBucket.arnForObjects(BILLS_MANIFEST_SNAPSHOT_KEY);
     // HeadObject on a missing key answers 403 instead of 404 without s3:ListBucket, so neither

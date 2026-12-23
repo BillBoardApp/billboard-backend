@@ -177,6 +177,24 @@ export const USER_API_STAGE_THROTTLE: MethodThrottle = { rateLimit: 50, burstLim
 /** The share site origin's usage plan throttle on the public processed-bill route (its API key). */
 export const SHARE_PUBLIC_USAGE_PLAN_THROTTLE: MethodThrottle = { rateLimit: 25, burstLimit: 50 };
 
+/** The public bill files' web ACL (PublicBillsStack): requests per IP in WAF's default 5-minute window, for everything at
+ * the address. Generous, because an office or a phone network can share one address. */
+export const PUBLIC_BILLS_RATE_LIMIT_PER_5_MINUTES = 600;
+/** The same for the list files alone, the only large ones (up to about 1.5 MB each). At this limit all day, one address
+ * takes about 25 GB. A visit takes at most three of them, and a reader keeps each until it changes. */
+export const PUBLIC_BILL_FILES_RATE_LIMIT_PER_5_MINUTES = 60;
+
+/** The public bills address's own usage plan throttle on the public processed-bill route, for all its readers together
+ * (answers from CloudFront's cache do not count). It limits the work they can give FetchProcessedBill, which the
+ * signed-in app uses too. It does not lower what the user API's web ACL counts: that ACL sees a request before API Gateway
+ * looks at its key, so the ones refused here count as well, and all under CloudFront's addresses, not the readers'. The
+ * BlockedRequests metric of UserApiRateLimitRule shows whether that ever refuses them. */
+export const PUBLIC_BILLS_USAGE_PLAN_THROTTLE: MethodThrottle = { rateLimit: 5, burstLimit: 10 };
+
+/** Billboard-PublicBills-DataSent: bytes the public bills address sent in a day. CloudFront's free 1 TB a month is about
+ * 33 GB a day, and one address downloading at its limit takes about 25 GB, so this fires for one such reader. */
+export const PUBLIC_BILLS_DAILY_BYTES_ALARM_THRESHOLD = 20_000_000_000;
+
 /** UX-40 L7: GET /account-data/votes ("Download my votes") on the prod stage, for all callers together. Each page reads
  * up to 500 of the caller's vote rows and their manifest titles (about 10 BatchGetItem calls), so it costs far more than
  * an ordinary read, and a user asks for it rarely: most exports are one page, the largest about 35. Over it, API Gateway

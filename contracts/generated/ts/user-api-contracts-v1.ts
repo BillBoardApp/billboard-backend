@@ -878,6 +878,131 @@ export interface RecentActionsV1 {
   items: RecentActionItemV1[];
 }
 
+/** The file of the bills something happened to in the last 4 weeks, of every Congress. */
+export interface PublicBillsRecentV1 {
+  /**
+   * The file's name, beside the index. It changes with the contents, so a file already downloaded never has to be
+   * downloaded again.
+   */
+  file: string;
+  /** YYYY-MM-DD (UTC): the file holds the bills whose updatedAt is on this day or later. */
+  since: string;
+  /** How many bills the file holds. */
+  count: number;
+}
+
+export interface PublicBillsGroupCountV1 {
+  group: BillStageGroupV1;
+  count: number;
+}
+
+export interface PublicBillsCongressV1 {
+  congress: number;
+  /**
+   * Whether the Congress has ended (noon Eastern on January 3). It decides which of the stage table's two lists of
+   * groups applies: endedGroups when true, groups when false.
+   */
+  ended: boolean;
+  /** The name of the file with every bill of the Congress, beside the index. It changes with the contents. */
+  file: string;
+  /**
+   * When the file was written: at most every 6 hours, so a corrected older bill, which is not in the recent file, can
+   * take that long to show.
+   */
+  writtenAt: string;
+  /** How many bills the Congress has now, each of a pair of identical bills counted. */
+  count: number;
+  /**
+   * How many bills are in each group now, every group of the stage table's list in its order, the empty ones too. A
+   * pair of identical bills counts once, in the group of the one whose stage comes first in the table. A bill without a
+   * stage is in no group.
+   */
+  groups: PublicBillsGroupCountV1[];
+}
+
+/**
+ * The index of the public bill files (v1/index.json at the public bills address), which anyone may read without an
+ * account. It names the other files. A reader takes a Congress's file and lays the recent file over it, bill by bill,
+ * as the recent file is the newer of the two. Clients skip fields they do not know.
+ */
+export interface PublicBillsIndexV1 {
+  /**
+   * When the bill list was last checked: the end of the list job's last good run, whether or not it found anything new.
+   * It stands still when that job has stopped.
+   */
+  lastCheckedAt: string;
+  /**
+   * Whether the app offers its bills without an account. When false the app says that browsing is off. The website's
+   * page does not read it.
+   */
+  browseEnabled: boolean;
+  /** The file of the bills something happened to in the last 4 weeks, of every Congress. */
+  recent: PublicBillsRecentV1;
+  /** The Congresses with bills, from the 119th on, the newest first. */
+  congresses: PublicBillsCongressV1[];
+}
+
+/**
+ * One bill: the public fields of its bills manifest row, under the same names and with the same meaning
+ * (bills-manifest.v1.schema.json), and its group.
+ */
+export interface PublicBillV1 {
+  guid: string;
+  congress: string;
+  /** Always the short code, never a slug such as house-bill. */
+  billType: "hr" | "s" | "hjres" | "sjres" | "hconres" | "sconres" | "hres" | "sres";
+  billNumber: string;
+  /** Billboard's plain-language headline, written by AI from the official text. */
+  title: string;
+  /** Congress's short titles of the bill. Absent when it has none. */
+  shortTitles?: string[];
+  /** The bill's topics under their current names only. A ceremonial resolution has none. */
+  subCategories: string[];
+  /** The bill's life areas. A ceremonial resolution has none. */
+  lifeAreas: string[];
+  /** When something last happened to the bill. */
+  updatedAt?: string;
+  introducedDate?: string;
+  latestAction?: BillsManifestLatestActionV1;
+  billStatus?: BillStatusV1;
+  /** Only as true, when a veto of the bill stands. */
+  vetoed?: true;
+  /** Only as true, on a ceremonial resolution. */
+  isCommemorative?: true;
+  passedHouseOn?: string;
+  passedSenateOn?: string;
+  /** How far the bill got. Absent on a bill the server has not worked it out for yet. */
+  stage?: BillStageV1;
+  /** The day the bill reached its stage. */
+  stageOn?: string;
+  /**
+   * The last day a chamber took the bill up or voted on it. Newest first in a list of a stage group means the later of
+   * stageOn and lastFloorOn, with the ceremonial resolutions last.
+   */
+  lastFloorOn?: string;
+  /**
+   * The group of the bill's stage in the shared stage table, while its Congress sits or once it has ended. Sent only
+   * with stage.
+   */
+  group?: BillStageGroupV1;
+}
+
+/**
+ * A public bill file: every bill of one Congress, or the bills of the last 4 weeks. The index (public-bills-index)
+ * names it. Anyone may read it, so a bill carries only the fields below, all public records or Billboard's own
+ * headline, topics and life areas: never votes, results, theme scores, In the news marks, sponsors, cosponsors or
+ * anything about a user.
+ */
+export interface PublicBillsFileV1 {
+  /** The newest updatedAt first, then by guid. */
+  bills: PublicBillV1[];
+  /**
+   * The groups of identical bills with a member in the file, sorted by primaryGuid. A Congress's file holds every
+   * member; in the recent file one of the two can be missing.
+   */
+  companionGroups: CompanionGroupV1[];
+}
+
 export interface ApiErrorV1 {
   /** Machine-readable code or short reason, such as ACCOUNT_INELIGIBLE. */
   error?: string;

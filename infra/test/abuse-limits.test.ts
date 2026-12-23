@@ -44,6 +44,10 @@ describe('lib/config/abuse-limits.ts', () => {
       SHARE_SITE_RATE_LIMIT_PER_5_MINUTES: 2000,
       USER_API_STAGE_THROTTLE: { rateLimit: 50, burstLimit: 100 },
       SHARE_PUBLIC_USAGE_PLAN_THROTTLE: { rateLimit: 25, burstLimit: 50 },
+      PUBLIC_BILLS_RATE_LIMIT_PER_5_MINUTES: 600,
+      PUBLIC_BILL_FILES_RATE_LIMIT_PER_5_MINUTES: 60,
+      PUBLIC_BILLS_USAGE_PLAN_THROTTLE: { rateLimit: 5, burstLimit: 10 },
+      PUBLIC_BILLS_DAILY_BYTES_ALARM_THRESHOLD: 20_000_000_000,
       ACCOUNT_DATA_VOTES_THROTTLE: { rateLimit: 2, burstLimit: 4 },
       ACCOUNT_INTEGRITY_ALARM_THRESHOLDS: {
         voteDailyCapExceeded: { threshold: 1, periodMinutes: 60 },
@@ -120,6 +124,19 @@ describe('lib/config/abuse-limits.ts', () => {
     expect(votes.burstLimit).toBeGreaterThanOrEqual(1);
     expect(votes.rateLimit).toBeLessThanOrEqual(stage.rateLimit / 10);
     expect(votes.burstLimit).toBeLessThanOrEqual(stage.burstLimit / 10);
+  });
+
+  // FetchProcessedBill answers people without an account and the signed-in app alike, so the first get a small share.
+  test('keeps the public bills throttle well below the stage-wide one', () => {
+    const { PUBLIC_BILLS_USAGE_PLAN_THROTTLE: guests, USER_API_STAGE_THROTTLE: stage } = abuseLimits;
+    expect(guests.rateLimit).toBeGreaterThan(0);
+    expect(guests.rateLimit).toBeLessThanOrEqual(stage.rateLimit / 10);
+    expect(guests.burstLimit).toBeLessThanOrEqual(stage.burstLimit / 10);
+  });
+
+  // The list files are the only large ones.
+  test('limits the public list files more than the rest of their address', () => {
+    expect(abuseLimits.PUBLIC_BILL_FILES_RATE_LIMIT_PER_5_MINUTES).toBeLessThan(abuseLimits.PUBLIC_BILLS_RATE_LIMIT_PER_5_MINUTES);
   });
 
   test('keeps the alarm windows whole minutes the descriptions can state', () => {
