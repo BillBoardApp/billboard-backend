@@ -75,7 +75,7 @@ How the schemas map to code:
   `text`, a breakdown without `why` or with an extra key, a cosponsor listed twice), as must the companion-group shapes
   clients have to keep decoding (no `companionGroup` or `companionGroups`, an empty list, an unknown `relationship`,
   three members) and each shape without `vetoed`. The recent-actions list must reject any count or other user's vote
-  on it (`RECENT_ACTIONS_*`, see "Recent actions (UX-35)").
+  on it (`RECENT_ACTIONS_*`, see "Recent actions (UX-35)"). Federal spending has its own cases (`FEDERAL_SPENDING_*`).
 - The OpenAPI component schemas are checked the same way: each `fixtures/openapi/<Component>.valid.json` validates
   against `#/components/schemas/<Component>`, and the label, stats, limit and App Attest cases (`LABEL_*`, `STATS_*`,
   `VERIFICATION_*` and `APP_ATTEST_*` in the script) and UX-32's `CIVIC_PROFILE_*` must be accepted or rejected as
@@ -97,7 +97,9 @@ How the schemas map to code:
   `minThemeVotes` or more are exactly the themes in `axes`, `themesReady` of them; the `CivicScore` sample's weeks are
   consecutive Sundays ending with the week of its last day, with `weeksVotedRecent` the weeks voted in, its
   `civicScore` is `voteScore + streakBonus + honorBonus`, and its `streakBonus` (frozen, approved 2026-11-23) is a multiple of 5
-  no greater than 5 x `longestStreak`; the `VoteExport` sample's reasons are sorted and distinct.
+  no greater than 5 x `longestStreak`; the `VoteExport` sample's reasons are sorted and distinct; the
+  federal-spending sample's areas add up to its total and are sorted, its laws are exactly the ones its areas name, and
+  its three shares add up to their own total.
 - `openapi/user-api.v1.json` validates as OpenAPI 3.1 with its `$ref`s into `schemas/`, and documents exactly the
   routes (method, path and auth) declared in `infra/lib/stacks/user-api-service.ts`. `stackRoutes()` parses that file:
   one `const` per resource from `parent.addResource('segment')`, then `addCognitoMethod`, `addPublicMethod` or
@@ -479,6 +481,24 @@ gets `UserAPIContractsV1.RecentActions` with `./scripts/syncContracts.sh`):
   another user's vote and a top-level count, as well as a vote other than the three, a suffixed guid, an action that
   does not name its bill, a timing of 0 days and more than 50 items; they accept an empty list, items with only a
   watch and an action on the member the row does not show.
+
+## Federal spending (SPEND-1)
+
+`GET /federal-spending` (Cognito, handler `services/src/handlers/fetchCongressMembersManifest`, `federalSpending.ts`)
+gives what the federal government spent in one finished fiscal year, for the app's "Where federal money goes" page.
+`schemas/entities/federal-spending.v1.schema.json` (`FederalSpendingV1`, generated in both languages). The figures are
+public, the same for every caller, and ship with the code as one reviewed file, so the answer changes about once a year.
+
+- Every amount is a whole number of US cents. The `areas` add up to `totalCents` exactly, largest first. An area below
+  zero took in more than it spent, so the areas above zero add up to more than the total.
+- `areas[].laws` names the yearly spending laws confirmed to cover the area, by the plain guid of the bill that became
+  the law, with the `parts` (which of the twelve yearly bills inside it). `laws` holds each named law once. Only checked
+  links are sent. An empty list means there is none, or none was confirmed.
+- `whoDecides` has its own source and its own fiscal year. Never combine its amounts with the areas. It is absent when
+  there are no checked figures: leave the block out then.
+- `id` is the stable key; `name` and `parts` are for display. Keep an area whose `id` you do not know.
+- The `FEDERAL_SPENDING_*` cases reject a fraction of a cent, an amount sent as text, a suffixed guid, a law without
+  its part, an undeclared field, and figures without a source or the day they were read.
 
 ## Versioning
 

@@ -1,0 +1,184 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.billboard/schemas/entities/federal-spending.v1.schema.json",
+  "title": "FederalSpendingV1",
+  "description": "GET /federal-spending (SPEND-1): what the federal government spent in one finished fiscal year, by area, with the yearly spending laws that cover each area and who decides the money. Public figures from one reviewed file, the same for every caller. Every amount is a whole number of US cents, so a client can add them exactly.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["fiscalYear", "totalCents", "areas", "laws", "source"],
+  "properties": {
+    "fiscalYear": {
+      "type": "integer",
+      "minimum": 2000,
+      "description": "The federal fiscal year of totalCents and areas. Fiscal 2026 is October 1, 2025 to September 30, 2026."
+    },
+    "totalCents": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "All spending in the year, in US cents. Exactly the sum of the areas' amountCents."
+    },
+    "areas": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/federalSpendingArea" },
+      "description": "Every area Treasury reports, largest amount first. An amount is below zero when more money came in than went out, so those areas come last and the others add up to more than totalCents."
+    },
+    "laws": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/federalSpendingLaw" },
+      "description": "The year's spending laws that at least one area names, in the order they became law."
+    },
+    "whoDecides": {
+      "$ref": "#/$defs/federalSpendingWhoDecides",
+      "description": "Who sets the money. Its own source and its own fiscal year, which can be an earlier one: never combine its amounts with totalCents or the areas. Absent when no checked figures are available; leave the block out then."
+    },
+    "source": {
+      "$ref": "#/$defs/federalSpendingSource",
+      "description": "Where totalCents and every area's amountCents come from."
+    }
+  },
+  "$defs": {
+    "federalSpendingArea": {
+      "title": "FederalSpendingAreaV1",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "sourceName", "amountCents", "laws"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The area's stable key, such as socialSecurity. Keep an area whose key you do not know."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The area's name in plain English, for display."
+        },
+        "sourceName": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What the source calls the area: \"National Defense\"."
+        },
+        "amountCents": {
+          "type": "integer",
+          "description": "Spent in the year, in US cents, less what the area took in. Below zero when it took in more."
+        },
+        "laws": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/federalSpendingAreaLaw" },
+          "description": "The yearly spending laws confirmed to cover the area. Empty when there is none, as for interest on the debt. Laws are listed only when checked, so do not read a missing law as proof that it spends nothing here."
+        }
+      }
+    },
+    "federalSpendingAreaLaw": {
+      "title": "FederalSpendingAreaLawV1",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["billGuid", "parts"],
+      "properties": {
+        "billGuid": {
+          "type": "string",
+          "pattern": "^BILLS-\\d+(hr|hjres|s|sjres)\\d+$",
+          "description": "The plain guid of the bill that became the law: the billGuid of one of the answer's laws, and the bill page to open."
+        },
+        "parts": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Which of the twelve yearly spending bills inside the law cover the area, for display: \"Energy and Water Development\"."
+        }
+      }
+    },
+    "federalSpendingLaw": {
+      "title": "FederalSpendingLawV1",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["billGuid", "title", "publicLaw", "becameLawOn"],
+      "properties": {
+        "billGuid": {
+          "type": "string",
+          "pattern": "^BILLS-\\d+(hr|hjres|s|sjres)\\d+$",
+          "description": "The plain guid of the bill that became the law."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The law's official short title."
+        },
+        "publicLaw": {
+          "type": "string",
+          "pattern": "^\\d+-\\d+$",
+          "description": "The public law number: \"119-75\"."
+        },
+        "becameLawOn": {
+          "type": "string",
+          "format": "date",
+          "description": "The day the President signed it, as Congress dates it."
+        }
+      }
+    },
+    "federalSpendingWhoDecides": {
+      "title": "FederalSpendingWhoDecidesV1",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fiscalYear", "totalCents", "yearlyBillsCents", "lastingLawsCents", "interestCents", "source"],
+      "properties": {
+        "fiscalYear": {
+          "type": "integer",
+          "minimum": 2000,
+          "description": "The fiscal year of these four amounts. Name it beside them when it is not the answer's fiscalYear."
+        },
+        "totalCents": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "All spending in that year by this source, in US cents. Exactly the sum of the three shares."
+        },
+        "yearlyBillsCents": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Set in the spending bills Congress passes each year (discretionary spending), in US cents."
+        },
+        "lastingLawsCents": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Set by laws that stay in place until Congress changes them (mandatory spending, less what those programs take in), in US cents."
+        },
+        "interestCents": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Net interest on money the government borrowed, in US cents."
+        },
+        "source": { "$ref": "#/$defs/federalSpendingSource" }
+      }
+    },
+    "federalSpendingSource": {
+      "title": "FederalSpendingSourceV1",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["publisher", "title", "url", "readOn"],
+      "properties": {
+        "publisher": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Who publishes the figures: \"U.S. Treasury\"."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The publication and its period: \"Monthly Treasury Statement, September 2026\"."
+        },
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://",
+          "description": "The publication's public page."
+        },
+        "readOn": {
+          "type": "string",
+          "format": "date",
+          "description": "The day the figures were read from it."
+        }
+      }
+    }
+  }
+}

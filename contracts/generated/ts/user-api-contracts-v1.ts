@@ -823,6 +823,100 @@ export interface RecentActionsV1 {
   items: RecentActionItemV1[];
 }
 
+export interface FederalSpendingAreaLawV1 {
+  /**
+   * The plain guid of the bill that became the law: the billGuid of one of the answer's laws, and the bill page to
+   * open.
+   */
+  billGuid: string;
+  /**
+   * Which of the twelve yearly spending bills inside the law cover the area, for display: "Energy and Water
+   * Development".
+   */
+  parts: string[];
+}
+
+export interface FederalSpendingAreaV1 {
+  /** The area's stable key, such as socialSecurity. Keep an area whose key you do not know. */
+  id: string;
+  /** The area's name in plain English, for display. */
+  name: string;
+  /** What the source calls the area: "National Defense". */
+  sourceName: string;
+  /** Spent in the year, in US cents, less what the area took in. Below zero when it took in more. */
+  amountCents: number;
+  /**
+   * The yearly spending laws confirmed to cover the area. Empty when there is none, as for interest on the debt. Laws
+   * are listed only when checked, so do not read a missing law as proof that it spends nothing here.
+   */
+  laws: FederalSpendingAreaLawV1[];
+}
+
+export interface FederalSpendingLawV1 {
+  /** The plain guid of the bill that became the law. */
+  billGuid: string;
+  /** The law's official short title. */
+  title: string;
+  /** The public law number: "119-75". */
+  publicLaw: string;
+  /** The day the President signed it, as Congress dates it. */
+  becameLawOn: string;
+}
+
+export interface FederalSpendingSourceV1 {
+  /** Who publishes the figures: "U.S. Treasury". */
+  publisher: string;
+  /** The publication and its period: "Monthly Treasury Statement, September 2026". */
+  title: string;
+  /** The publication's public page. */
+  url: string;
+  /** The day the figures were read from it. */
+  readOn: string;
+}
+
+export interface FederalSpendingWhoDecidesV1 {
+  /** The fiscal year of these four amounts. Name it beside them when it is not the answer's fiscalYear. */
+  fiscalYear: number;
+  /** All spending in that year by this source, in US cents. Exactly the sum of the three shares. */
+  totalCents: number;
+  /** Set in the spending bills Congress passes each year (discretionary spending), in US cents. */
+  yearlyBillsCents: number;
+  /**
+   * Set by laws that stay in place until Congress changes them (mandatory spending, less what those programs take in),
+   * in US cents.
+   */
+  lastingLawsCents: number;
+  /** Net interest on money the government borrowed, in US cents. */
+  interestCents: number;
+  source: FederalSpendingSourceV1;
+}
+
+/**
+ * GET /federal-spending (SPEND-1): what the federal government spent in one finished fiscal year, by area, with the
+ * yearly spending laws that cover each area and who decides the money. Public figures from one reviewed file, the same
+ * for every caller. Every amount is a whole number of US cents, so a client can add them exactly.
+ */
+export interface FederalSpendingV1 {
+  /** The federal fiscal year of totalCents and areas. Fiscal 2026 is October 1, 2025 to September 30, 2026. */
+  fiscalYear: number;
+  /** All spending in the year, in US cents. Exactly the sum of the areas' amountCents. */
+  totalCents: number;
+  /**
+   * Every area Treasury reports, largest amount first. An amount is below zero when more money came in than went out,
+   * so those areas come last and the others add up to more than totalCents.
+   */
+  areas: FederalSpendingAreaV1[];
+  /** The year's spending laws that at least one area names, in the order they became law. */
+  laws: FederalSpendingLawV1[];
+  /**
+   * Who sets the money. Its own source and its own fiscal year, which can be an earlier one: never combine its amounts
+   * with totalCents or the areas. Absent when no checked figures are available; leave the block out then.
+   */
+  whoDecides?: FederalSpendingWhoDecidesV1;
+  /** Where totalCents and every area's amountCents come from. */
+  source: FederalSpendingSourceV1;
+}
+
 export interface ApiErrorV1 {
   /** Machine-readable code or short reason, such as ACCOUNT_INELIGIBLE. */
   error?: string;
