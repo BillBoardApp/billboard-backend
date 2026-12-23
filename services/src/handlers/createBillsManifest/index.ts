@@ -1,4 +1,4 @@
-import { S3Client, GetObjectCommand } from "@aws-sdk/client-s3";
+import { GetObjectCommand } from "@aws-sdk/client-s3";
 import type { SQSBatchResponse, SQSEvent, SQSRecord } from "aws-lambda";
 import {
   DynamoDBClient,
@@ -10,6 +10,7 @@ import {
 } from "@aws-sdk/client-dynamodb";
 import { SQSClient, SendMessageBatchCommand } from "@aws-sdk/client-sqs";
 import { BillStorage } from "../../adapters/billStorage";
+import { boundedS3Read, createBoundedReadS3Client, isCutOffRead } from "../../adapters/boundedS3Read";
 import { parseProcessedBillLookupFromS3Key, processedBillGuid } from "../../adapters/processedBillKeys";
 import { buildRawBillRootGuidKey } from "../../adapters/rawBillKeys";
 import type { BillManifestEntry, RawBill } from "../../models/bill";
@@ -47,7 +48,7 @@ import { backoffDelayMs, sleep } from "../../shared/retry";
 import { processSqsRecords } from "../../shared/sqsBatch";
 import { readTextVersionEvidence, type TextVersionEvidence } from "../../shared/textVersionEvidence";
 import { Readable } from "stream";
-import { createRawBillS3Client, readRawBillFacts, type RawBillFacts } from "./rawBillFacts";
+import { MANIFEST_READ_TIMEOUT_MS, readRawBillFacts, type RawBillFacts } from "./rawBillFacts";
 
 const BUCKET_NAME = process.env.BUCKET_NAME!;
 const TABLE_NAME = process.env.TABLE_NAME!;
@@ -58,11 +59,12 @@ const GUID_LOOKUP_PK = process.env.GUID_LOOKUP_PK ?? `${PK_VALUE}_GUID`;
 const QUEUE_URL = process.env.QUEUE_URL;
 const CONGRESS_MEMBER_STATS_QUEUE_URL = process.env.CONGRESS_MEMBER_STATS_QUEUE_URL;
 
-const s3 = new S3Client({});
-const rawBillS3 = createRawBillS3Client();
+const s3 = createBoundedReadS3Client();
 const sqs = new SQSClient({});
 const ddb = new DynamoDBClient({});
-const storage = new BillStorage(s3, BUCKET_NAME);
+// A read that is cut off (isCutOffRead) fails its record, so SQS delivers it again: the row is not written without what
+// the read would have told.
+const storage = new BillStorage(s3, BUCKET_NAME, MANIFEST_READ_TIMEOUT_MS);
 
 const SQS_BATCH_SIZE = 10;
 // An upsert whose conditions fail (a concurrent manifest write) re-reads and retries.
@@ -409,7 +411,7 @@ const buildManifestItem = (
 /**
  * The entry with the facts of the raw bill (UX-39l, rawBillFacts.ts): its short titles, and congress.gov's
  * introducedDate in place of the day the document gives (billManifestFacts.ts billIntroducedDate), when it has one.
- * Without a raw bill (null: it could not be read) the row keeps the titles and introduced day it has, and a row without
+ * Without a raw bill (null: none that can be read) the row keeps the titles and introduced day it has, and a row without
  * a day takes the document's. A bill still with its committee reached that stage the day it was introduced, so its
  * stageOn is the same day. None of it reaches the date decision, which reads the document alone.
  */
@@ -486,9 +488,9 @@ const sourceTextHashOf = (metadata: Record<string, string> | undefined): string 
 
 /**
  * The version of the key just before the one read, or null: none was read by VersionId, it is the oldest, the one
- * before is a delete marker, or it is gone (noncurrent versions expire after 30 days). A failed read counts as none,
+ * before is a delete marker, or it is gone (noncurrent versions expire after 30 days). A read S3 refuses counts as none,
  * so the row's own status and date decide (rowDateMoves), or for a d1 or d2 row its basis, which keeps the date when
- * unsure.
+ * unsure. One that is cut off throws.
  */
 const readPreviousVersion = async (read: ManifestRead): Promise<PreviousVersion | null> => {
   if (!read.versionId) return null;
@@ -502,6 +504,7 @@ const readPreviousVersion = async (read: ManifestRead): Promise<PreviousVersion 
     const sourceTextHash = sourceTextHashOf(stored.metadata);
     return { document: stored.value, ...(sourceTextHash ? { sourceTextHash } : {}) };
   } catch (error) {
+    if (isCutOffRead(error)) throw error;
     console.warn(
       "Could not read the previous processed bill version; the row's basis, or its status and date, decide",
       {
@@ -527,7 +530,10 @@ type FirstPublicationDate = {
   };
 };
 
-/** The raw bill a backfilled document was built from (its source-raw-version), else the current one, or null. */
+/**
+ * The raw bill a backfilled document was built from (its source-raw-version), else the current one, or null. Throws when
+ * a read is cut off.
+ */
 const readBackfillRawBill = async (
   read: ManifestRead,
 ): Promise<{ raw: RawBill; from: "sourceVersion" | "current" } | null> => {
@@ -542,6 +548,7 @@ const readBackfillRawBill = async (
     const current = await storage.getJsonObject<RawBill>(rawKey);
     return current.value ? { raw: current.value, from: "current" } : null;
   } catch (error) {
+    if (isCutOffRead(error)) throw error;
     console.warn("Could not read the raw bill of a backfilled first publication; it is dated by its storedAt", {
       key: rawKey,
       error,
@@ -751,8 +758,8 @@ const formerlyFailedMarkerUpdate = (guid: string, toStatus: string | undefined, 
  * transaction (REL-50, INT-11: leavesFailedForOpenStatus).
  *
  * A row that is written, moved or kept, takes its short titles and introduced date from the bill's current raw copy,
- * read after the date is decided and without a part in it (withRawBillFacts). A raw copy that cannot be read never
- * fails the write.
+ * read after the date is decided and without a part in it (withRawBillFacts). A raw copy that is missing, too large,
+ * refused or malformed never fails the write; only a read that is cut off does (rawBillFacts.ts).
  */
 const upsertManifestEntry = async (read: ManifestRead, nowIso: string): Promise<"written" | "kept" | "skipped"> => {
   const { entry } = read;
@@ -780,7 +787,7 @@ const upsertManifestEntry = async (read: ManifestRead, nowIso: string): Promise<
   const firstPublicationDate = () => (firstDate ??= dateFirstPublication(read, updatedAt));
   // Read once per write, however often its transaction is tried, and never for a skipped document.
   let rawFacts: Promise<RawBillFacts | null> | undefined;
-  const rawBillFacts = () => (rawFacts ??= readRawBillFacts(rawBillS3, BUCKET_NAME, entry.guid));
+  const rawBillFacts = () => (rawFacts ??= readRawBillFacts(s3, BUCKET_NAME, entry.guid));
 
   for (let attempt = 0; ; attempt += 1) {
     // Read existing SK via dedicated lookup row (O(1)).
@@ -1004,10 +1011,15 @@ type ManifestStats = {
 const uniqueJsonKeys = (keys: string[]): string[] =>
   Array.from(new Set(keys.filter((k) => typeof k === "string" && k.endsWith(".json"))));
 
-/** Reads one processed bill and builds its manifest entry; null when it lacks a guid, type or title. */
+/**
+ * Reads one processed bill and builds its manifest entry; null when it lacks a guid, type or title. Throws when it cannot
+ * be read, or not within the time limit.
+ */
 const readManifestEntry = async (key: string, nowIso: string): Promise<ManifestRead | null> => {
-  const getResp = await s3.send(new GetObjectCommand({ Bucket: BUCKET_NAME, Key: key }));
-  const bodyString = await streamToString(getResp.Body as Readable);
+  const { getResp, bodyString } = await boundedS3Read(key, MANIFEST_READ_TIMEOUT_MS, async ({ signal }) => {
+    const answer = await s3.send(new GetObjectCommand({ Bucket: BUCKET_NAME, Key: key }), { abortSignal: signal });
+    return { getResp: answer, bodyString: await streamToString(answer.Body as Readable) };
+  });
   const parsed = JSON.parse(bodyString) as LooseJson;
   const rawSnapshot = unwrapRawBillSnapshot(parsed);
   const contentBill = rawSnapshot?.content?.bill?.bill ?? rawSnapshot?.content?.bill ?? undefined;

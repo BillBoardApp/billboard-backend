@@ -1,11 +1,12 @@
 import { type AttributeValue, DynamoDBClient, QueryCommand } from "@aws-sdk/client-dynamodb";
-import { GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { GetObjectCommand } from "@aws-sdk/client-s3";
 import { ACTIVE_PRIORITY_STATUS, INACTIVE_PRIORITY_STATUS, type BillPriorityRecord } from "../../models/billPriority";
 import type { BillManifestEntry } from "../../models/bill";
 import { MANIFEST_DATE_BASIS_ATTRIBUTE, parseDateBasis } from "../../shared/billVersionChange";
 import { activeCompanionPairs, BillCompanionDao } from "../../adapters/billCompanionDao";
 import { BillPriorityDao } from "../../adapters/billPriorityDao";
 import { isNoSuchKeyError } from "../../adapters/billStorage";
+import { boundedS3Read, createBoundedReadS3Client, type ReadLimit } from "../../adapters/boundedS3Read";
 import { buildRawBillRootGuidKey } from "../../adapters/rawBillKeys";
 import { mapWithConcurrency } from "../../shared/concurrency";
 import {
@@ -106,7 +107,7 @@ const TITLE_LARGE_BODY_BYTES = Number(process.env.TITLE_LARGE_BODY_BYTES ?? Stri
 const TITLE_MAX_BODY_BYTES = Number(process.env.TITLE_MAX_BODY_BYTES ?? String(RAW_BILL_MAX_BODY_BYTES));
 
 const ddb = new DynamoDBClient({});
-const s3 = BILL_STORE_BUCKET_NAME ? new S3Client({}) : null;
+const s3 = BILL_STORE_BUCKET_NAME ? createBoundedReadS3Client() : null;
 const bedrock = createBedrockClient();
 const priorityDao = new BillPriorityDao(ddb, {
   tableName: PRIORITY_TABLE_NAME,
@@ -675,14 +676,12 @@ const readRawBillTitles = async (
   largeBodies: () => Promise<() => void>,
   deadline: number,
 ): Promise<RawBillRead> => {
-  const controller = new AbortController();
-  const startClock = () => setTimeout(() => controller.abort(), TITLE_READ_TIMEOUT_MS);
-  let clock = startClock();
-  let release: (() => void) | undefined;
-  try {
+  // Let go here and not in the read: a read that passed its limit may never end, and the next large body waits for it.
+  let release = (): void => undefined;
+  const readTitles = async ({ signal, waitUntimed }: ReadLimit): Promise<RawBillRead> => {
     const response = await s3!.send(
       new GetObjectCommand({ Bucket: BILL_STORE_BUCKET_NAME, Key: buildRawBillRootGuidKey(guid) }),
-      { abortSignal: controller.signal },
+      { abortSignal: signal },
     );
     const bytes = response.ContentLength ?? 0;
     if (bytes > TITLE_MAX_BODY_BYTES) {
@@ -690,22 +689,22 @@ const readRawBillTitles = async (
       return { outcome: "tooLarge", bytes };
     }
     if (bytes > TITLE_LARGE_BODY_BYTES) {
-      clearTimeout(clock);
-      release = await largeBodies();
+      release = await waitUntimed(largeBodies);
       if (Date.now() >= deadline) {
         discardBody(response.Body);
         return { outcome: "skipped" };
       }
-      clock = startClock();
     }
     const body = await response.Body?.transformToString();
     return { outcome: "read", titles: body ? titlesFromRawBill(JSON.parse(body)) : null };
+  };
+  try {
+    return await boundedS3Read("The raw bill", TITLE_READ_TIMEOUT_MS, readTitles);
   } catch (error) {
     if (isNoSuchKeyError(error)) return { outcome: "read", titles: null };
     throw error;
   } finally {
-    clearTimeout(clock);
-    release?.();
+    release();
   }
 };
 

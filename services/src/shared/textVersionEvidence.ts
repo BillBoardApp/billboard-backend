@@ -1,4 +1,5 @@
 import type { BillStorage } from "../adapters/billStorage";
+import { isCutOffRead } from "../adapters/boundedS3Read";
 import type { RawBill } from "../models/bill";
 import { extractRawBillTitle, sourceTextHash } from "./billSourceReconcile";
 import { textVersionDigest } from "./billVersionChange";
@@ -42,7 +43,9 @@ import { logger } from "./logger";
 // ListObjectVersions call (one page per 1,000 versions), the new copy's GET and at most TEXT_VERSION_BASE_MAX_GETS
 // walk GETs. Every failure moves the row exactly as before 2026-11-17, with its reason; an S3 error is also logged as a
 // warning ("Could not read the raw copies ..."), and a failed GET first as BillStorage's error "Failed to load bill from
-// S3". The function never throws, so it never fails a record.
+// S3". Only a read that is cut off (its time limit, or a lost connection: boundedS3Read.ts isCutOffRead) throws: it says
+// nothing about the copies, so the record fails and SQS delivers it again. Before reads had a limit, such a read held
+// the function until it timed out, with the same end.
 //
 // Considered and rejected:
 // - a date basis format carrying the text-version list: an older release cannot parse it and judges such a row as one
@@ -133,7 +136,8 @@ const READ_FAILED_MESSAGE = "Could not read the raw copies to confirm a text ver
  * Reads the two raw copies of `rawKey` a move for the text alone is judged on and compares them: the new copy
  * (`newRawVersion`) and, walking older from it, the newest copy whose sourceTextHash digests to `baseTextVersion` (the
  * text version the row was judged against). At most one listing and 1 + TEXT_VERSION_BASE_MAX_GETS GETs; delete
- * markers are skipped. Never throws: a copy that cannot be found or read gives `unconfirmed` with its reason.
+ * markers are skipped. A copy that cannot be found or read gives `unconfirmed` with its reason; a read that is cut off
+ * throws.
  */
 export const readTextVersionEvidence = async (
   storage: Pick<BillStorage, "listObjectVersionsForKey" | "getJsonObjectWithVersionId">,
@@ -166,6 +170,7 @@ export const readTextVersionEvidence = async (
       .filter((version) => !version.isDeleteMarker)
       .map((version) => version.versionId);
   } catch (error) {
+    if (isCutOffRead(error)) throw error;
     warn("listing_failed", error);
     return unconfirmed("listing_failed");
   }
@@ -194,6 +199,7 @@ export const readTextVersionEvidence = async (
     }
     return unconfirmed("base_raw_not_found");
   } catch (error) {
+    if (isCutOffRead(error)) throw error;
     warn("read_failed", error);
     return unconfirmed("read_failed");
   }

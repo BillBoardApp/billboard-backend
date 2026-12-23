@@ -1,6 +1,7 @@
 // UX-39l: a manifest row takes the bill's short titles and Congress's own introduced date from the raw bill, the only
 // copy with them (handlers/createBillsManifest/rawBillFacts.ts). They never date the row, forward nothing more, and a
-// raw bill that cannot be read leaves the row what it has.
+// raw bill that is missing, too large, refused or malformed leaves the row what it has. A read that is cut off fails its
+// record instead (createBillsManifest.cutOffReads.test.ts).
 process.env.BUCKET_NAME = "test-bucket";
 process.env.TABLE_NAME = "test-table";
 process.env.PRIMARY_KEY = "pk";
@@ -12,7 +13,7 @@ process.env.CONGRESS_MEMBER_STATS_QUEUE_URL = "https://example.com/member-stats"
 import type { AttributeValue } from "@aws-sdk/client-dynamodb";
 import type { S3ClientConfig } from "@aws-sdk/client-s3";
 import { handler, type ManifestUpdateEvent } from "../handlers/createBillsManifest";
-import { RAW_BILL_READ_TIMEOUT_MS } from "../handlers/createBillsManifest/rawBillFacts";
+import { MANIFEST_READ_TIMEOUT_MS } from "../handlers/createBillsManifest/rawBillFacts";
 import { billContentHash, formatDateBasis, manifestDateBasis } from "../shared/billVersionChange";
 import { RAW_BILL_MAX_BODY_BYTES } from "../shared/rawBillBody";
 import { asSqsEvent } from "./fixtures/awsEvents";
@@ -217,6 +218,7 @@ const rawReads = () => mockS3.commands("GetObject").filter((call) => String(call
 
 const TOO_LARGE = "Skipped a raw bill too large to read; its manifest row keeps the titles and introduced date it has";
 const UNREAD = "Could not read a raw bill; its manifest row keeps the titles and introduced date it has";
+const CUT_OFF = "The read of a raw bill was cut off; its manifest row waits for the next delivery";
 
 describe("createBillsManifest: short titles and the introduced date from the raw bill (UX-39l)", () => {
   let info: jest.SpyInstance;
@@ -282,7 +284,7 @@ describe("createBillsManifest: short titles and the introduced date from the raw
     });
   });
 
-  it("reads the raw bill, and nothing else, with the client that asks for no checksum", async () => {
+  it("reads the raw bill and the processed bill with the client that asks for no checksum", async () => {
     mockS3.put(RAW_KEY, rawBill());
     mockS3.put(KEY, processedDoc(), TEXT);
 
@@ -290,7 +292,7 @@ describe("createBillsManifest: short titles and the introduced date from the raw
 
     // createBillsManifest.rawBillRead.test.ts shows why.
     expect(mockChecksumSettings).toEqual([
-      [KEY, undefined],
+      [KEY, "WHEN_REQUIRED"],
       [RAW_KEY, "WHEN_REQUIRED"],
     ]);
   });
@@ -452,7 +454,7 @@ describe("createBillsManifest: short titles and the introduced date from the raw
       expect(row()?.shortTitles).toEqual(titleList(TITLES));
     });
 
-    it("hanging: gives up after the timeout and writes the row", async () => {
+    it("hanging: gives up after the timeout and leaves the record to be delivered again", async () => {
       jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "queueMicrotask"] });
       const started = new Promise<void>((resolve) => {
         mockRawAnswer = (_key, { abortSignal }) =>
@@ -467,11 +469,12 @@ describe("createBillsManifest: short titles and the introduced date from the raw
 
       const response = handler(event());
       await started;
-      jest.advanceTimersByTime(RAW_BILL_READ_TIMEOUT_MS);
+      jest.advanceTimersByTime(MANIFEST_READ_TIMEOUT_MS);
 
-      expect((await response).batchItemFailures).toEqual([]);
-      expect(row()?.introducedDate).toEqual({ S: "2025-04-02" });
-      expect(lines(warn, UNREAD)).toEqual([{ guid: GUID, error: expect.objectContaining({ name: "TimeoutError" }) }]);
+      expect((await response).batchItemFailures).toEqual([{ itemIdentifier: "m1" }]);
+      expect(mockTable.size).toBe(0);
+      expect(lines(warn, UNREAD)).toEqual([]);
+      expect(lines(warn, CUT_OFF)).toEqual([{ guid: GUID, error: expect.objectContaining({ name: "TimeoutError" }) }]);
     });
 
     it.each<[string, Item]>([

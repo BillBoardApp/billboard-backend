@@ -9,6 +9,7 @@ import {
   type ObjectVersion,
 } from "@aws-sdk/client-s3";
 import { logger } from "../shared/logger";
+import { boundedS3Read } from "./boundedS3Read";
 
 /** The body shapes readBodyToString reads: an SDK stream, a Node.js stream, a string or bytes. */
 interface ReadableBody {
@@ -95,7 +96,32 @@ export class BillStorage {
   constructor(
     public readonly s3Client: S3Client,
     public readonly bucketName: string,
+    /**
+     * How long one read (an object with its body, or one page of a listing) may take before it throws a TimeoutError.
+     * `s3Client` then comes from createBoundedReadS3Client. Left out, a read has no limit of its own.
+     */
+    private readonly readTimeoutMs?: number,
   ) {}
+
+  /** Runs one read, under the limit when this storage has one; `options` are the SDK call's, none without a limit. */
+  private read<T>(key: string, read: (...options: [] | [{ abortSignal: AbortSignal }]) => Promise<T>): Promise<T> {
+    if (this.readTimeoutMs === undefined) return read();
+    return boundedS3Read(key, this.readTimeoutMs, ({ signal }) => read({ abortSignal: signal }));
+  }
+
+  /** One GetObject answer and its body as text. */
+  private getObject(
+    key: string,
+    versionId?: string,
+  ): Promise<{ response: GetObjectCommandOutput; body: string | null }> {
+    return this.read(key, async (...options) => {
+      const response = await this.s3Client.send(
+        new GetObjectCommand({ Bucket: this.bucketName, Key: key, ...(versionId ? { VersionId: versionId } : {}) }),
+        ...options,
+      );
+      return { response, body: await readBodyToString(response.Body) };
+    });
+  }
 
   /**
    * `metadata` is stored as S3 user metadata (x-amz-meta-<name>), e.g. the pipeline correlation id.
@@ -131,14 +157,7 @@ export class BillStorage {
    */
   async getJsonObject<T>(key: string): Promise<StoredJson<T>> {
     try {
-      const response = await this.s3Client.send(
-        new GetObjectCommand({
-          Bucket: this.bucketName,
-          Key: key,
-        }),
-      );
-
-      const body = await readBodyToString(response.Body);
+      const { response, body } = await this.getObject(key);
 
       if (!body) {
         logger.warn("S3 bill payload missing body", { bucket: this.bucketName, key });
@@ -194,13 +213,14 @@ export class BillStorage {
     let versionIdMarker: string | undefined = undefined;
 
     do {
-      const resp: ListObjectVersionsCommandOutput = await this.s3Client.send(
-        new ListObjectVersionsCommand({
-          Bucket: this.bucketName,
-          Prefix: key,
-          KeyMarker: keyMarker,
-          VersionIdMarker: versionIdMarker,
-        }),
+      const page = new ListObjectVersionsCommand({
+        Bucket: this.bucketName,
+        Prefix: key,
+        KeyMarker: keyMarker,
+        VersionIdMarker: versionIdMarker,
+      });
+      const resp: ListObjectVersionsCommandOutput = await this.read(key, (...options) =>
+        this.s3Client.send(page, ...options),
       );
 
       const versions = (resp?.Versions ?? []) as ObjectVersion[];
@@ -283,15 +303,7 @@ export class BillStorage {
   /** Like getJsonWithVersionId, plus that version's S3 user metadata, ETag, VersionId and LastModified. */
   async getJsonObjectWithVersionId<T>(key: string, versionId: string): Promise<StoredJson<T>> {
     try {
-      const response = await this.s3Client.send(
-        new GetObjectCommand({
-          Bucket: this.bucketName,
-          Key: key,
-          VersionId: versionId,
-        }),
-      );
-
-      const body = await readBodyToString(response.Body);
+      const { response, body } = await this.getObject(key, versionId);
 
       if (!body) {
         logger.warn("S3 bill payload missing body", { bucket: this.bucketName, key, versionId });
