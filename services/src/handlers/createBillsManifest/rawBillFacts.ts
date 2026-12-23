@@ -1,5 +1,6 @@
-import { GetObjectCommand, S3Client, type S3ClientConfig } from "@aws-sdk/client-s3";
+import { GetObjectCommand, type S3Client } from "@aws-sdk/client-s3";
 import { readBodyToString } from "../../adapters/billStorage";
+import { boundedS3Read, isCutOffRead } from "../../adapters/boundedS3Read";
 import { buildRawBillRootGuidKey } from "../../adapters/rawBillKeys";
 import { titlesFromRawBill } from "../../shared/billTitles";
 import { calendarDay } from "../../shared/calendarDay";
@@ -14,18 +15,11 @@ export interface RawBillFacts {
 }
 
 /**
- * How long one raw bill's read may take. SQS delivers up to 10 records and they are applied one at a time, so ten reads
- * that hang still leave the function a third of its 120 s to write the rows without them.
+ * How long each of the function's S3 reads may take. SQS delivers up to 10 records and they are applied one at a time,
+ * and a record stops at its first read that is cut off. So ten records with a read that hangs still leave the function a
+ * third of its 120 s.
  */
-export const RAW_BILL_READ_TIMEOUT_MS = 8_000;
-
-/**
- * The S3 client to read raw bills with. It does not ask for the answer's checksum: to check one, the SDK hands over a
- * copy of the body's stream that neither ends nor fails when the connection does, so a read cut off midway would wait
- * for its time limit, and a body that is not read would keep its connection.
- */
-export const createRawBillS3Client = (config: S3ClientConfig = {}): S3Client =>
-  new S3Client({ ...config, responseChecksumValidation: "WHEN_REQUIRED" });
+export const MANIFEST_READ_TIMEOUT_MS = 8_000;
 
 const asRecord = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
@@ -61,34 +55,28 @@ const readFacts = async (
 /**
  * Reads the bill's current raw copy (raw-bills/<guid>.json) and returns only its facts, so the body, which holds the
  * bill's full text, can be collected before the next is read. Null, with one log line that names the bill, when the
- * copy is over RAW_BILL_MAX_BODY_BYTES (not read), is missing, or cannot be read in time or parsed. Never throws: the
- * row is then written without it. `s3` comes from createRawBillS3Client.
+ * copy is over RAW_BILL_MAX_BODY_BYTES (not read), is missing, is refused by S3 or does not parse: the row is then
+ * written without it. Throws, with such a line too, when the read is cut off (isCutOffRead): written now, a new row
+ * would have no short titles and its first action's day as the day it was introduced, and the next delivery can read
+ * both. `s3` comes from createBoundedReadS3Client.
  */
 export const readRawBillFacts = async (
   s3: S3Client,
   bucket: string,
   guid: string,
-  timeoutMs = RAW_BILL_READ_TIMEOUT_MS,
+  timeoutMs = MANIFEST_READ_TIMEOUT_MS,
 ): Promise<RawBillFacts | null> => {
-  const controller = new AbortController();
-  let clock: NodeJS.Timeout | undefined;
-  // The abort closes the connection, but the limit does not wait for the read to notice: whatever the body's stream
-  // does, the race ends here, and a read that fails later is ignored.
-  const timeLimit = new Promise<never>((_resolve, reject) => {
-    clock = setTimeout(() => {
-      reject(Object.assign(new Error(`The raw bill was not read within ${timeoutMs} ms`), { name: "TimeoutError" }));
-      controller.abort();
-    }, timeoutMs);
-  });
   try {
-    return await Promise.race([readFacts(s3, bucket, guid, controller.signal), timeLimit]);
+    return await boundedS3Read("The raw bill", timeoutMs, ({ signal }) => readFacts(s3, bucket, guid, signal));
   } catch (error) {
+    if (isCutOffRead(error)) {
+      console.warn("The read of a raw bill was cut off; its manifest row waits for the next delivery", { guid, error });
+      throw error;
+    }
     console.warn("Could not read a raw bill; its manifest row keeps the titles and introduced date it has", {
       guid,
       error,
     });
     return null;
-  } finally {
-    clearTimeout(clock);
   }
 };

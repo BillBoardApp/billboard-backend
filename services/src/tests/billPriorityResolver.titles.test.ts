@@ -1782,6 +1782,52 @@ describe("billPriorityResolver with titles and new candidate types (REL-51)", ()
       expect(sent("BILLS-119hr22")).not.toHaveProperty("shortTitles");
     });
 
+    // The SDK's checked copy of a body neither ends nor fails when the connection is lost or aborted.
+    const endlessBody = { transformToString: () => new Promise<string>(() => undefined), destroy: jest.fn() };
+
+    it("counts a body that never ends as failed after TITLE_READ_TIMEOUT_MS, and still asks the model", async () => {
+      useEnv({ TITLE_READ_TIMEOUT_MS: "30" });
+      s3Serves({ "raw-bills/BILLS-119hr22.json": () => ({ ContentLength: 4_000, Body: endlessBody }) });
+      modelReturns([]);
+
+      await expect(loadHandler()()).resolves.toMatchObject({ modelAnswer: "ok", titlesRead: 7 });
+
+      expect(eventLine("priority_candidates")).toMatchObject({
+        titleLookups: { found: 7, missing: 0, failed: 1, skipped: 0, tooLarge: 0 },
+      });
+      expect(sent("BILLS-119hr22")).not.toHaveProperty("shortTitles");
+    });
+
+    it("lets the next large raw bill be read after one that never ends, its own clock stopped meanwhile", async () => {
+      useEnv({ TITLE_READ_TIMEOUT_MS: "100", TITLE_LARGE_BODY_BYTES: "10000", TITLE_LOOKUP_CONCURRENCY: "6" });
+      const large = (Body: object) => () => ({ ContentLength: 3_000_000, Body });
+      // Each takes a while to read, so one that had waited on a running clock would be past its limit.
+      const slow = (raw: object) => destroyableBody(raw, () => new Promise<void>((resolve) => setTimeout(resolve, 30)));
+      s3Serves({
+        // The first read of the run.
+        "raw-bills/BILLS-119hjres150.json": large(endlessBody),
+        "raw-bills/BILLS-119hr22.json": large(slow(SAVE_ACT)),
+        "raw-bills/BILLS-119s1582.json": large(slow(GENIUS_ACT)),
+      });
+      modelReturns([]);
+
+      await expect(loadHandler()()).resolves.toMatchObject({ modelAnswer: "ok", titlesRead: 7 });
+
+      expect(eventLine("priority_candidates")).toMatchObject({
+        titleLookups: { found: 7, missing: 0, failed: 1, skipped: 0, tooLarge: 0 },
+      });
+    });
+
+    it("reads with a client that asks for no checksum", async () => {
+      modelReturns([]);
+
+      await loadHandler()();
+
+      // createBillsManifest.rawBillRead.test.ts shows why.
+      const { S3Client } = require("@aws-sdk/client-s3");
+      expect(S3Client.mock.calls).toEqual([[{ responseChecksumValidation: "WHEN_REQUIRED" }]]);
+    });
+
     it("has at most TITLE_LOOKUP_CONCURRENCY reads in flight", async () => {
       useEnv({ TITLE_LOOKUP_CONCURRENCY: "3" });
       let inFlight = 0;
