@@ -2200,6 +2200,35 @@ exports[`data store grants (CQ-15) every role keeps the same normalized permissi
       "dynamodb:PutItem",
     ],
   },
+  "fn:PublishPublicBills": {
+    "(managed policies)": [
+      ""arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"",
+    ],
+    "(trust policy)": [
+      "{"Statement":[{"Action":"sts:AssumeRole","Effect":"Allow","Principal":{"Service":"lambda.amazonaws.com"}}],"Version":"2012-10-17"}",
+    ],
+    "*": [
+      "xray:PutTelemetryRecords",
+      "xray:PutTraceSegments",
+    ],
+    "<PublicBillsStack/PublicBillsBucketB1D3237F.Arn>": [
+      "s3:ListBucket",
+    ],
+    "<PublicBillsStack/PublicBillsBucketB1D3237F.Arn>/v1/*": [
+      "s3:DeleteObject",
+      "s3:GetObject",
+      "s3:PutObject",
+    ],
+    "<UserAPIServiceStack/BillsManifestSnapshotBucketDD018F1A.Arn>": [
+      "s3:ListBucket",
+    ],
+    "<UserAPIServiceStack/BillsManifestSnapshotBucketDD018F1A.Arn>/bills/manifest-v1.json": [
+      "s3:GetObject",
+    ],
+    "<UserAPIServiceStack/BillsManifestSnapshotBucketDD018F1A.Arn>/bills/manifest-v1.last-run.json": [
+      "s3:GetObject",
+    ],
+  },
   "fn:RegisterUserDevice": {
     "(managed policies)": [
       ""arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"",
@@ -2812,6 +2841,10 @@ exports[`data store grants (CQ-15) every role keeps the same normalized permissi
       "codedeploy:GetApplicationRevision",
       "codedeploy:RegisterApplicationRevision",
     ],
+    "arn:aws:codedeploy:\${Region}:\${Account}:application:PublicBills": [
+      "codedeploy:GetApplicationRevision",
+      "codedeploy:RegisterApplicationRevision",
+    ],
     "arn:aws:codedeploy:\${Region}:\${Account}:application:SummarizerService": [
       "codedeploy:GetApplicationRevision",
       "codedeploy:RegisterApplicationRevision",
@@ -2844,6 +2877,11 @@ exports[`data store grants (CQ-15) every role keeps the same normalized permissi
       "codedeploy:GetDeploymentGroup",
     ],
     "arn:aws:codedeploy:\${Region}:\${Account}:deploymentgroup:PriorityService/*": [
+      "codedeploy:CreateDeployment",
+      "codedeploy:GetDeployment",
+      "codedeploy:GetDeploymentGroup",
+    ],
+    "arn:aws:codedeploy:\${Region}:\${Account}:deploymentgroup:PublicBills/*": [
       "codedeploy:CreateDeployment",
       "codedeploy:GetDeployment",
       "codedeploy:GetDeploymentGroup",
@@ -2946,6 +2984,25 @@ exports[`data store grants (CQ-15) every role keeps the same normalized permissi
       "{"Statement":[{"Action":"sts:AssumeRole","Effect":"Allow","Principal":{"Service":"scheduler.amazonaws.com"}}],"Version":"2012-10-17"}",
     ],
     "arn:aws:lambda:\${Region}:\${Account}:function:BillPriorityResolver:prod": [
+      "lambda:InvokeFunction",
+    ],
+    "arn:aws:sqs:\${Region}:\${Account}:ScheduledJobFailures": [
+      "sqs:SendMessage",
+    ],
+  },
+  "role:PublicBillsStack/PublishPublicBillsDeploymentGroupServiceRole3BC3AA7F": {
+    "(managed policies)": [
+      ""arn:aws:iam::aws:policy/service-role/AWSCodeDeployRoleForLambdaLimited"",
+    ],
+    "(trust policy)": [
+      "{"Statement":[{"Action":"sts:AssumeRole","Effect":"Allow","Principal":{"Service":"codedeploy.amazonaws.com"}}],"Version":"2012-10-17"}",
+    ],
+  },
+  "role:PublicBillsStack/PublishPublicBillsSchedulerRoleBCE48809": {
+    "(trust policy)": [
+      "{"Statement":[{"Action":"sts:AssumeRole","Effect":"Allow","Principal":{"Service":"scheduler.amazonaws.com"}}],"Version":"2012-10-17"}",
+    ],
+    "arn:aws:lambda:\${Region}:\${Account}:function:PublishPublicBills:prod": [
       "lambda:InvokeFunction",
     ],
     "arn:aws:sqs:\${Region}:\${Account}:ScheduledJobFailures": [

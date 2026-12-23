@@ -527,7 +527,8 @@ describe('the SES identity leaves the domain\'s existing records alone (REL-54 s
 
   // The whole domain, by stack: ShareSiteStack's records as they were before REL-54, and EmailStack's new names. Next
   // to the apex, EmailStack's only new names are bounce. (SES's MAIL FROM) and _dmarc; nothing at the apex is new.
-  test("every record of the domain: ShareSiteStack's unchanged, and EmailStack's under new names only", () => {
+  // PublicBillsStack adds the address of the public bill files.
+  test("every record of the domain: ShareSiteStack's unchanged, and the other stacks' under new names only", () => {
     const named = recordSets
       .filter((record) => typeof record.properties.Name === 'string')
       .map((record) => `${record.stack} ${record.properties.Name} ${record.properties.Type}`);
@@ -535,6 +536,8 @@ describe('the SES identity leaves the domain\'s existing records alone (REL-54 s
       'EmailStack _dmarc.billboard-project.com. TXT',
       'EmailStack bounce.billboard-project.com. MX',
       'EmailStack bounce.billboard-project.com. TXT',
+      'PublicBillsStack bills.billboard-project.com. A',
+      'PublicBillsStack bills.billboard-project.com. AAAA',
       'ShareSiteStack autodiscover.billboard-project.com. CNAME',
       'ShareSiteStack billboard-project.com. A',
       'ShareSiteStack billboard-project.com. AAAA',
@@ -546,7 +549,7 @@ describe('the SES identity leaves the domain\'s existing records alone (REL-54 s
     // The other three are SES's DKIM CNAMEs, named by the identity's tokens (<token>._domainkey).
     expect(recordSets.filter((record) => typeof record.properties.Name !== 'string')).toHaveLength(3);
     const shareSiteNames = new Set(recordsIn('ShareSiteStack').map((record) => record.Name));
-    recordsIn('EmailStack').forEach((record) => expect(shareSiteNames.has(record.Name)).toBe(false));
+    ['EmailStack', 'PublicBillsStack'].flatMap(recordsIn).forEach((record) => expect(shareSiteNames.has(record.Name)).toBe(false));
   });
 
   test("the domain's mail and verification records are ShareSiteStack's, unchanged", () => {

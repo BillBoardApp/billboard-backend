@@ -26,7 +26,7 @@ const FULL_FORMAT = fixture('congress-store-full-format.txt');
 const withLineInStack = (stack: string, line: string): string =>
   U9_DIFF.replace(new RegExp(`(^Stack ${stack}\\n)`, 'm'), `$1${line}\n`);
 
-/** The 15 stacks the app synthesizes, in the order cdk diff prints them (checked against the real synth below). */
+/** The 16 stacks the app synthesizes, in the order cdk diff prints them (checked against the real synth below). */
 const APP_STACKS = [
   'SharedInfraStack',
   // REL-54: created right after SharedInfraStack, so cdk deploys it before the service stacks.
@@ -35,6 +35,7 @@ const APP_STACKS = [
   'PriorityServiceStack',
   'UserAPIServiceStack',
   'ShareSiteStack',
+  'PublicBillsStack',
   'NotificationServiceStack',
   'SummarizerServiceStack',
   'UserStoreStack',
@@ -138,7 +139,7 @@ describe('deploy guard: parsing cdk diff output', () => {
 describe('deploy guard: the recorded U9 diff', () => {
   test('passes, with the manifest queue and mapping replacements as warnings', () => {
     const result = evaluateDeployGuard(U9_DIFF);
-    expect(result.stacks).toHaveLength(15);
+    expect(result.stacks).toHaveLength(16);
     expect(result.blocked).toEqual([]);
     expect(result.warnings.map((finding) => finding.resource).sort()).toEqual([
       'CongressStoreStack/BillsManifestQueue8FD11A10',
@@ -163,7 +164,7 @@ describe('deploy guard: the recorded U9 diff', () => {
     expect(exitCode).toBe(0);
     expect(output).toContain('::warning title=Deploy guard::CongressStoreStack/BillsManifestQueue8FD11A10');
     expect(output).not.toContain('::error');
-    expect(summary).toContain('Passed: no stateful resource is replaced or deleted (15 stacks).');
+    expect(summary).toContain('Passed: no stateful resource is replaced or deleted (16 stacks).');
   });
 });
 
@@ -358,11 +359,11 @@ describe('deploy guard: every synthesized stack must have its section in the dif
     expect(run(poolReplaced).exitCode).toBe(1);
     expect(parseCdkDiff(cutBeforeUserApi).stacks).toEqual(APP_STACKS.slice(0, 4));
     expect(() => evaluateDeployGuard(cutBeforeUserApi, [], APP_STACKS)).toThrow(
-      /no "Stack <name>" section for 11 of the 15 synthesized stacks \(UserAPIServiceStack, ShareSiteStack, /,
+      /no "Stack <name>" section for 12 of the 16 synthesized stacks \(UserAPIServiceStack, ShareSiteStack, /,
     );
     const { exitCode, output } = run(cutBeforeUserApi, [], { GITHUB_ACTIONS: 'true' });
     expect(exitCode).toBe(2);
-    expect(output).toMatch(/::error title=Deploy guard::The diff has no "Stack <name>" section for 11 of the 15 synthesized stacks/);
+    expect(output).toMatch(/::error title=Deploy guard::The diff has no "Stack <name>" section for 12 of the 16 synthesized stacks/);
     expect(output).not.toContain('Deploy guard passed');
   });
 

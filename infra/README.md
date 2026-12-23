@@ -1,6 +1,6 @@
 # infra
 
-The AWS CDK app for Billboard: 15 stacks in one AWS account and region. The entry point is `bin/billboard-infra.ts`.
+The AWS CDK app for Billboard: 16 stacks in one AWS account and region. The entry point is `bin/billboard-infra.ts`.
 Lambda code comes from `../services` as a release (zips plus a manifest), the share site from `../website`, and the
 release types from `../contracts`.
 
@@ -55,7 +55,7 @@ env -u AWS_PROFILE -u AWS_DEFAULT_REGION AWS_CONFIG_FILE=/dev/null AWS_SHARED_CR
 | File | What it holds |
 |---|---|
 | `lib/config/deployment-identity.ts` | The AWS account and region, the Route 53 hosted zone, the Slack workspace and channel, the GitHub repository allowed to deploy (`GitHubOidcStack`), and the fixed S3 bucket names. The production values, except the account: AWS's documentation example stands in for it |
-| `lib/config/abuse-limits.ts` | Every anti-abuse limit, throttle, alarm threshold and switch (App Attest, the account-integrity modes, the sign-up filter and its daily check, the WAF rate rules, the vote export's route throttle, the unconfirmed sign-up cleanup), with the values production runs. `services/src/shared/abuseLimits.ts` mirrors some of them and `test/abuse-limits.test.ts` checks both |
+| `lib/config/abuse-limits.ts` | Every anti-abuse limit, throttle, alarm threshold and switch (App Attest, the account-integrity modes, the sign-up filter and its daily check, the WAF rate rules, the vote export's route throttle, the public bill files' limits, the unconfirmed sign-up cleanup), with the values production runs. `services/src/shared/abuseLimits.ts` mirrors some of them and `test/abuse-limits.test.ts` checks both |
 | `lib/config/*-constants.ts`, `bedrock-models.ts`, `email-constants.ts` | Table, queue and function names, schedules, capacity settings, the Bedrock models, the email domain |
 
 Every switch is read by its handler from the environment, and a value the handler does not recognise means the mild
@@ -75,13 +75,14 @@ deployment group in its stack.
 | `PriorityServiceStack` | `BillPriorityResolver` (Amazon Bedrock, hourly) and the `BillPriority` table |
 | `UserAPIServiceStack` | The Cognito user pool and app clients, the API Gateway REST API with its web ACL, the user-facing Lambdas (votes, preferences, district verification, App Attest, the pre-sign-up check, digests, account deletion and cleanup), and the canary |
 | `ShareSiteStack` | The private site bucket, the CloudFront distribution with WAF, the SPA rewrite function, a `/public/*` behaviour proxied to the user API, a `/.well-known/security.txt` behaviour that serves it as `text/plain; charset=utf-8`, the certificate, DNS records and the upload of `../website` |
+| `PublicBillsStack` | The public bill files, for people without an account: `PublishPublicBills` (every 30 minutes), the files' private bucket, and their own address (`bills.billboard-project.com`): a CloudFront distribution with WAF rate rules, a certificate and DNS records, which serves the files and, on `/public/*`, single bills from the user API with a key and a usage plan of this stack. It keeps no request logs and no sampled requests, on purpose |
 | `NotificationServiceStack` | The notification pipeline (`NotificationType`, `UserMatcher`, `NotificationFanout`, `NotificationDispatcher`, `UserNotifier`), its queues and table, and the SNS platform application for APNs |
 | `SummarizerServiceStack` | `BillDiffer`, `BillSummarizer` (Amazon Bedrock), `CongressMemberSummarizer` |
 | `UserStoreStack` | The user tables |
 | `AnalyticsServiceStack` | `CongressMemberStats`, `BillStatsAggregator` and its `UserFeedback` stream mapping |
 | `CongressStoreStack` | The bill and member buckets, `BillsManifest` and `CongressMembersManifest` and the functions that build them |
 | `AggregateDataStoreStack` | The member stats and profile tables, and the members' roll-call record (`CongressMemberVoteRecord`, UX-39d) |
-| `MonitoringStack` | The alarm and page topics, the Slack channel configurations (AWS Chatbot), the `BillboardOps` dashboard, the operational alarms (149 metric alarms and 3 composites) and a monthly cost budget |
+| `MonitoringStack` | The alarm and page topics, the Slack channel configurations (AWS Chatbot), the `BillboardOps` dashboard, the operational alarms (150 metric alarms and 3 composites) and a monthly cost budget |
 | `GitHubOidcStack` | Two roles `.github/workflows/deploy.yml` assumes through the account's existing GitHub OIDC provider, trusted only from this repository's `main`: one that publishes Lambda releases to the artifacts bucket, one that deploys through the CDK bootstrap roles |
 | `SecurityBaselineStack` | A multi-region CloudTrail trail and its bucket, and cost-allocation tags on every stack |
 
@@ -123,9 +124,10 @@ CloudWatch composite-alarm notifications ("Event received is not supported"): th
 that a composite's notification reached `BillboardPageTopic` but never the channel, while metric-alarm
 notifications post.
 
-The alarms: 149 metric alarms and 3 composites in `MonitoringStack`, and 206 in the app with the 54 of the service
+The alarms: 150 metric alarms and 3 composites in `MonitoringStack`, and 210 in the app with the 57 of the service
 stacks (each Lambda alias's error alarm, which its CodeDeploy deployment group watches, the API deployment groups' own
-5XX and canary alarms, and the WAF sign-up alarm). `test/monitoring.test.ts` pins these totals: a pull request that
+5XX and canary alarms, the WAF sign-up alarm, and the public bill files' two, `Billboard-PublicBills-LastCheckedStale`
+and `Billboard-PublicBills-DataSent`, which use the routine topic). `test/monitoring.test.ts` pins these totals: a pull request that
 adds an alarm changes both places in this file.
 
 ## Deploying your own copy
@@ -134,14 +136,15 @@ adds an alarm changes both places in this file.
    and globally unique bucket names (the operator scripts in `../services/scripts` and
    `../scripts/ci/build-release.sh` default to the bucket names too). Review `lib/config/abuse-limits.ts`: it holds the
    production service's limits and switch positions.
-2. Change the domain in `lib/config/email-constants.ts` and the share site's domain, and the App Attest app ID
+2. Change the domain in `lib/config/email-constants.ts`, the share site's domain, and the public bill files' address
+   (`PUBLIC_BILLS_DOMAIN_NAME` in `lib/config/public-bills-constants.ts`), and the App Attest app ID
    (team and bundle ID) in `../services/src/shared/appAttest/config.ts`.
 3. Bootstrap the account (`npx cdk bootstrap`), create a GitHub OIDC provider if you deploy from Actions, and
    authorize your Slack workspace in AWS Chatbot.
 4. Create the secrets the stacks read but do not create: `CongressAPIKey` (an api.data.gov key for Congress.gov) and
    the APNs credentials in `Billboard/ApnsCredentials`; optionally `Billboard/AppleDeviceCheckKey` (DeviceCheck) and
-   a canary sign-in secret. `Billboard/DistrictVerificationHashSalt`, `Billboard/SharePublicOriginApiKey` and the
-   sign-up check's probe token are generated by the stacks. `Billboard/ApnsCredentials` takes an APNs token signing
+   a canary sign-in secret. `Billboard/DistrictVerificationHashSalt`, `Billboard/SharePublicOriginApiKey`,
+   `Billboard/PublicBillsOriginApiKey` and the sign-up check's probe token are generated by the stacks. `Billboard/ApnsCredentials` takes an APNs token signing
    key (a `.p8`, which does not expire) or a certificate: the JSON of each is at the top of
    `lib/custom_resources/apns-platform-application-on-event/index.js`. A new value reaches SNS only when `SyncToken`
    in `lib/stacks/notification-service.ts` changes.

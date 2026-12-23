@@ -213,9 +213,9 @@ describe("MonitoringStack", () => {
     // Ingestion-BillPollerPageDrift, Ingestion-BillPollerFallback and Ingestion-BillPollerLateRows. REL-58 adds 1:
     // Ingestion-FetchRawBillFailing. UX-28 adds 2: WeeklyDigest-BriefPushFailed and WeeklyBriefPush's Errors. UX-39d
     // adds 1: FetchCongressMemberRecord's Errors. UX-35 adds 1: FetchRecentActions' Errors. UX-40 L7 adds 1:
-    // Accounts-VoteExportFailed.
-    test("MonitoringStack has 149 metric alarms and 3 composites", () => {
-      expect(Object.keys(metricAlarms())).toHaveLength(149);
+    // Accounts-VoteExportFailed. The public bill files add 1: PublishPublicBills' Errors.
+    test("MonitoringStack has 150 metric alarms and 3 composites", () => {
+      expect(Object.keys(metricAlarms())).toHaveLength(150);
       expect(Object.values(compositeAlarms()).map((resource) => resource.Properties.AlarmName).sort()).toEqual([
         "Billboard-Ingest-Unhealthy",
         "Billboard-Page-AppBroken",
@@ -332,7 +332,7 @@ describe("MonitoringStack", () => {
         MONITORED_DLQ_NAMES,
       ].forEach((list) => expect(new Set(list).size).toBe(list.length));
 
-      expect(MONITORED_LAMBDA_NAMES).toHaveLength(51);
+      expect(MONITORED_LAMBDA_NAMES).toHaveLength(52);
       expect(MONITORED_LAMBDA_NAMES).toEqual(expect.arrayContaining([
         "ExportCognitoUsers",
         "PublishBillsManifest",
@@ -2605,12 +2605,14 @@ describe("MonitoringStack", () => {
     // MonitoringStack 149, and its alias error alarm the service stacks 52: 201. UX-39d: FetchCongressMemberRecord's
     // Errors alarm here and its alias's error alarm in UserAPIServiceStack make it 150 and 203 (53 in the service stacks).
     // UX-35: FetchRecentActions' Errors alarm here and its alias's error alarm make it 151 and 205 (54 in the service
-    // stacks). UX-40 L7: Billboard-Accounts-VoteExportFailed makes it 152 and 206.
-    test("the app has 206 alarms: 152 in MonitoringStack and 54 in the service stacks", () => {
+    // stacks). UX-40 L7: Billboard-Accounts-VoteExportFailed makes it 152 and 206. The public bill files:
+    // PublishPublicBills' Errors alarm here makes it 153, and PublicBillsStack's three (the alias error alarm,
+    // Billboard-PublicBills-LastCheckedStale and Billboard-PublicBills-DataSent) 57 in the service stacks: 210.
+    test("the app has 210 alarms: 153 in MonitoringStack and 57 in the service stacks", () => {
       const alarms = resources.filter((resource) =>
         resource.Type === "AWS::CloudWatch::Alarm" || resource.Type === "AWS::CloudWatch::CompositeAlarm");
-      expect(alarms).toHaveLength(206);
-      expect(Object.keys({ ...metricAlarms(), ...compositeAlarms() })).toHaveLength(152);
+      expect(alarms).toHaveLength(210);
+      expect(Object.keys({ ...metricAlarms(), ...compositeAlarms() })).toHaveLength(153);
     });
 
     // infra/README.md gives the totals twice (the stack table and the alarm list); a PR that adds an alarm must move

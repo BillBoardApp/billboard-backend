@@ -3,7 +3,8 @@
 # SecurityBaselineStack do not exist yet). Recorded with: cdk diff --app <synth> --exclusively <stack> --template <live>.
 # Only the stack headers and resource lines are kept (Output, Parameter, property and IAM table lines removed);
 # the deploy guard reads only those. EmailStack (REL-54, 2026-10-29) is written as its first deploy shows it, in the
-# place cdk diff prints it (after SharedInfraStack), so the fixture still names every stack the app synthesizes.
+# place cdk diff prints it (after SharedInfraStack), so the fixture still names every stack the app synthesizes. So is
+# PublicBillsStack (2026-12-23), after ShareSiteStack.
 Stack SharedInfraStack
 [+] AWS::SQS::Queue NotificationTypeDLQ NotificationTypeDLQ1A6FDC32
 [+] AWS::SQS::Queue CongressMemberStatsDLQ CongressMemberStatsDLQCF198C9B
@@ -417,6 +418,38 @@ Stack ShareSiteStack
 [~] AWS::Lambda::LayerVersion ShareSiteDeployment/AwsCliLayer ShareSiteDeploymentAwsCliLayerADDC45D4 replace
 [~] Custom::CDKBucketDeployment ShareSiteDeployment/CustomResource ShareSiteDeploymentCustomResource03FB7576
 [~] AWS::Lambda::Function Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C CustomCDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C81C01536
+Stack PublicBillsStack
+[+] AWS::S3::Bucket PublicBillsBucket PublicBillsBucketB1D3237F
+[+] AWS::S3::BucketPolicy PublicBillsBucket/Policy PublicBillsBucketPolicy437909EB
+[+] AWS::Logs::LogGroup PublishPublicBillsLogGroup PublishPublicBillsLogGroup20DE5108
+[+] AWS::IAM::Role PublishPublicBills/ServiceRole PublishPublicBillsServiceRoleD6AF09D4
+[+] AWS::IAM::Policy PublishPublicBills/ServiceRole/DefaultPolicy PublishPublicBillsServiceRoleDefaultPolicy033417E7
+[+] AWS::Lambda::Function PublishPublicBills PublishPublicBills0F1F7A27
+[+] AWS::Lambda::Version PublishPublicBills/CurrentVersion PublishPublicBillsCurrentVersion2AD1285Fc247f263f8d4c79a9400c5f88428b6ce
+[+] AWS::CodeDeploy::Application PublicBillsApp PublicBillsApp15B9562B
+[+] AWS::Lambda::Alias PublishPublicBillsProdAlias PublishPublicBillsProdAlias3A6CFA87
+[+] AWS::Lambda::EventInvokeConfig PublishPublicBillsProdAlias/EventInvokeConfig PublishPublicBillsProdAliasEventInvokeConfig4334B89E
+[+] AWS::CloudWatch::Alarm PublishPublicBillsAliasErrorAlarm PublishPublicBillsAliasErrorAlarm48613ECA
+[+] AWS::IAM::Role PublishPublicBillsDeploymentGroup/ServiceRole PublishPublicBillsDeploymentGroupServiceRole3BC3AA7F
+[+] AWS::CodeDeploy::DeploymentGroup PublishPublicBillsDeploymentGroup PublishPublicBillsDeploymentGroup00023509
+[+] AWS::IAM::Role PublishPublicBillsSchedulerRole PublishPublicBillsSchedulerRoleBCE48809
+[+] AWS::IAM::Policy PublishPublicBillsSchedulerRole/DefaultPolicy PublishPublicBillsSchedulerRoleDefaultPolicy20D10870
+[+] AWS::Scheduler::Schedule PublishPublicBillsSchedule PublishPublicBillsSchedule
+[+] AWS::SecretsManager::Secret PublicBillsOriginApiKeySecret PublicBillsOriginApiKeySecret2998EC4B
+[+] AWS::ApiGateway::UsagePlan PublicBillsUsagePlan PublicBillsUsagePlan08BF8A31
+[+] AWS::ApiGateway::UsagePlanKey PublicBillsUsagePlan/UsagePlanKeyResource:PublicBillsStackPublicBillsApiKey617E4AC7 PublicBillsUsagePlanUsagePlanKeyResourcePublicBillsStackPublicBillsApiKey617E4AC7A6D2E386
+[+] AWS::ApiGateway::ApiKey PublicBillsApiKey PublicBillsApiKey0F64646B
+[+] AWS::WAFv2::WebACL PublicBillsWebAcl PublicBillsWebAcl
+[+] AWS::CertificateManager::Certificate PublicBillsCertificate PublicBillsCertificate71227D20
+[+] AWS::CloudFront::ResponseHeadersPolicy PublicBillsFilesHeadersPolicy PublicBillsFilesHeadersPolicy87867CB2
+[+] AWS::CloudFront::CachePolicy PublicBillsApiCachePolicy PublicBillsApiCachePolicy19051000
+[+] AWS::CloudFront::ResponseHeadersPolicy PublicBillsApiHeadersPolicy PublicBillsApiHeadersPolicyF5657783
+[+] AWS::CloudFront::OriginAccessControl PublicBillsDistribution/Origin1/S3OriginAccessControl PublicBillsDistributionOrigin1S3OriginAccessControlF9A6F4F0
+[+] AWS::CloudFront::Distribution PublicBillsDistribution PublicBillsDistribution1D9DF709
+[+] AWS::Route53::RecordSet PublicBillsAliasRecord PublicBillsAliasRecordDEA5F486
+[+] AWS::Route53::RecordSet PublicBillsAliasRecordIpv6 PublicBillsAliasRecordIpv668577D71
+[+] AWS::CloudWatch::Alarm PublicBillsLastCheckedStaleAlarm PublicBillsLastCheckedStaleAlarm663CEAEE
+[+] AWS::CloudWatch::Alarm PublicBillsDataSentAlarm PublicBillsDataSentAlarm2A14A935
 Stack NotificationServiceStack
 [-] AWS::CodeDeploy::DeploymentConfig NotificationServiceDeploymentConfig NotificationServiceDeploymentConfigB9385939 destroy
 [-] AWS::Lambda::Version NotificationType/CurrentVersion NotificationTypeCurrentVersion4BD455802f6112ebdd7f9f6f0e5654ef27a97ece orphan

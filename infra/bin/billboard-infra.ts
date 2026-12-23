@@ -12,6 +12,7 @@ import { SharedInfraStack } from "../lib/stacks/shared-infra";
 import { EmailStack } from "../lib/stacks/email";
 import { MonitoringStack } from "../lib/stacks/monitoring";
 import { ShareSiteStack } from "../lib/stacks/share-site";
+import { PublicBillsStack } from "../lib/stacks/public-bills";
 import { PriorityServiceStack } from "../lib/stacks/priority-service";
 import { GitHubOidcStack } from "../lib/stacks/github-oidc";
 import { applyCostAllocationTags, SecurityBaselineStack } from "../lib/stacks/security-baseline";
@@ -23,6 +24,7 @@ import {
   MONITORING_SLACK_CHANNEL_ID,
   MONITORING_SLACK_WORKSPACE_ID,
 } from "../lib/config/deployment-identity";
+import { PUBLIC_BILLS_DOMAIN_NAME } from "../lib/config/public-bills-constants";
 
 interface ShareSiteCustomDomainContext {
   readonly shareDomainName: string;
@@ -219,6 +221,19 @@ new ShareSiteStack(app, "ShareSiteStack", {
   userApi: userAPIServiceStack.userApi,
   sharePublicOriginApiKeyValue: userAPIServiceStack.sharePublicOriginApiKeyValue,
   customDomain: shareSiteCustomDomain,
+  env: defaultEnv,
+});
+
+// The public bill files, for people without an account. The API and the private bill list are UserAPIServiceStack's, and
+// the address is in the website's zone, whose pages may read the files.
+const website = shareSiteCustomDomain ?? DEFAULT_SHARE_SITE_CUSTOM_DOMAIN;
+new PublicBillsStack(app, "PublicBillsStack", {
+  lambdaArtifactsBucket: sharedInfraStack.lambdaArtifactsBucket,
+  userApi: userAPIServiceStack.userApi,
+  billsManifestSnapshotBucket: userAPIServiceStack.billsManifestSnapshotBucket,
+  domainName: PUBLIC_BILLS_DOMAIN_NAME,
+  hostedZone: { hostedZoneId: website.hostedZoneId ?? HOSTED_ZONE_ID, zoneName: website.hostedZoneDomainName },
+  websiteDomainNames: [website.siteDomainName, website.shareDomainName].filter((name) => name !== undefined),
   env: defaultEnv,
 });
 

@@ -45,6 +45,7 @@ export const RELEASE_CODEDEPLOY_APPLICATION_NAMES: readonly string[] = [
   'CongressStore',
   'NotificationService',
   'PriorityService',
+  'PublicBills',
   'SummarizerService',
   'UserApiService',
 ];
