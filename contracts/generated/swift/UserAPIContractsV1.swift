@@ -203,6 +203,12 @@ nonisolated enum UserAPIContractsV1 {
         let partyAbbreviation: String?
         let partyName: String?
         let depictionImageUrl: String?
+        /// The credit congress.gov gives with the photo at depictionImageUrl (depiction.attribution), in its words:
+        /// "Image courtesy of the Member". Plain text: its HTML is removed, and a longer credit is cut at a word with
+        /// "…". Show it as text, never as markup. Absent when congress.gov gives none, when the member has no photo,
+        /// and until the member is next refreshed (weekly) after the server began to send it. Clients that predate it
+        /// ignore it.
+        let photoAttribution: String?
         let sponsoredLegislationCount: Int?
         let cosponsoredLegislationCount: Int?
         /// The same count as trackedSupportedCount, kept for older app builds. GET /processed-congress-members adds it
@@ -250,6 +256,7 @@ nonisolated enum UserAPIContractsV1 {
             case partyAbbreviation
             case partyName
             case depictionImageUrl
+            case photoAttribution
             case sponsoredLegislationCount
             case cosponsoredLegislationCount
             case currentCongressBillsSupportedCount
@@ -280,6 +287,7 @@ nonisolated enum UserAPIContractsV1 {
             partyAbbreviation = try container.decodeIfPresent(String.self, forKey: .partyAbbreviation)
             partyName = try container.decodeIfPresent(String.self, forKey: .partyName)
             depictionImageUrl = try container.decodeIfPresent(String.self, forKey: .depictionImageUrl)
+            photoAttribution = try container.decodeIfPresent(String.self, forKey: .photoAttribution)
             sponsoredLegislationCount = try container.decodeIfPresent(Int.self, forKey: .sponsoredLegislationCount)
             cosponsoredLegislationCount = try container.decodeIfPresent(Int.self, forKey: .cosponsoredLegislationCount)
             currentCongressBillsSupportedCount = try container.decodeIfPresent(Int.self, forKey: .currentCongressBillsSupportedCount)

@@ -11,6 +11,7 @@
   "partyAbbreviation": "D",
   "partyName": "Democratic",
   "depictionImageUrl": "https://example.com/members/D000001.jpg",
+  "photoAttribution": "Image courtesy of the Member",
   "sponsoredLegislationCount": 12,
   "cosponsoredLegislationCount": 84,
   "currentCongressBillsSupportedCount": 9,

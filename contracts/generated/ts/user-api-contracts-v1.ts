@@ -478,6 +478,13 @@ export interface ProcessedCongressMemberV1 {
   partyAbbreviation?: string | null;
   partyName?: string | null;
   depictionImageUrl?: string | null;
+  /**
+   * The credit congress.gov gives with the photo at depictionImageUrl (depiction.attribution), in its words: "Image
+   * courtesy of the Member". Plain text: its HTML is removed, and a longer credit is cut at a word with "…". Show it as
+   * text, never as markup. Absent when congress.gov gives none, when the member has no photo, and until the member is
+   * next refreshed (weekly) after the server began to send it. Clients that predate it ignore it.
+   */
+  photoAttribution?: string;
   sponsoredLegislationCount?: number;
   cosponsoredLegislationCount?: number;
   /**
