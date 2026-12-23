@@ -514,6 +514,8 @@ src/
                              cap, address claims, Bedrock calls, and appAttest/: App Attest verification, store
                              and DeviceCheck)
   contracts/index.ts         re-export of ../contracts/generated/ts
+  trials/appleSignIn/        the Sign in with Apple trial's two functions: not handlers and in no release, built only
+                             by ../infra/bin/apple-sign-in-trial.ts (../infra/README.md)
   tests/                     Jest tests (*.test.ts)
 scripts/                     build, release packaging, backfills and one-off tools (see above)
 ```

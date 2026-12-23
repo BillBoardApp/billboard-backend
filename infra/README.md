@@ -128,6 +128,62 @@ stacks (each Lambda alias's error alarm, which its CodeDeploy deployment group w
 5XX and canary alarms, and the WAF sign-up alarm). `test/monitoring.test.ts` pins these totals: a pull request that
 adds an alarm changes both places in this file.
 
+## The Sign in with Apple trial
+
+A throwaway copy of the planned sign-in (UX-40), to try on a real iPhone before any of it goes near production:
+`AppleSignInTrialStack` (`lib/stacks/apple-sign-in-trial.ts`), with its own user pool, table, HTTP API and two functions
+(`../services/src/trials/appleSignIn/`). It holds no real accounts and uses none of production's resources, except the
+email sender while `realSender` is on (below). It shares only the AWS account, with its quotas, and the CDK bootstrap
+bucket its code passes through. So the trial pool has production's settings but not its sign-up checks (throwaway
+addresses, App Attest), which need production's tables.
+
+It is not one of the 15 stacks. It has an app of its own, `bin/apple-sign-in-trial.ts`, which no workflow, npm script or
+`cdk.json` names, so the production deploy cannot create, change or delete it. The project's maintainers run it by hand.
+
+**Not yet:** it refuses to build until the checks it needs are joined to it (`../services/src/trials/appleSignIn/checks.ts`
+says how).
+
+**Before creating it**, in the Apple Developer account: a test app ID with Sign in with Apple turned on, and a key for it.
+Then, with your AWS sign-in and region loaded, store the key and delete its file. The pipe is on purpose: it leaves no
+second copy of the key on disk, where one could be committed by mistake.
+
+```bash
+jq -n --arg keyId <key ID> --arg teamId <team ID> --rawfile privateKeyPem <file>.p8 '$ARGS.named' |
+  aws secretsmanager create-secret --name Billboard/AppleSignInTrialKey --secret-string file:///dev/stdin
+rm <file>.p8   # once it is in the password manager
+```
+
+**Create it**, from this directory, and again after each change of a switch:
+
+```bash
+scripts/apple-sign-in-trial.sh create <test app ID> appleSteps=off   # first: the pool as production's is today
+scripts/apple-sign-in-trial.sh create <test app ID>                  # then with the ticket steps, changed in place
+```
+
+CDK lists the roles it will create and asks before it does. The outputs are the pool, the client and the API address for
+the test app, and `AppleNoticesUrl`, the address to give Apple for its notices.
+
+| Switch | Normally | The other position |
+|---|---|---|
+| `appleSteps` | `on` | `off`: the pool with production's settings and no ticket steps, to compare with |
+| `signUpStep` | `on` | `off`: as when production's sign-up check is switched off. No new Apple account can start, and connected people can still sign in |
+| `realSender` | `off` (Cognito's own sender) | `on`: codes come from the real no-reply address, to test that they reach a hidden address. Register the sending domains with Apple first. A bounce counts against the sender that carries real codes and puts the address on the account's do-not-send list, so send a few, stop at the first bounce, and turn it off again |
+
+**What it costs:** about 40 cents a month, for the one secret. The rest is priced by use, and a trial's few hundred
+requests come to less than a cent.
+
+**Remove it:** delete the trial accounts in the test app first, so that Apple hears of it. Someone who began with Apple
+and never finished has no account to delete, and can take the test app off their iPhone's Sign in with Apple list. Then:
+
+```bash
+scripts/apple-sign-in-trial.sh remove   # `check` alone lists what is left, and changes nothing
+```
+
+It deletes the stack with everything in it, every version of the uploaded code, and the secret, at once and for good. Then
+it looks for anything named after the trial, and fails if it finds something. AWS itself keeps a record that the stack
+existed for 90 days. What no script can remove: at Apple, revoke the test key and delete the test app ID; and in SES,
+take any test address that bounced off the do-not-send list.
+
 ## Deploying your own copy
 
 1. Replace `lib/config/deployment-identity.ts` with your account, region, hosted zone, Slack IDs, GitHub repository
