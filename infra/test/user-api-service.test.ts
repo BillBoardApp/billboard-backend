@@ -36,6 +36,7 @@ import {
 import {
   COMPANION_GROUPS_ENABLED,
   PRE_SIGN_UP_CHECK_INTENTIONAL_ERROR_METRICS,
+  HOLD_SMALL_RESULTS,
   RECENT_ACTIONS_WINDOW_DAYS,
   RETIRED_PROFILE_ATTRIBUTES_MODE,
   SIGNUP_FILTER_CHECK_RESERVED_CONCURRENCY,
@@ -1366,6 +1367,12 @@ describe("UserAPIServiceStack", () => {
         FEEDBACK_SORT_KEY: "billId",
         FEEDBACK_BILL_ID_INDEX_NAME: "GSIBillIdIndex",
       }));
+    });
+
+    // UX-34 L5: turning it on changes what apps 1.0 and 1.1 show, so the date is the project's to choose.
+    test("results under 5 votes are not held on the server yet: the switch ships off", () => {
+      expect(HOLD_SMALL_RESULTS).toBe("false");
+      expect(functionEnvironment("FetchBillStats")).toEqual(expect.objectContaining({ HOLD_SMALL_RESULTS: "false" }));
     });
 
     test("GET /bill-stats passes the scope query parameter through to FetchBillStats", () => {

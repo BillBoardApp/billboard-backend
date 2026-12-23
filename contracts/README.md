@@ -321,6 +321,28 @@ Builds 1.0, 1.1 and 1.2 keep decoding every response.
   the schema (with a deprecation note, the only change in `generated/`), so older builds keep decoding; clients must
   not show or sort by it.
 
+## Small results held by the server (UX-34 L5)
+
+The apps hide results under 5 Yea or Nay votes since 1.2, but the server still sends them. With the switch
+`HOLD_SMALL_RESULTS` on (it ships off), `GET /bill-stats` holds them too. The `200` body keeps every field, because
+the apps fail on a missing or null one:
+
+- Under 5 Yea or Nay votes in all: the body of a bill without votes, every count 0, the same for the first voter and
+  the fourth. Apps 1.2 and 1.3 show "Results open at 5 votes" for it, as they do for the real counts.
+- Verified voters are withheld (`verifiedWithheld`, empty `segments`) when everyone minus them would leave 1 to 4
+  votes, and `rollups` are empty when everyone minus the states shown would.
+- Abstentions are counted in `totals` and `comparison.allUsers` only.
+- A side of `reasonBreakdown` has no `reasons` when 1 to 4 of its voters did not give one of them (its `voteCount`
+  minus that reason's `count`). Apps 1.2 and 1.3 then show "Not enough reasons shared yet." for that side.
+- A bill in a companion group has one result, the group's, under either bill and either `scope`.
+- `totalsWithheld` (optional, new) is `true` on the body with every count 0, and absent otherwise. The apps before it
+  ignore it. Verified voters, states or reasons that are left out carry no mark and no cause, because the cause would
+  describe the hidden group; use one line for all of them that does not say they have too few votes.
+- How a group that is shown split is not held: 5 votes can show as 3 Yea and 2 Nay, as in the apps.
+
+`BillStats` has no generated type, so nothing in `generated/` changes. The caller's own vote is not in this answer and
+is never held: it comes from `GET /feedback`.
+
 ## Civic Profile lock (UX-32)
 
 Builds 1.1 and 1.2 keep decoding `GET /civic-profile`: their `CivicProfileResponse` reads only `axes`, `votesUsed`,

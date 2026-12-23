@@ -691,7 +691,7 @@ describe("MonitoringStack", () => {
         EvaluationPeriods: 1,
         DatapointsToAlarm: 1,
         TreatMissingData: "notBreaching",
-        AlarmDescription: Match.stringLikeRegexp("FetchBillStats.*BatchGetItem.*Do not roll FetchBillStats back without checking first.*RUNBOOK 17.4"),
+        AlarmDescription: Match.stringLikeRegexp("FetchBillStats.*HOLD_SMALL_RESULTS.*BatchGetItem.*Do not roll FetchBillStats back without checking first.*RUNBOOK 17.4"),
         AlarmActions: [alarmTopicRef],
       });
     });

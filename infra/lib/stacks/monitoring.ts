@@ -537,13 +537,14 @@ export class MonitoringStack extends cdk.Stack {
     }));
 
     // INT-11: GET /bill-stats answers 500 when it cannot read the caller's own vote, and so serves no results to
-    // anyone (it fails closed). It returns that answer instead of throwing, so FetchBillStats' Errors alarms never
+    // anyone (it fails closed). With HOLD_SMALL_RESULTS on it does the same when it cannot read the companion groups or
+    // a group's votes (UX-34 L5). It returns that answer instead of throwing, so FetchBillStats' Errors alarms never
     // count it, and at a few /bill-stats calls a day the API 5XX alarms cannot reach their thresholds. Routine only,
     // and on purpose in no deployment group: a rollback would put back a FetchBillStats without the gate, which
     // serves results to everyone (RUNBOOK 17.4).
     notify('service', new cloudwatch.Alarm(this, 'ResultsGateReadFailedAlarm', {
       alarmName: 'Billboard-BillStats-ResultsGateReadFailed',
-      alarmDescription: 'GET /bill-stats answered 500 because FetchBillStats could not read the caller\'s own UserFeedback rows (the INT-11 results gate fails closed, so that voter saw no results). Check /aws/lambda/FetchBillStats for "Could not read the caller\'s vote; not serving the bill stats": AccessDeniedException means the role lost dynamodb:BatchGetItem on UserFeedback, throttling means the table\'s capacity. Do not roll FetchBillStats back without checking first: an older version serves results to everyone. RUNBOOK 17.4.',
+      alarmDescription: 'GET /bill-stats answered 500 because FetchBillStats could not read the caller\'s own UserFeedback rows (the INT-11 results gate fails closed, so that voter saw no results) or, with HOLD_SMALL_RESULTS on, the companion groups or a group\'s votes. Check /aws/lambda/FetchBillStats for "not serving the bill stats" (a warning just before it has the cause for a group). For the caller\'s rows, AccessDeniedException means the role lost dynamodb:BatchGetItem on UserFeedback, throttling means the table\'s capacity. Do not roll FetchBillStats back without checking first: an older version serves results to everyone. RUNBOOK 17.4.',
       metric: new cloudwatch.Metric({
         namespace: BILL_STATS_METRIC_NAMESPACE,
         metricName: 'ResultsGateReadFailed',

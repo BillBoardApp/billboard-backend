@@ -57,6 +57,17 @@ export const RECENT_ACTIONS_WINDOW_DAYS = 30;
 //   switching back and forth is safe. docs/RUNBOOK.md has the full steps.
 export const COMPANION_GROUPS_ENABLED: 'true' | 'false' = 'true';
 
+// UX-34 L5: whether FetchBillStats holds back every result of a group with 1 to 4 Yea or Nay votes, as the apps do since
+// 1.2. Nothing stored changes, so 'true' and 'false' each take effect with a deploy of UserAPIServiceStack.
+// - 'false': results are sent as before, small ones too; the apps hide them.
+// - 'true': the bill page of apps 1.2 and 1.3 stays as it is (the public app source starts just after 1.2), but for two
+//   lines. Verified voters, or a state or district, held back because of another number read "Fewer than 5 votes so
+//   far", not "Shown once more people vote". A side whose reasons are held reads "Not enough reasons shared yet."
+//   where it lists them today. Apps 1.0 and 1.1 are older than the apps' own rule: they get the counts of a bill
+//   without votes, so a person who just voted may read 0 votes. Turn it on once few people use them.
+//   While the companion groups cannot be read, no bill's results are served (alarm ResultsGateReadFailed).
+export const HOLD_SMALL_RESULTS: 'true' | 'false' = 'false';
+
 // ── Account integrity switches ──────────────────────────────────────────────────────────────────
 // VOTE_DAILY_CAP_MODE, VERIFICATION_LIMITS_MODE, VOTE_RESTAMP_MODE, SIGNUP_FILTER_MODE, SIGNUP_RATE_LIMIT_ACTION and
 // PRE_SIGN_UP_TRIGGER_ENABLED are anti-abuse values: abuse-limits.ts holds them.

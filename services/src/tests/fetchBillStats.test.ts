@@ -1155,7 +1155,7 @@ describe("fetchBillStats results gate (INT-11)", () => {
     expect(lockedMetricLines()).toEqual([]);
   });
 
-  it("answers a failure after the gate with 500 and no ResultsGateReadFailed: that metric is the gate's read alone", async () => {
+  it("answers a failure after the gate with 500 and no ResultsGateReadFailed: that metric counts only the reads that decide whether to serve", async () => {
     rows.set(`user-1|${HOUSE}`, "Yea");
     const errors = jest.mocked(console.error);
     // Loaded by loadHandler after its resetModules, so this is the module the handler calls.
