@@ -26,6 +26,7 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
     return jsonResponse(200, {
       userId,
       adultStatus: eligibility.adultStatus,
+      ...(eligibility.ageGroup ? { ageGroup: eligibility.ageGroup } : {}),
       adultMethod: eligibility.adultMethod,
       adultStatusSetAt: eligibility.adultStatusSetAt,
       deletionStatus: eligibility.deletionStatus,

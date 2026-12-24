@@ -88,6 +88,41 @@ describe("accountDataStatus handler", () => {
       }),
     );
   });
+
+  it("answers ages 13 to 17 with the contract's sample", async () => {
+    mockSend
+      .mockResolvedValueOnce({ Item: { adultStatus: { S: "self_reported_under18" }, ageGroup: { S: "13_17" } } })
+      .mockResolvedValueOnce({});
+
+    const response = await handler({
+      requestContext: { authorizer: { jwt: { claims: { sub: "u1" } } } },
+    });
+
+    const sample = require("../../../contracts/fixtures/openapi/AccountDataStatus.valid.json");
+    expect(JSON.parse(response.body)).toEqual(sample);
+  });
+
+  it.each([
+    ["13 to 17", { ageGroup: { S: "13_17" } }, { ageGroup: "13_17", canWrite: true }],
+    ["under 18 without a group", {}, { canWrite: false }],
+  ])("%s: says so beside the under-18 status", async (_label, group, expected) => {
+    mockSend
+      .mockResolvedValueOnce({ Item: { adultStatus: { S: "self_reported_under18" }, ...group } })
+      .mockResolvedValueOnce({});
+
+    const response = await handler({
+      requestContext: { authorizer: { jwt: { claims: { sub: "u1" } } } },
+    });
+
+    expect(JSON.parse(response.body)).toEqual({
+      deletionStatus: "not_requested",
+      deletionRequestedAt: null,
+      deletionCompletedAt: null,
+      deletionError: null,
+      adultStatus: "self_reported_under18",
+      ...expected,
+    });
+  });
 });
 
 export {};

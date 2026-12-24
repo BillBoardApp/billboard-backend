@@ -7,6 +7,7 @@ import type {
   TransactWriteItemsCommandInput,
   UpdateItemCommandInput,
 } from "@aws-sdk/client-dynamodb";
+import { applyTestEnv } from "./fixtures/env";
 
 /** The global fetch the handler calls, which the tests replace with a jest mock. */
 const fetchMock = () => global.fetch as jest.Mock;
@@ -1904,6 +1905,235 @@ describe("districtVerification address claims and limits", () => {
       expect((await verifyAt("u1", HOME)).body.verified).toBe(true);
       expect(metrics()).toEqual(["AddressVerified"]);
       expect(unitCount(fake, keysFor(HOME.matched, ""))).toBe(1);
+    });
+  });
+
+  describe("ages 13 to 17 (project decision, 2026-12-23)", () => {
+    const ADULT: Row = { adultStatus: { S: "attested_adult" } };
+    const UNDER_18: Row = { adultStatus: { S: "self_reported_under18" } };
+    const AGES_13_TO_17: Row = { ...UNDER_18, ageGroup: { S: "13_17" } };
+    const IP = "203.0.113.7";
+
+    const seed = (...parts: Row[]) => fake.put(PII_TABLE, Object.assign({ userId: { S: "u1" } }, ...parts));
+    /** The account's age answer changes; the rest of its row stays. */
+    const answers = (answer: Row) => {
+      const { adultStatus: _status, ageGroup: _group, ...rest } = piiOf(fake, "u1")!;
+      seed(rest, answer);
+    };
+    /** A POST that carries the caller's network address, as every real one does. */
+    const post = async (body: Record<string, string>) => {
+      const event = asUser("u1", { httpMethod: "POST", body: JSON.stringify(body) });
+      const response = await handler({
+        ...event,
+        requestContext: { ...event.requestContext, identity: { sourceIp: IP } },
+      });
+      return { statusCode: response.statusCode, body: JSON.parse(response.body) };
+    };
+    const verifyHome = () => {
+      geocodeTo(HOME);
+      return post(HOME.fields);
+    };
+    const pick = (district: string) => post({ state: "IL", district });
+    const picked = (district: string) => ({
+      verificationMethod: { S: "manual_state_district" },
+      constituentVerified: { BOOL: false },
+      selfAttestedDistrict: { S: district },
+    });
+    const home = keysFor(HOME.matched, "");
+    const counts = () => [unitCount(fake, home), streetCount(fake, home)];
+    /** Runs once, right before the request's first write to UserPII. */
+    const beforeTheWrite = (change: () => void) => {
+      let done = false;
+      const once = (input: DbInput) => {
+        const tables = [input.TableName, ...(input.TransactItems ?? []).map((part) => part.Update?.TableName)];
+        if (done || !tables.includes(PII_TABLE)) return;
+        done = true;
+        change();
+      };
+      fake.hooks.beforeUpdate = once;
+      fake.hooks.beforeTransact = once;
+    };
+
+    it.each([
+      ["a full address", HOME.fields],
+      ["part of one beside a district", { state: "IL", district: "13", zip: "62701" }],
+    ])("refuses %s before it is looked up anywhere, and stores nothing", async (_label, body) => {
+      seed(AGES_13_TO_17);
+
+      const response = await post(body);
+
+      expect(response.statusCode).toBe(403);
+      expect(response.body.error).toBe("ADULT_REQUIRED");
+      expect(fetchMock()).not.toHaveBeenCalled();
+      expect(fake.ops).toEqual(["GetItem"]);
+      expect(sentMessages).toEqual([]);
+      expect(piiOf(fake, "u1")).toEqual({ userId: { S: "u1" }, ...AGES_13_TO_17 });
+    });
+
+    it("stores a picked district, keeps no network hash with it, and removes an old one", async () => {
+      seed(AGES_13_TO_17, { ipHash: { S: "old" }, ipStateObserved: { S: "IL" } });
+
+      const response = await pick("13");
+
+      expect(response).toMatchObject({ statusCode: 200, body: { verified: false, status: "self_attested" } });
+      expect(piiOf(fake, "u1")).toMatchObject(picked("IL-13"));
+      expect(piiOf(fake, "u1")).not.toHaveProperty("ipHash");
+      expect(piiOf(fake, "u1")).not.toHaveProperty("ipStateObserved");
+    });
+
+    it("asks no one where the request came from, also where that lookup is on", async () => {
+      const restore = applyTestEnv({ IP_LOOKUP_ENABLED: "true" });
+      // As above: resetAllMocks cleared the client factory a freshly required handler uses.
+      jest.requireMock("@aws-sdk/client-dynamodb").DynamoDBClient.mockImplementation(() => ({ send: mockSend }));
+      try {
+        await jest.isolateModulesAsync(async () => {
+          const { handler: isolatedHandler } = require("../handlers/districtVerification");
+          for (const [answer, lookups] of [
+            [AGES_13_TO_17, 0],
+            [ADULT, 1],
+          ] as const) {
+            seed(answer);
+            const event = asUser("u1", { httpMethod: "POST", body: JSON.stringify({ state: "IL", district: "13" }) });
+            const requestContext = { ...event.requestContext, identity: { sourceIp: IP } };
+            expect((await isolatedHandler({ ...event, requestContext })).statusCode).toBe(200);
+            expect(fetchMock()).toHaveBeenCalledTimes(lookups);
+          }
+        });
+      } finally {
+        restore();
+      }
+    });
+
+    it("an adult's picked district keeps it, as before", async () => {
+      seed(ADULT);
+      await pick("13");
+      expect(piiOf(fake, "u1")).toMatchObject({ ...picked("IL-13"), ipHash: { S: saltedHash(IP) } });
+    });
+
+    it("a picked district gives back the address place left from an adult answer", async () => {
+      seed(ADULT);
+      await verifyHome();
+      expect(counts()).toEqual([1, 1]);
+      answers(AGES_13_TO_17);
+
+      expect((await pick("16")).statusCode).toBe(200);
+
+      expect(counts()).toEqual([0, 0]);
+      expect(claimOf(fake, home, "u1")).toBeUndefined();
+      expect(piiOf(fake, "u1")).toMatchObject(picked("IL-16"));
+    });
+
+    describe("an address check that finishes after the answer changed is not saved", () => {
+      const ANSWERS: Array<[string, Row, string]> = [
+        ["13 to 17", AGES_13_TO_17, "ADULT_REQUIRED"],
+        ["under 18", UNDER_18, "ACCOUNT_INELIGIBLE"],
+      ];
+
+      it.each(ANSWERS)("a first address, then %s", async (_label, answer, error) => {
+        seed(ADULT);
+        beforeTheWrite(() => answers(answer));
+
+        const response = await verifyHome();
+
+        expect([response.statusCode, response.body.error]).toEqual([403, error]);
+        expect(piiOf(fake, "u1")).toEqual({ userId: { S: "u1" }, ...answer });
+        expect(claimOf(fake, home, "u1")).toBeUndefined();
+        expect(counts()).toEqual([0, 0]);
+      });
+
+      it.each(ANSWERS)("the address the account already holds, then %s", async (_label, answer, error) => {
+        seed(ADULT);
+        await verifyHome();
+        const before = piiOf(fake, "u1")!;
+        beforeTheWrite(() => answers(answer));
+
+        const response = await verifyHome();
+
+        expect([response.statusCode, response.body.error]).toEqual([403, error]);
+        // Left for RestampUserVotes, which gives the place back.
+        expect(piiOf(fake, "u1")).toEqual({ ...before, ...answer });
+      });
+
+      it.each(ANSWERS)("an address that is full, then %s", async (_label, answer, error) => {
+        setMode("enforce");
+        for (const user of FULL_UNIT.map((name) => `other-${name}`)) await verifyAt(user, HOME);
+        seed(ADULT);
+        // Counting the unit is what fails here; the write that saves the district without verifying it comes after.
+        fake.hooks.beforeUpdate = () => answers(answer);
+
+        const response = await verifyHome();
+
+        expect([response.statusCode, response.body.error]).toEqual([403, error]);
+        expect(piiOf(fake, "u1")).toEqual({ userId: { S: "u1" }, ...answer });
+        expect(counts()).toEqual([CAP, CAP]);
+      });
+
+      it.each(ANSWERS)("without address claims, then %s", async (_label, answer, error) => {
+        delete process.env.ADDRESS_CLAIMS_TABLE_NAME;
+        seed(ADULT);
+        beforeTheWrite(() => answers(answer));
+
+        const response = await verifyHome();
+
+        expect([response.statusCode, response.body.error]).toEqual([403, error]);
+        expect(piiOf(fake, "u1")).toEqual({ userId: { S: "u1" }, ...answer });
+      });
+
+      it("says nothing in the log about the answer: its lines name the account", async () => {
+        seed(ADULT);
+        beforeTheWrite(() => answers(AGES_13_TO_17));
+        await verifyHome();
+        seed(AGES_13_TO_17);
+        await verifyHome();
+        await pick("13");
+
+        const lines = JSON.stringify([
+          ...logSpy.mock.calls,
+          ...(console.warn as jest.Mock).mock.calls,
+          ...(console.error as jest.Mock).mock.calls,
+        ]);
+        expect(lines).toContain("u1");
+        expect(lines).not.toMatch(/adult|13_17|under.?18|\bages?\b/i);
+      });
+    });
+
+    describe("a district picked while the answer changes is stored by the answer there is now", () => {
+      it("18 or older, then 13 to 17: without the network hash", async () => {
+        seed(ADULT);
+        beforeTheWrite(() => answers(AGES_13_TO_17));
+
+        expect((await pick("13")).statusCode).toBe(200);
+
+        expect(piiOf(fake, "u1")).toMatchObject({ ...AGES_13_TO_17, ...picked("IL-13") });
+        expect(piiOf(fake, "u1")).not.toHaveProperty("ipHash");
+      });
+
+      it("13 to 17, then under 18: refused", async () => {
+        seed(AGES_13_TO_17);
+        beforeTheWrite(() => answers(UNDER_18));
+
+        const response = await pick("13");
+
+        expect([response.statusCode, response.body.error]).toEqual([403, "ACCOUNT_INELIGIBLE"]);
+        expect(piiOf(fake, "u1")).toEqual({ userId: { S: "u1" }, ...UNDER_18 });
+      });
+
+      it("13 to 17, then 18 or older: stored as an adult's", async () => {
+        seed(AGES_13_TO_17);
+        beforeTheWrite(() => answers(ADULT));
+
+        expect((await pick("13")).statusCode).toBe(200);
+        expect(piiOf(fake, "u1")).toMatchObject({ ...ADULT, ...picked("IL-13") });
+      });
+    });
+
+    it("an answer of 18 or older saved during the address check changes nothing: one read, one write", async () => {
+      seed({});
+      beforeTheWrite(() => answers(ADULT));
+
+      expect((await verifyHome()).body.verified).toBe(true);
+      expect(fake.ops.filter((name) => name === "GetItem")).toHaveLength(1);
+      expect(fake.ops.filter((name) => name === "TransactWriteItems")).toHaveLength(1);
     });
   });
 
