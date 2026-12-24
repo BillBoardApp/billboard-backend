@@ -1200,13 +1200,14 @@ describe("UserAPIServiceStack", () => {
         .filter((functionName) => writtenBy(functionName).includes("table/UserPII"))
         .sort();
       // INT-06: SetFeedback's daily vote counter is one UpdateItem on the caller's UserPII row. UX-31: so is
-      // FetchCivicScore's Civic Score record.
+      // FetchCivicScore's Civic Score record. RestampUserVotes takes the address off an under-18 account's row.
       expect(piiWriters).toEqual([
         "AccountData",
         "AdultAttestation",
         "CleanupOrphanedUsers",
         "DistrictVerification",
         "FetchCivicScore",
+        "RestampUserVotes",
         "SetFeedback",
       ]);
       expect(storeAccessOf("SetFeedback")["table/UserPII"].filter(isDataWrite)).toEqual(["dynamodb:UpdateItem"]);
@@ -1854,7 +1855,9 @@ describe("UserAPIServiceStack, account integrity", () => {
       });
     });
 
-    test("RestampUserVotes is a worker in apply mode that reads UserPII and stamps UserFeedback rows only", () => {
+    // The ages part (project decision, 2026-12-23) also rewrites the UserPII row of an under-18 account without its
+    // address, in one transaction with giving back the account's place: the claim's delete and its counters' updates.
+    test("RestampUserVotes is a worker in apply mode that corrects UserFeedback rows, the UserPII row and the address claim", () => {
       const [, fn] = functionNamed("RestampUserVotes");
       expect(fn.Properties).toEqual(expect.objectContaining({ Handler: "dist/index.handler", MemorySize: 256, Timeout: 60 }));
       expect(environmentOf("RestampUserVotes")).toEqual({
@@ -1863,11 +1866,13 @@ describe("UserAPIServiceStack, account integrity", () => {
         FEEDBACK_TABLE_NAME: "UserFeedback",
         FEEDBACK_PARTITION_KEY: "userId",
         FEEDBACK_SORT_KEY: "billId",
+        ADDRESS_CLAIMS_TABLE_NAME: "VerifiedAddressClaims",
         VOTE_RESTAMP_MODE: "apply",
       });
       expect(storeActions(statementsOf("RestampUserVotes"))).toEqual({
         "table/UserFeedback": ["dynamodb:Query", "dynamodb:UpdateItem"],
-        "table/UserPII": ["dynamodb:GetItem"],
+        "table/UserPII": ["dynamodb:GetItem", "dynamodb:UpdateItem"],
+        "table/VerifiedAddressClaims": ["dynamodb:DeleteItem", "dynamodb:UpdateItem"],
       });
       expect(deploymentGroupOf("RestampUserVotes").Properties.DeploymentConfigName).toBe("CodeDeployDefault.LambdaAllAtOnce");
       expect(deploymentGroupOf("RestampUserVotes").Properties.AlarmConfiguration.Alarms).toHaveLength(1);
@@ -1912,17 +1917,39 @@ describe("UserAPIServiceStack, account integrity", () => {
       expect(sends).toEqual([expect.objectContaining({ Resource: { "Fn::GetAtt": [queueId("RestampUserVotesQueue"), "Arn"] } })]);
     });
 
-    test("only DistrictVerification and the account deletion may write the address claims, and only DistrictVerification may send re-stamp messages", () => {
+    test("AdultAttestation gets the re-stamp queue, to send to only, and no table but UserPII", () => {
+      expect(environmentOf("AdultAttestation")).toEqual({
+        TABLE_NAME: "UserPII",
+        PARTITION_KEY: "userId",
+        VOTE_RESTAMP_QUEUE_URL: { Ref: queueId("RestampUserVotesQueue") },
+      });
+      expect(Object.keys(storeActions(statementsOf("AdultAttestation")))).toEqual(["table/UserPII"]);
+      const sqsStatements = statementsOf("AdultAttestation").filter((statement) => actionsOf(statement).some((action) => action.startsWith("sqs:")));
+      expect(sqsStatements).toEqual([expect.objectContaining({ Resource: { "Fn::GetAtt": [queueId("RestampUserVotesQueue"), "Arn"] } })]);
+      expect(actionsOf(sqsStatements[0])).toEqual(["sqs:SendMessage"]);
+    });
+
+    // The message of an under-18 answer leaves before the answer is saved. A vote decided just before the save is stored
+    // later still, and must be there when the message takes the account's votes out of results.
+    test("the message of an under-18 answer waits longer than the answer and a vote can take together", () => {
+      const source = fs.readFileSync(path.join(__dirname, "../../services/src/shared/addressClaims.ts"), "utf8");
+      const delay = Number(/AGE_ANSWER_MESSAGE_DELAY_SECONDS = (\d+);/.exec(source)?.[1]);
+      const timeouts = ["AdultAttestation", "SetFeedback"].map((name) => functionNamed(name)[1].Properties.Timeout as number);
+      expect(delay).toBeGreaterThan(timeouts[0] + timeouts[1]);
+    });
+
+    test("only four roles may write or read the address claims, and only two may send re-stamp messages", () => {
       const policiesNaming = (needle: string) => Object.values(templates.userApiTemplate.findResources("AWS::IAM::Policy"))
         .filter((policy) => JSON.stringify(policy.Properties.PolicyDocument).includes(needle))
         .flatMap((policy) => policy.Properties.Roles.map((role: { Ref: string }) => role.Ref.replace(/ServiceRole[0-9A-F]{8}$/, "")))
         .sort();
-      // Account deletion releases the claim (X5 (a)); CleanupOrphanedUsers only reads it (X23).
-      expect(policiesNaming("table/VerifiedAddressClaims")).toEqual(["AccountData", "CleanupOrphanedUsers", "DistrictVerification"]);
-      const claimWriters = ["AccountData", "CleanupOrphanedUsers", "DistrictVerification"]
+      // Account deletion and an under-18 answer release the claim (X5 (a)); CleanupOrphanedUsers only reads it (X23).
+      const claimRoles = ["AccountData", "CleanupOrphanedUsers", "DistrictVerification", "RestampUserVotes"];
+      expect(policiesNaming("table/VerifiedAddressClaims")).toEqual(claimRoles);
+      const claimWriters = claimRoles
         .filter((functionName) => (storeActions(statementsOf(functionName))["table/VerifiedAddressClaims"] ?? []).some(isDataWrite));
-      expect(claimWriters).toEqual(["AccountData", "DistrictVerification"]);
-      expect(policiesNaming(queueId("RestampUserVotesQueue"))).toEqual(["DistrictVerification", "RestampUserVotes"]);
+      expect(claimWriters).toEqual(["AccountData", "DistrictVerification", "RestampUserVotes"]);
+      expect(policiesNaming(queueId("RestampUserVotesQueue"))).toEqual(["AdultAttestation", "DistrictVerification", "RestampUserVotes"]);
     });
   });
 

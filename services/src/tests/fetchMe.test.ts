@@ -42,6 +42,26 @@ describe("fetchMe handler", () => {
     );
   });
 
+  it("answers ages 13 to 17 with the contract's sample", async () => {
+    const sample = require("../../../contracts/fixtures/openapi/Me.valid.json");
+    const { adultStatus, ageGroup, adultMethod, adultStatusSetAt, deletionStatus } = sample;
+    mockSend.mockResolvedValueOnce({
+      Item: {
+        adultStatus: { S: adultStatus },
+        ageGroup: { S: ageGroup },
+        adultMethod: { S: adultMethod },
+        adultStatusSetAt: { S: adultStatusSetAt },
+        deletionStatus: { S: deletionStatus },
+      },
+    });
+
+    const response = await handler({
+      requestContext: { authorizer: { jwt: { claims: { sub: sample.userId } } } },
+    });
+
+    expect(JSON.parse(response.body)).toEqual(sample);
+  });
+
   it("returns attested adult status", async () => {
     mockSend.mockResolvedValueOnce({
       Item: {
@@ -64,6 +84,34 @@ describe("fetchMe handler", () => {
         canWrite: true,
       }),
     );
+  });
+
+  // Apps before 1.4 ignore ageGroup and close such an account by its adultStatus, whatever canWrite says.
+  it.each([
+    ["13 to 17", { ageGroup: { S: "13_17" } }, { ageGroup: "13_17", canWrite: true }],
+    ["under 18 without a group", {}, { canWrite: false }],
+  ])("%s: the status stays under 18, and only the group opens the account", async (_label, group, expected) => {
+    mockSend.mockResolvedValueOnce({
+      Item: {
+        adultStatus: { S: "self_reported_under18" },
+        adultMethod: { S: "yes_no" },
+        adultStatusSetAt: { S: "2027-03-01T15:00:00.000Z" },
+        ...group,
+      },
+    });
+
+    const response = await handler({
+      requestContext: { authorizer: { jwt: { claims: { sub: "u1" } } } },
+    });
+
+    expect(JSON.parse(response.body)).toEqual({
+      userId: "u1",
+      adultStatus: "self_reported_under18",
+      adultMethod: "yes_no",
+      adultStatusSetAt: "2027-03-01T15:00:00.000Z",
+      deletionStatus: "not_requested",
+      ...expected,
+    });
   });
 });
 

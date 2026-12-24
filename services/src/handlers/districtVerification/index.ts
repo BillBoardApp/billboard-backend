@@ -1,11 +1,5 @@
 import { createHash } from "crypto";
-import {
-  DynamoDBClient,
-  GetItemCommand,
-  UpdateItemCommand,
-  type AttributeValue,
-  type Update,
-} from "@aws-sdk/client-dynamodb";
+import { DynamoDBClient, GetItemCommand, type AttributeValue, type Update } from "@aws-sdk/client-dynamodb";
 import { GetSecretValueCommand, SecretsManagerClient } from "@aws-sdk/client-secrets-manager";
 import { SendMessageCommand, SQSClient } from "@aws-sdk/client-sqs";
 import type { APIGatewayProxyEvent, APIGatewayProxyResult } from "aws-lambda";
@@ -36,8 +30,11 @@ import {
   unitFromAddressLines,
   verificationLimitsMode,
   verificationStampFromPii,
+  writePii,
+  writeReleasingClaim,
   type AddressClaimKeys,
   type HeldAddressClaim,
+  type PiiWriteOutcome,
   type ReleaseOptions,
   type ReleaseRole,
   type TransactionPart,
@@ -45,10 +42,15 @@ import {
   type VerificationStamp,
 } from "../../shared/addressClaims";
 import {
+  AGES_13_TO_17,
+  ageGroupField,
+  NOT_DELETING_CONDITION,
+  NOT_DELETING_VALUES,
   normalizeAdultStatus,
   normalizeDeletionStatus,
   toForbiddenResponse,
   writeEligibilityBlockReason,
+  type UserEligibility,
 } from "../../shared/adultEligibility";
 import { GEOCODER_VINTAGE_CURRENT, geocoderVintageFor } from "../../shared/districtLines";
 import { logger, type LambdaContextLike } from "../../shared/logger";
@@ -596,10 +598,7 @@ async function handleGet(userId: string) {
 
 /** The caller's UserPII state a POST needs: eligibility, the vote stamp, the claim and the change log. */
 type CallerState = {
-  eligibility: {
-    adultStatus: ReturnType<typeof normalizeAdultStatus>;
-    deletionStatus: ReturnType<typeof normalizeDeletionStatus>;
-  };
+  eligibility: Pick<UserEligibility, "adultStatus" | "ageGroup" | "deletionStatus">;
   stamp: VerificationStamp;
   heldClaim: HeldAddressClaim | null;
   addressChangeLog: string[];
@@ -616,13 +615,15 @@ async function readCallerState(userId: string): Promise<CallerState> {
       Key: { [PARTITION_KEY]: { S: userId } },
       ConsistentRead: true,
       ProjectionExpression:
-        "adultStatus, deletionStatus, constituentVerified, verificationStatus, resolvedState, resolvedDistrict, verifiedAddressKey, verifiedStreetKey, addressChangeLog",
+        "adultStatus, ageGroup, deletionStatus, constituentVerified, verificationStatus, resolvedState, resolvedDistrict, verifiedAddressKey, verifiedStreetKey, addressChangeLog",
     }),
   );
   const item = result.Item;
+  const adultStatus = normalizeAdultStatus(item?.adultStatus?.S);
   return {
     eligibility: {
-      adultStatus: normalizeAdultStatus(item?.adultStatus?.S),
+      adultStatus,
+      ...ageGroupField(adultStatus, item?.ageGroup?.S),
       deletionStatus: normalizeDeletionStatus(item?.deletionStatus?.S),
     },
     stamp: verificationStampFromPii(item),
@@ -638,40 +639,62 @@ type PiiUpdate = { set: string[]; remove: string[]; values: Record<string, Attri
 
 type PiiCondition = { expression: string; values?: Record<string, AttributeValue> };
 
-/**
- * Part of every UserPII write: the account is not being deleted. The eligibility check reads the row
- * once, before the geocode; a DELETE /account-data that starts after it sets deletionStatus first, so
- * this verification then neither writes onto the account's tombstone nor commits a claim and its
- * counters that the deletion already looked for (X5). As in voteDailyCap.
- */
-const NOT_DELETING_CONDITION =
-  "(attribute_not_exists(deletionStatus) OR (deletionStatus <> :deletionInProgress AND deletionStatus <> :deletionCompleted))";
-const NOT_DELETING_VALUES: Record<string, AttributeValue> = {
-  ":deletionInProgress": { S: "in_progress" },
-  ":deletionCompleted": { S: "completed" },
-};
+/** Accounts for ages 13 to 17 give no home address (project decision, 2026-12-23): they pick a state and district. */
+const givesNoAddress = ({ eligibility }: CallerState): boolean => eligibility.ageGroup === AGES_13_TO_17;
 
-function piiUpdateInput(userId: string, update: PiiUpdate, condition?: PiiCondition): Update {
+/** Why an address is refused: as every save, and for ages 13 to 17. */
+const addressBlockReason = (caller: CallerState): WriteBlockReason | null =>
+  writeEligibilityBlockReason(caller.eligibility) ?? (givesNoAddress(caller) ? "ADULT_REQUIRED" : null);
+
+/**
+ * Part of every UserPII write: the age answer still allows what the write holds. The answer is read once, before the
+ * geocode, and can change meanwhile. So an address, or a picked district with a network hash, lands only on an account
+ * that is not under 18; and a district picked by an account for ages 13 to 17 only while it is one. A write that does
+ * not land is decided again from the answer there is now.
+ */
+function ageCondition({ eligibility }: CallerState): PiiCondition & { values: Record<string, AttributeValue> } {
+  return eligibility.ageGroup
+    ? { expression: "ageGroup = :ageGroup", values: { ":ageGroup": { S: eligibility.ageGroup } } }
+    : {
+        expression: "(attribute_not_exists(adultStatus) OR adultStatus <> :under18)",
+        values: { ":under18": { S: "self_reported_under18" } },
+      };
+}
+
+/**
+ * Every UserPII write, on condition that the age answer still allows it (ageCondition) and that the account is not
+ * being deleted. The eligibility check reads the row once, before the geocode; a DELETE /account-data that starts
+ * after it sets deletionStatus first, so this verification then neither writes onto the account's tombstone nor
+ * commits a claim and its counters that the deletion already looked for (X5). As in voteDailyCap.
+ */
+function piiUpdateInput(userId: string, caller: CallerState, update: PiiUpdate, condition?: PiiCondition): Update {
+  const age = ageCondition(caller);
   return {
     TableName: TABLE_NAME,
     Key: { [PARTITION_KEY]: { S: userId } },
     UpdateExpression: `SET ${update.set.join(", ")}${update.remove.length ? ` REMOVE ${update.remove.join(", ")}` : ""}`,
-    ConditionExpression: condition ? `(${condition.expression}) AND ${NOT_DELETING_CONDITION}` : NOT_DELETING_CONDITION,
-    ExpressionAttributeValues: { ...update.values, ...(condition?.values ?? {}), ...NOT_DELETING_VALUES },
+    ConditionExpression: `${condition ? `(${condition.expression}) AND ` : ""}${age.expression} AND ${NOT_DELETING_CONDITION}`,
+    ExpressionAttributeValues: {
+      ...update.values,
+      ...(condition?.values ?? {}),
+      ...age.values,
+      ...NOT_DELETING_VALUES,
+    },
   };
 }
 
-/** A write refused because the account became ineligible (a deletion started) after the first read: 403. */
+type WriteBlockReason = NonNullable<ReturnType<typeof writeEligibilityBlockReason>>;
+
+/** A write refused because the account became ineligible (a deletion, or an age answer) after the first read: 403. */
 class WriteBlockedError extends Error {
-  constructor(readonly reason: NonNullable<ReturnType<typeof writeEligibilityBlockReason>>) {
-    super(`districtVerification: the account became ineligible (${reason})`);
+  constructor(readonly reason: WriteBlockReason) {
+    super("districtVerification: the account became ineligible");
     this.name = "WriteBlockedError";
   }
 }
 
-/** After a lost conditional write: stop with 403 when the re-read row shows a deletion. */
-function throwIfWriteBlocked(caller: CallerState): void {
-  const reason = writeEligibilityBlockReason(caller.eligibility);
+/** After a lost conditional write: stop with 403 when the re-read row no longer allows it. */
+function throwIfBlocked(reason: WriteBlockReason | null): void {
   if (reason) throw new WriteBlockedError(reason);
 }
 
@@ -680,47 +703,6 @@ function heldClaimCondition(held: HeldAddressClaim | null): PiiCondition {
   return held
     ? { expression: "verifiedAddressKey = :prevAddressKey", values: { ":prevAddressKey": { S: held.unitKey } } }
     : { expression: "attribute_not_exists(verifiedAddressKey)" };
-}
-
-type WriteOutcome = "ok" | "pii_conflict";
-
-async function writePii(update: Update): Promise<WriteOutcome> {
-  try {
-    await db.send(new UpdateItemCommand(update));
-    return "ok";
-  } catch (error) {
-    if ((error as { name?: string })?.name === "ConditionalCheckFailedException") return "pii_conflict";
-    throw error;
-  }
-}
-
-/**
- * Writes the UserPII update and, when the account holds a claim, releases it in the same
- * transaction (capped and manual writes). A claim row that is already gone, or a counter already
- * at 0, is left out on the next attempt instead of failing the request.
- */
-async function writeReleasingClaim(
-  tableName: string,
-  userId: string,
-  held: HeldAddressClaim | null,
-  update: Update,
-): Promise<WriteOutcome> {
-  let release: ReleaseOptions | null = held ? { skipStreetCounter: !held.streetKey } : null;
-  for (let attempt = 0; attempt < 4; attempt += 1) {
-    if (!held || !release) return writePii(update);
-    const parts: TransactionPart<ReleaseRole | "pii">[] = [
-      ...releaseClaimParts(tableName, userId, held, release),
-      { role: "pii", item: { Update: update } },
-    ];
-    const result = await sendTransaction(db, parts);
-    if (result.ok) return "ok";
-    if (result.failed.has("pii")) return "pii_conflict";
-    if (result.failed.has("prevClaim")) {
-      logger.warn("The account's recorded address claim row is missing; writing without releasing it");
-    }
-    release = adjustReleaseAfterCancellation(release, result.failed);
-  }
-  throw new Error("districtVerification: releasing the address claim did not settle");
 }
 
 type ClaimRole = "unitCounter" | "newClaim" | "streetCounter" | ReleaseRole | "pii";
@@ -1062,8 +1044,9 @@ async function verifyAddressWithoutLimits(input: AddressVerificationInput, confi
   if (!sameStamp(input.caller.stamp, verifiedStamp)) {
     await enqueueRestamp(input.userId, config.restampQueueUrl);
   }
-  if ((await writePii(piiUpdateInput(input.userId, verifiedPiiUpdate(input)))) === "pii_conflict") {
-    throwIfWriteBlocked(await readCallerState(input.userId));
+  const update = piiUpdateInput(input.userId, input.caller, verifiedPiiUpdate(input));
+  if ((await writePii(db, update)) === "pii_conflict") {
+    throwIfBlocked(addressBlockReason(await readCallerState(input.userId)));
     throw new Error("districtVerification: the verification write did not settle");
   }
   emitIntegrityMetric(METRIC_ADDRESS_VERIFIED, { verificationLimitsMode: "off" });
@@ -1100,13 +1083,13 @@ async function verifyAddressWithLimits(
   let reverificationReported = false;
   let selfHealed = false;
 
-  // Step 8: a write that lost to a concurrent verification by the same account re-reads the row
-  // and runs steps 3 to 6 once more; a second loss is a 500.
+  // Step 8: a write that lost to a concurrent verification by the same account, a deletion or a new age
+  // answer re-reads the row and runs steps 3 to 6 once more, if the account still may; a second loss is a 500.
   const reread = async (): Promise<void> => {
     if (rereads >= 1) throw new Error("districtVerification: a concurrent verification of this account did not settle");
     rereads += 1;
     input = { ...input, caller: await readCallerState(userId) };
-    throwIfWriteBlocked(input.caller);
+    throwIfBlocked(addressBlockReason(input.caller));
   };
   const queueRestampIf = async (needed: boolean): Promise<void> => {
     if (!needed || restampQueued) return;
@@ -1124,7 +1107,10 @@ async function verifyAddressWithLimits(
     if (held?.unitKey === keys.unitKey) {
       const districtOnly = onlyDistrictDiffers(input.caller.stamp, verifiedStamp) && onLinesAfter119th(input.geocode);
       await queueRestampIf(changesTo(verifiedStamp) && !districtOnly);
-      const outcome = await writePii(piiUpdateInput(userId, verifiedPiiUpdate(input), heldClaimCondition(held)));
+      const outcome = await writePii(
+        db,
+        piiUpdateInput(userId, input.caller, verifiedPiiUpdate(input), heldClaimCondition(held)),
+      );
       if (outcome === "pii_conflict") {
         await reread();
         continue;
@@ -1162,7 +1148,7 @@ async function verifyAddressWithLimits(
     await queueRestampIf(changesTo(verifiedStamp) || (mode === "enforce" && changesTo(UNVERIFIED_STAMP)));
 
     // Step 6.
-    const update = piiUpdateInput(userId, claimingPiiUpdate(input, keys), heldClaimCondition(held));
+    const update = piiUpdateInput(userId, input.caller, claimingPiiUpdate(input, keys), heldClaimCondition(held));
     const outcome = await claimAddress({ tableName, userId, keys, held, mode, nowIso, update });
     if (outcome === "claimed") {
       await reportNewClaim(tableName, keys, mode);
@@ -1189,12 +1175,13 @@ async function verifyAddressWithLimits(
     }
 
     // Still full: save the district as self-attested and release the previous claim.
-    const capped = await writeReleasingClaim(
+    const capped = await writeReleasingClaim({
+      db,
       tableName,
       userId,
-      held,
-      piiUpdateInput(userId, cappedPiiUpdate(input), heldClaimCondition(held)),
-    );
+      claim: held,
+      update: piiUpdateInput(userId, input.caller, cappedPiiUpdate(input), heldClaimCondition(held)),
+    });
     if (capped === "pii_conflict") {
       await reread();
       continue;
@@ -1259,11 +1246,12 @@ function manualPiiUpdate(input: {
 /**
  * Manual (self-attested) mode as before, except that a held claim is released in the same
  * transaction as the UserPII write, and a re-stamp is queued first when the stamp changes.
+ * `updateFor` builds the write for the account as it was last read.
  */
 async function selectDistrictManually(
   userId: string,
   initialCaller: CallerState,
-  update: PiiUpdate,
+  updateFor: (caller: CallerState) => PiiUpdate,
   config: LimitsConfig,
 ): Promise<void> {
   let caller = initialCaller;
@@ -1273,24 +1261,26 @@ async function selectDistrictManually(
       await enqueueRestamp(userId, config.restampQueueUrl);
       restampQueued = true;
     }
-    let outcome: WriteOutcome;
+    const update = updateFor(caller);
+    let outcome: PiiWriteOutcome;
     if (!config.claimsTableName) {
-      outcome = await writePii(piiUpdateInput(userId, update));
+      outcome = await writePii(db, piiUpdateInput(userId, caller, update));
     } else {
       const withoutClaim: PiiUpdate = {
         ...update,
         remove: [...update.remove, "verifiedAddressKey", "verifiedStreetKey"],
       };
-      outcome = await writeReleasingClaim(
-        config.claimsTableName,
+      outcome = await writeReleasingClaim({
+        db,
+        tableName: config.claimsTableName,
         userId,
-        caller.heldClaim,
-        piiUpdateInput(userId, withoutClaim, heldClaimCondition(caller.heldClaim)),
-      );
+        claim: caller.heldClaim,
+        update: piiUpdateInput(userId, caller, withoutClaim, heldClaimCondition(caller.heldClaim)),
+      });
     }
     if (outcome === "ok") return;
     caller = await readCallerState(userId);
-    throwIfWriteBlocked(caller);
+    throwIfBlocked(writeEligibilityBlockReason(caller.eligibility));
   }
   throw new Error("districtVerification: a concurrent verification of this account did not settle");
 }
@@ -1310,6 +1300,10 @@ async function handlePost(userId: string, event: APIGatewayProxyEvent, caller: C
 
   // Address mode: geocode and verify.
   if (hasAddressInput) {
+    // Before anything else is done with it: an address from an account for ages 13 to 17 is not even looked up.
+    const blockedReason = addressBlockReason(caller);
+    if (blockedReason) return toForbiddenResponse(blockedReason);
+
     if (!line1 || !city || !state || !zip) {
       return json(400, {
         error: "Missing or invalid address fields (line1, city, state, zip)",
@@ -1394,7 +1388,8 @@ async function handlePost(userId: string, event: APIGatewayProxyEvent, caller: C
     });
   }
 
-  const ip = getSourceIp(event);
+  // Nothing about the network is looked up or kept for ages 13 to 17.
+  const ip = givesNoAddress(caller) ? null : getSourceIp(event);
   const ipStateObserved = ip ? await lookupIpStateFromProvider(ip) : null;
 
   const ipStateConsistency: Consistency = ipStateObserved
@@ -1404,8 +1399,16 @@ async function handlePost(userId: string, event: APIGatewayProxyEvent, caller: C
     : "unknown";
 
   const nowIso = new Date().toISOString();
-  const update = manualPiiUpdate({ state, selectedDistrict, ip, ipStateObserved, ipStateConsistency, nowIso });
-  await selectDistrictManually(userId, caller, update, config);
+  const updateFor = (current: CallerState): PiiUpdate =>
+    manualPiiUpdate({
+      state,
+      selectedDistrict,
+      ...(givesNoAddress(current)
+        ? { ip: null, ipStateObserved: null, ipStateConsistency: "unknown" }
+        : { ip, ipStateObserved, ipStateConsistency }),
+      nowIso,
+    });
+  await selectDistrictManually(userId, caller, updateFor, config);
 
   return json(200, {
     verified: false,
@@ -1460,7 +1463,8 @@ export async function handler(
     return json(405, { error: "Method not allowed" });
   } catch (error) {
     if (error instanceof WriteBlockedError) {
-      logger.info("District verification refused: the account is being deleted", { reason: error.reason });
+      // No reason: the line names the account, and its age answer does not belong in the log.
+      logger.info("District verification refused: the account changed while it was under way");
       return toForbiddenResponse(error.reason);
     }
     logger.error("districtVerification failed", { error });

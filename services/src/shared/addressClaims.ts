@@ -3,9 +3,11 @@ import {
   GetItemCommand,
   QueryCommand,
   TransactWriteItemsCommand,
+  UpdateItemCommand,
   type AttributeValue,
   type DynamoDBClient,
   type TransactWriteItem,
+  type Update,
 } from "@aws-sdk/client-dynamodb";
 import {
   ADDRESS_CHANGE_WINDOW_MS,
@@ -33,8 +35,9 @@ import { backoffDelayMs, sleep } from "./retry";
  * `verifiedStreetKey`), with `addressChangeLog` (the times of its last MAX_ADDRESS_CHANGES_PER_WINDOW address
  * changes).
  *
- * Used by DistrictVerification (claims, limits, self-heal), RestampUserVotes (the vote stamp) and
- * the shared account deletion (X5: `releaseAddressClaim`, `addressClaimExists`).
+ * Used by DistrictVerification (claims, limits, self-heal), RestampUserVotes (the vote stamp, and giving
+ * back the claim of an account that is now under 18) and the shared account deletion (X5:
+ * `releaseAddressClaim`, `addressClaimExists`).
  */
 
 type Db = Pick<DynamoDBClient, "send">;
@@ -61,6 +64,14 @@ export const ADDRESS_CLAIM_PII_ATTRIBUTES = ["verifiedAddressKey", "verifiedStre
 
 /** Delay on the re-stamp message, so the verification write lands before the worker reads it. */
 export const RESTAMP_MESSAGE_DELAY_SECONDS = 10;
+/**
+ * The same for the message of an under-18 answer (AdultAttestation), which has to outlast two requests of up to 10 s
+ * each: the one that saves the answer, and a vote that was decided just before it and is still being stored. That vote
+ * must be there when the worker takes the account's votes out of results. It is also about how long a wrong answer can
+ * be changed back with nothing lost: less when the message of a district change or of an earlier answer is still on its
+ * way, because the worker corrects an account that is under 18 whatever message names it.
+ */
+export const AGE_ANSWER_MESSAGE_DELAY_SECONDS = 30;
 
 // ─── Modes ────────────────────────────────────────────────────────────────────
 
@@ -251,16 +262,30 @@ export function sameVerificationStamp(a: VerificationStamp, b: VerificationStamp
 
 // ─── Re-stamp message ─────────────────────────────────────────────────────────
 
+/** What a RestampUserVotesQueue message asks for. */
+export interface RestampMessage {
+  userId: string;
+  /** Sent for an under-18 answer: the worker does nothing when the account is not under 18 by then. */
+  onlyIfUnder18: boolean;
+}
+
 /** The RestampUserVotesQueue message body: `{"userId": "<sub>"}`. */
 export const restampMessageBody = (userId: string): string => JSON.stringify({ userId });
 
-/** The user ID of a re-stamp message, or null when the body is not `{"userId": "<non-empty string>"}`. */
-export function parseRestampMessage(body: string | null | undefined): string | null {
+/**
+ * The body for an under-18 answer: `{"userId": "<sub>", "onlyIfUnder18": true}`. An answer that was changed back, or
+ * never saved, is no change of district, and the votes of such an account can carry an older one on purpose (REL-46).
+ * A worker from before the field ignores it.
+ */
+export const under18MessageBody = (userId: string): string => JSON.stringify({ userId, onlyIfUnder18: true });
+
+/** A re-stamp message, or null when the body has no `userId` that is a non-empty string. */
+export function parseRestampMessage(body: string | null | undefined): RestampMessage | null {
   if (typeof body !== "string") return null;
   try {
-    const parsed = JSON.parse(body) as { userId?: unknown } | null;
+    const parsed = JSON.parse(body) as { userId?: unknown; onlyIfUnder18?: unknown } | null;
     const userId = typeof parsed?.userId === "string" ? parsed.userId.trim() : "";
-    return userId || null;
+    return userId ? { userId, onlyIfUnder18: parsed?.onlyIfUnder18 === true } : null;
   } catch {
     return null;
   }
@@ -419,6 +444,52 @@ export function adjustReleaseAfterCancellation(
     skipUnitCounter: Boolean(options.skipUnitCounter) || unitDrift,
     skipStreetCounter: Boolean(options.skipStreetCounter) || streetDrift,
   };
+}
+
+export type PiiWriteOutcome = "ok" | "pii_conflict";
+
+/** Sends a conditional UserPII update; "pii_conflict" when its condition failed. */
+export async function writePii(db: Db, update: Update): Promise<PiiWriteOutcome> {
+  try {
+    await db.send(new UpdateItemCommand(update));
+    return "ok";
+  } catch (error) {
+    if ((error as { name?: string })?.name === "ConditionalCheckFailedException") return "pii_conflict";
+    throw error;
+  }
+}
+
+/**
+ * Writes the UserPII update and, when the account holds a claim, releases it in the same
+ * transaction (capped and manual writes, and an account that is now under 18). A claim row that is
+ * already gone, or a counter already at 0, is left out on the next attempt instead of failing.
+ *
+ * IAM: dynamodb:UpdateItem on UserPII; dynamodb:DeleteItem and dynamodb:UpdateItem on the claims table.
+ */
+export async function writeReleasingClaim(input: {
+  db: Db;
+  tableName: string;
+  userId: string;
+  claim: HeldAddressClaim | null;
+  update: Update;
+}): Promise<PiiWriteOutcome> {
+  const { db, tableName, userId, claim, update } = input;
+  let release: ReleaseOptions | null = claim ? { skipStreetCounter: !claim.streetKey } : null;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    if (!claim || !release) return writePii(db, update);
+    const parts: TransactionPart<ReleaseRole | "pii">[] = [
+      ...releaseClaimParts(tableName, userId, claim, release),
+      { role: "pii", item: { Update: update } },
+    ];
+    const result = await sendTransaction(db, parts);
+    if (result.ok) return "ok";
+    if (result.failed.has("pii")) return "pii_conflict";
+    if (result.failed.has("prevClaim")) {
+      logger.warn("The account's recorded address claim row is missing; writing without releasing it");
+    }
+    release = adjustReleaseAfterCancellation(release, result.failed);
+  }
+  throw new Error("Releasing the address claim did not settle");
 }
 
 export type ReleaseAddressClaimResult = "released" | "no_claim";

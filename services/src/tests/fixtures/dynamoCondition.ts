@@ -5,7 +5,7 @@ import type { AttributeValue } from "@aws-sdk/client-dynamodb";
  * table mocks honour the exact expression a handler sends instead of re-implementing its intent.
  *
  * Supported: OR, AND, NOT, parentheses, attribute_exists, attribute_not_exists, contains,
- * begins_with and the comparators = <> < <= > >= between #names, :values and plain attribute
+ * begins_with, IN and the comparators = <> < <= > >= between #names, :values and plain attribute
  * names, and map paths of them (`#holders.#holder`: each part a #name or a plain name, walked through
  * maps). Numbers compare numerically, strings lexicographically. An absent attribute makes every
  * comparison false, as in DynamoDB.
@@ -173,6 +173,16 @@ export const evaluateCondition = (item: Item, input: ConditionInput | undefined)
     }
     const left = operand(token);
     const op = next();
+    if (op.toUpperCase() === "IN") {
+      expect("(");
+      const listed = [operand(next())];
+      while (peek() === ",") {
+        next();
+        listed.push(operand(next()));
+      }
+      expect(")");
+      return listed.some((value) => isEqual(left, value));
+    }
     if (!COMPARATORS.includes(op as Comparator))
       throw new Error(`Expected a comparator, found "${op}" in: ${expression}`);
     return compare(left, op as Comparator, operand(next()));

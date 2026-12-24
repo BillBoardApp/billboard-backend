@@ -18,11 +18,13 @@ import {
   normalizeFeedbackReasons,
 } from "../../models/feedback";
 import {
+  ageGroupField,
   loadUserEligibility,
   normalizeAdultStatus,
   normalizeDeletionStatus,
   toForbiddenResponse,
   writeEligibilityBlockReason,
+  type UserEligibility,
 } from "../../shared/adultEligibility";
 import { companionIndex, plainBillGuid, type CompanionIndex } from "../../shared/billCompanions";
 import { evaluateRequestAttestation } from "../../shared/appAttest/evaluate";
@@ -302,10 +304,8 @@ type VerificationSnapshot = {
   verificationStatus: string;
   resolvedState?: string;
   resolvedDistrict?: string;
-  adultStatus: "attested_adult" | "self_reported_under18" | "unknown";
-  deletionStatus: "not_requested" | "in_progress" | "completed" | "failed";
   adultEligible: boolean;
-};
+} & Pick<UserEligibility, "adultStatus" | "ageGroup" | "deletionStatus">;
 
 /**
  * Reads the caller's district-verification and eligibility state, strongly consistent: a vote sent right after an age
@@ -325,7 +325,7 @@ async function lookupVerificationSnapshot(userId: string): Promise<VerificationS
       TableName: PII_TABLE_NAME,
       Key: { [PII_PARTITION_KEY]: { S: userId } },
       ProjectionExpression:
-        "constituentVerified, verificationStatus, resolvedState, resolvedDistrict, adultStatus, deletionStatus",
+        "constituentVerified, verificationStatus, resolvedState, resolvedDistrict, adultStatus, ageGroup, deletionStatus",
       ConsistentRead: true,
     }),
   );
@@ -342,7 +342,9 @@ async function lookupVerificationSnapshot(userId: string): Promise<VerificationS
     resolvedState: verified ? item?.resolvedState?.S : undefined,
     resolvedDistrict: verified ? item?.resolvedDistrict?.S : undefined,
     adultStatus,
+    ...ageGroupField(adultStatus, item?.ageGroup?.S),
     deletionStatus,
+    // Ages 13 to 17 included: their status is the same.
     adultEligible: adultStatus !== "self_reported_under18",
   };
 }

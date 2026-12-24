@@ -457,6 +457,7 @@ describe("provideFeedback handler", () => {
 
 describe("a vote that is not counted (project decision, 2026-12-23)", () => {
   const UNDER_18: Item = { adultStatus: { S: "self_reported_under18" } };
+  const AGES_13_TO_17: Item = { ...UNDER_18, ageGroup: { S: "13_17" } };
   const { isCountedVote } = jest.requireActual("../shared/billStats");
 
   it.each<[string, Item]>([
@@ -512,7 +513,22 @@ describe("a vote that is not counted (project decision, 2026-12-23)", () => {
     },
   );
 
-  it("changes nothing for an under-18 account: the vote is still refused", async () => {
+  it("stores the vote of an account for ages 13 to 17, never as one that counts, whatever the request says", async () => {
+    seedPii("user-1", AGES_13_TO_17);
+
+    for (const [billId, body] of [
+      ["bill-1", {}],
+      ["bill-2", { counted: false }],
+    ] as const) {
+      const result = await vote({ billId, feedback: "Yea", reasons: ["education"], ...body });
+      expect(result.statusCode).toBe(200);
+      const row = voteRow("user-1", billId)!;
+      expect(row).toMatchObject({ feedback: { S: "Yea" }, reasons: { SS: ["education"] } });
+      expect(isCountedVote(row)).toBe(false);
+    }
+  });
+
+  it("changes nothing for an account that only says under 18: the vote is still refused", async () => {
     seedPii("user-1", UNDER_18);
 
     for (const body of [{}, { counted: false }]) {

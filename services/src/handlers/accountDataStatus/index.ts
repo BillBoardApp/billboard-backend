@@ -39,6 +39,7 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
       deletionCompletedAt: statusResult.Item?.deletionCompletedAt?.S ?? null,
       deletionError: statusResult.Item?.deletionError?.S ?? null,
       adultStatus: eligibility.adultStatus,
+      ...(eligibility.ageGroup ? { ageGroup: eligibility.ageGroup } : {}),
       canWrite: blockReason === null,
     });
   } catch (error) {

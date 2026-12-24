@@ -868,8 +868,10 @@ export class UserAPIServiceStack extends cdk.Stack {
     // ── INT-03 vote re-stamp (C2 3.3.4, X8) ──────────────────────────────────
     //
     // DistrictVerification sends {"userId": "<sub>"} here (10-second delay) before it writes a verification
-    // change; RestampUserVotes then brings the account's stored votes to the same stamp. Idempotent: a retry,
-    // a redrive or a hand-sent message converges on the account's current UserPII row.
+    // change; RestampUserVotes then brings the account's stored votes to the same stamp. AdultAttestation sends
+    // one with "onlyIfUnder18": true (30-second delay) before it saves an under-18 answer; RestampUserVotes then
+    // takes the account's votes out of results and its home address off it (project decision, 2026-12-23).
+    // Idempotent: a retry, a redrive or a hand-sent message converges on the account's current UserPII row.
     const restampUserVotesDLQ = new sqs.Queue(this, 'RestampUserVotesDLQ', {
       queueName: RESTAMP_USER_VOTES_DLQ_NAME,
       retentionPeriod: cdk.Duration.days(RESTAMP_USER_VOTES_DLQ_RETENTION_DAYS),
@@ -891,6 +893,8 @@ export class UserAPIServiceStack extends cdk.Stack {
         FEEDBACK_TABLE_NAME: USER_FEEDBACK_TABLE_NAME,
         FEEDBACK_PARTITION_KEY: USER_PARTITION_KEY,
         FEEDBACK_SORT_KEY: USER_FEEDBACK_SORT_KEY,
+        // Where an under-18 account's place at its address is given back.
+        ADDRESS_CLAIMS_TABLE_NAME: VERIFIED_ADDRESS_CLAIMS_TABLE_NAME,
         // X8: plan reads and logs the rows whose district stamp it would change and leaves them; apply rewrites them.
         // The ages are corrected in both.
         VOTE_RESTAMP_MODE,
@@ -909,10 +913,18 @@ export class UserAPIServiceStack extends cdk.Stack {
     // Exactly what the worker does: GetItem the account's UserPII row; Query its UserFeedback partition and
     // UpdateItem each vote row whose stamp differs (apply mode only, conditional on the row still existing), and in
     // either mode each vote of an under-18 account that is not marked not counted yet (project decision, 2026-12-23).
+    // For such an account it also takes the home address off the UserPII row, in one transaction that deletes its
+    // address claim and decrements the claim's unit and street counters (authorized item by item, as UpdateItem and
+    // DeleteItem). It never reads the claims table: the UserPII row names the claim.
     iam.Grant.addToPrincipal({
       grantee: this.restampUserVotes,
-      actions: ['dynamodb:GetItem'],
+      actions: ['dynamodb:GetItem', 'dynamodb:UpdateItem'],
       resourceArns: [piiTable.tableArn],
+    });
+    iam.Grant.addToPrincipal({
+      grantee: this.restampUserVotes,
+      actions: ['dynamodb:UpdateItem', 'dynamodb:DeleteItem'],
+      resourceArns: [verifiedAddressClaimsTable.tableArn],
     });
     iam.Grant.addToPrincipal({
       grantee: this.restampUserVotes,
@@ -1100,10 +1112,15 @@ export class UserAPIServiceStack extends cdk.Stack {
     });
 
     this.adultAttestation = addProdFunction('AdultAttestation', 'adultAttestation', {
-      environment: userPiiEnvironment,
+      environment: {
+        ...userPiiEnvironment,
+        // Sent before an under-18 answer is saved. Without it such an answer is a 500 and is not saved.
+        VOTE_RESTAMP_QUEUE_URL: restampUserVotesQueue.queueUrl,
+      },
       timeout: cdk.Duration.seconds(10),
     }).alias;
     piiTable.grantReadWriteData(this.adultAttestation);
+    restampUserVotesQueue.grant(this.adultAttestation, 'sqs:SendMessage');
 
     this.fetchMe = addProdFunction('FetchMe', 'fetchMe', {
       environment: userPiiEnvironment,

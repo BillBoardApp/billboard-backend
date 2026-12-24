@@ -100,7 +100,8 @@ export const VERIFICATION_LIMITS_MODE: 'watch' | 'enforce' = 'enforce';
  * enqueues in both modes. Flip no later than, and in the same PR as, VERIFICATION_LIMITS_MODE='enforce'.
  * 'apply' since the 2026-11 flip, after a plan-mode run for every account whose planned rows the project reviewed
  * (docs/RUNBOOK.md 14.4). Rollback: 'plan' (rows already rewritten keep their new stamp). It is about districts
- * only: taking an under-18 account's votes out of results runs in both modes (project decision, 2026-12-23). */
+ * only: taking an under-18 account's votes out of results and its home address off it runs in both modes (project
+ * decision, 2026-12-23). */
 export const VOTE_RESTAMP_MODE: 'plan' | 'apply' = 'apply';
 
 /** INT-05 (PreSignUpCheck): 'watch' lets every sign-up through and emits SignUpFilterHit on a disposable

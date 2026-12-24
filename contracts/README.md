@@ -437,7 +437,8 @@ in a result other people see. Two optional fields carry this; both are additive,
   such a vote change. Apps 1.1 to 1.3 do not know the field and send the whole vote again, so there, new reasons from an
   account that is 18 or older by then count the vote. `VoteExport` does not carry it.
 - **District.** `POST /district-verification` refuses an address from an account for ages 13 to 17 (403
-  `ADULT_REQUIRED`); a state and district are stored as picked.
+  `ADULT_REQUIRED`); a state and district are stored as picked. Within a few minutes of an under-18 answer, a verified
+  district becomes a picked one: `GET /district-verification` then answers `verified` false and `self_attested`.
 - A server that predates the fields ignores them on requests and never sends them. A client that sent `13_17` has saved
   it only when the answer carries it back.
 - The `AGE_GROUP_*` cases accept each body without the new fields, both pairs and a caller who has not voted, and reject

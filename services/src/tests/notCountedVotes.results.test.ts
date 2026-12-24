@@ -3,13 +3,13 @@
  *
  * Both hold the same people, votes and bills. The second also has accounts whose votes are not counted: they vote
  * every way, with every reason, on every bill and on both bills of a companion pair, some with a verified district
- * left from an adult answer. Their votes get there in each way there is: sent with counted: false, or stored as
- * counted ones (old rows without a mark or a time too) and taken out by RestampUserVotes after the account answered
- * under 18. Then everything other people can see is compared, and must be the same byte for byte: GET /bill-stats for a
- * bill and for the pair (totals, verified split, states, districts, reasons), also right after a vote, the stored
- * stats, the bill list and its file in S3. It is compared twice: as soon as the votes were taken out, before anyone
- * else's vote has a bill recounted, and at the end. A third world, where those same votes are counted, shows the
- * comparison would notice.
+ * left from an adult answer. Their votes get there in each way there is: cast in an account for ages 13 to 17, sent
+ * with counted: false, or stored as counted ones (old rows without a mark or a time too) and taken out by
+ * RestampUserVotes after the account answered under 18. Then everything other people can see is compared, and must
+ * be the same byte for byte: GET /bill-stats for a bill and for the pair (totals, verified split, states, districts,
+ * reasons), also right after a vote, the stored stats, the bill list and its file in S3. It is compared twice: as
+ * soon as the votes were taken out, before anyone else's vote has a bill recounted, and at the end. A third world,
+ * where those same votes are counted, shows the comparison would notice.
  *
  * The real functions run over an in-memory DynamoDB with the clock set by the test, so a body's generatedAt (when the
  * bill was last recounted, never how many voted) is the same too.
@@ -69,6 +69,7 @@ const verified = ([state, district]: string[]): Item => ({
 });
 const ADULT = strings({ adultStatus: "attested_adult" });
 const UNDER_18 = strings({ adultStatus: "self_reported_under18" });
+const AGES_13_TO_17 = { ...UNDER_18, ...strings({ ageGroup: "13_17" }) };
 const account = (userId: string, ...parts: Item[]) =>
   mockDb.put(TABLES.accounts, Object.assign(strings({ userId }), ...parts));
 
@@ -81,16 +82,18 @@ const PEOPLE = Array.from({ length: 60 }, (_, index) => ({
 }));
 const READER = PEOPLE[0].userId;
 
+const AT_13_TO_17 = "cast in an account for ages 13 to 17";
 /** One vote each on every bill, for each choice and each way it came to be not counted. */
 const NOT_COUNTED = CHOICES.flatMap((choice) =>
-  ["sent with counted: false", "an adult's until the answer", "old, without a mark or a time"].flatMap((way) =>
-    [...DISTRICTS, undefined].map((district, index) => ({
-      userId: `under-18 ${choice} ${way} ${index}`,
-      choice,
-      way,
-      district,
-      reasons: [REASONS[index], REASONS[(index + 1) % 5], REASONS[(index + 2) % 5]],
-    })),
+  [AT_13_TO_17, "sent with counted: false", "an adult's until the answer", "old, without a mark or a time"].flatMap(
+    (way) =>
+      [...DISTRICTS, undefined].map((district, index) => ({
+        userId: `under-18 ${choice} ${way} ${index}`,
+        choice,
+        way,
+        district,
+        reasons: [REASONS[index], REASONS[(index + 1) % 5], REASONS[(index + 2) % 5]],
+      })),
   ),
 );
 /** Who votes on one bill of the pair only, so the other bill's fold and the pair's both meet them alone. */
@@ -151,7 +154,10 @@ async function play(
 
   const stays = world !== "with them, counted";
   const others = world === "without them" ? [] : NOT_COUNTED;
-  for (const { userId, district } of others) account(userId, district ? verified(district) : {}, stays ? {} : ADULT);
+  for (const { userId, way, district } of others) {
+    const answer = !stays ? ADULT : way === AT_13_TO_17 ? AGES_13_TO_17 : {};
+    account(userId, district ? verified(district) : {}, answer);
+  }
   for (const { userId, district } of PEOPLE) account(userId, ADULT, district ? verified(district) : {});
 
   // Half of the people vote, then the others, and the bills are recounted while some of those votes still count.
@@ -183,7 +189,7 @@ async function play(
 
   if (stays) {
     for (const { userId, way, district } of others) {
-      if (way === "sent with counted: false") continue;
+      if (way === AT_13_TO_17 || way === "sent with counted: false") continue;
       account(userId, district ? verified(district) : {}, UNDER_18);
       expect(await functions.correct(userId)).toBe(true);
     }
@@ -312,16 +318,19 @@ describe("votes that are not counted are in nothing other people see", () => {
       expect(await adultVotesAndAsks(await play("with them, not counted"))).toEqual(answers);
     });
 
-    it("someone whose vote is not counted sees what everyone else sees, without their own vote", async () => {
+    it.each([
+      ["in an account for ages 13 to 17", AGES_13_TO_17, {}],
+      ["sent with counted: false", {}, { counted: false }],
+    ])("someone whose vote is not counted (%s) sees what everyone else sees, without it", async (_, answer, says) => {
       const without = await play("without them");
       at(VOTE_AT + 300);
       const seenByAll = await everythingOthersSee(without);
 
       const functions = await play("with them, not counted");
       at(VOTE_AT);
-      account("under-18 new", verified(DISTRICTS[1]));
+      account("under-18 new", verified(DISTRICTS[1]), answer);
       for (const billId of BILLS) {
-        await ok(functions.vote("under-18 new", { billId, feedback: "Yea", reasons: ["education"], counted: false }));
+        await ok(functions.vote("under-18 new", { billId, feedback: "Yea", reasons: ["education"], ...says }));
       }
       at(VOTE_AT + 300);
       for (const query of QUERIES) {
