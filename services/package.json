@@ -44,6 +44,7 @@
         "send:district-notice": "node -r ts-node/register/transpile-only scripts/sendDistrictNotice.ts",
         "clear:stored-party": "node -r ts-node/register/transpile-only scripts/clearStoredParty.ts",
         "expire:old-weekly-briefs": "node -r ts-node/register/transpile-only scripts/expireOldWeeklyBriefs.ts",
+        "correct:under-18-accounts": "node -r ts-node/register/transpile-only scripts/correctUnder18Accounts.ts",
         "release:manifest": "node scripts/generateReleaseManifest.cjs",
         "release:package-lambdas": "node scripts/packageLambdas.cjs"
     },
