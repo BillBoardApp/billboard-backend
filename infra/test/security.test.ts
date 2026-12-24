@@ -663,7 +663,7 @@ describe('security invariants across every synthesized stack', () => {
     // the sign-up filter check deletes the claim items and probe records its own sign-ups made, with no PutItem;
     // REL-53: with UNCONFIRMED_SIGNUP_CLEANUP_MODE 'delete', Cleanup deletes the email claim of the unconfirmed
     // sign-ups it deletes, DeleteItem only).
-    test('the account-integrity user tables are never scanned and are written only by their owners, AccountData and the filter check', () => {
+    test('the account-integrity user tables are never scanned and are written only by the functions that keep them, AccountData, RestampUserVotes and the filter check', () => {
       const tableGrants = (tableName: string) => allows
         .filter(({ statement }) => JSON.stringify(statement.Resource ?? null).includes(`:table/${tableName}`))
         .map(({ principals, statement }) => ({
@@ -677,7 +677,11 @@ describe('security invariants across every synthesized stack', () => {
         const scans = tableGrants(tableName).filter(({ actions }) => actions.some((action) => action === 'dynamodb:Scan' || action === 'dynamodb:*'));
         expect({ tableName, scans }).toEqual({ tableName, scans: [] });
       });
-      expect(writersOf('VerifiedAddressClaims')).toEqual(['AccountData', 'DistrictVerification']);
+      expect(writersOf('VerifiedAddressClaims')).toEqual(['AccountData', 'DistrictVerification', 'RestampUserVotes']);
+      // It gives an under-18 account's place at its address back (project decision, 2026-12-23), and reads no claim.
+      expect(tableGrants('VerifiedAddressClaims').filter(({ role }) => role === 'RestampUserVotes')).toEqual([
+        { role: 'RestampUserVotes', actions: ['dynamodb:DeleteItem', 'dynamodb:UpdateItem'] },
+      ]);
       const cleanupDeletesClaims = UNCONFIRMED_SIGNUP_CLEANUP_MODE === 'delete';
       expect(writersOf('SignUpEmailClaims')).toEqual([
         'AccountData',

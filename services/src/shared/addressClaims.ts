@@ -67,8 +67,9 @@ export const RESTAMP_MESSAGE_DELAY_SECONDS = 10;
 /**
  * The same for the message of an under-18 answer (AdultAttestation), which has to outlast two requests of up to 10 s
  * each: the one that saves the answer, and a vote that was decided just before it and is still being stored. That vote
- * must be there when the worker takes the account's votes out of results. It is also how long a wrong answer can be
- * changed back with nothing lost.
+ * must be there when the worker takes the account's votes out of results. It is also about how long a wrong answer can
+ * be changed back with nothing lost: less when the message of a district change or of an earlier answer is still on its
+ * way, because the worker corrects an account that is under 18 whatever message names it.
  */
 export const AGE_ANSWER_MESSAGE_DELAY_SECONDS = 30;
 
@@ -261,16 +262,30 @@ export function sameVerificationStamp(a: VerificationStamp, b: VerificationStamp
 
 // ─── Re-stamp message ─────────────────────────────────────────────────────────
 
+/** What a RestampUserVotesQueue message asks for. */
+export interface RestampMessage {
+  userId: string;
+  /** Sent for an under-18 answer: the worker does nothing when the account is not under 18 by then. */
+  onlyIfUnder18: boolean;
+}
+
 /** The RestampUserVotesQueue message body: `{"userId": "<sub>"}`. */
 export const restampMessageBody = (userId: string): string => JSON.stringify({ userId });
 
-/** The user ID of a re-stamp message, or null when the body is not `{"userId": "<non-empty string>"}`. */
-export function parseRestampMessage(body: string | null | undefined): string | null {
+/**
+ * The body for an under-18 answer: `{"userId": "<sub>", "onlyIfUnder18": true}`. An answer that was changed back, or
+ * never saved, is no change of district, and the votes of such an account can carry an older one on purpose (REL-46).
+ * A worker from before the field ignores it.
+ */
+export const under18MessageBody = (userId: string): string => JSON.stringify({ userId, onlyIfUnder18: true });
+
+/** A re-stamp message, or null when the body has no `userId` that is a non-empty string. */
+export function parseRestampMessage(body: string | null | undefined): RestampMessage | null {
   if (typeof body !== "string") return null;
   try {
-    const parsed = JSON.parse(body) as { userId?: unknown } | null;
+    const parsed = JSON.parse(body) as { userId?: unknown; onlyIfUnder18?: unknown } | null;
     const userId = typeof parsed?.userId === "string" ? parsed.userId.trim() : "";
-    return userId || null;
+    return userId ? { userId, onlyIfUnder18: parsed?.onlyIfUnder18 === true } : null;
   } catch {
     return null;
   }

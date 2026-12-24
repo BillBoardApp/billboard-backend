@@ -232,7 +232,10 @@ export class InMemoryDynamo {
   }
 }
 
-/** "SET a = :v, #b = :w, #c = #c + :n" and "REMOVE #d", the update forms these handlers send. */
+/**
+ * "SET a = :v, #b = :w, #c = #c + :n, #d = #d - :n, #e = if_not_exists(#e, :zero) + :n" and "REMOVE #f", the update forms
+ * these handlers send.
+ */
 const applyUpdate = (item: Item, input: UpdateInput): Item => {
   const names: Record<string, string> = input.ExpressionAttributeNames ?? {};
   const values: Record<string, AttributeValue> = input.ExpressionAttributeValues ?? {};
@@ -242,11 +245,14 @@ const applyUpdate = (item: Item, input: UpdateInput): Item => {
     const [action, ...rest] = clause.trim().split(/\s+/);
     const body = rest.join(" ");
     if (action === "SET") {
-      for (const assignment of body.split(",")) {
+      // Not at the comma inside if_not_exists(...).
+      for (const assignment of body.split(/,(?![^(]*\))/)) {
         const [left, right] = assignment.split("=").map((part) => part.trim());
-        const sum = /^(#?\w+) \+ (:\w+)$/.exec(right ?? "");
+        const sum = /^(?:(#?\w+)|if_not_exists\((#?\w+), (:\w+)\)) ([+-]) (:\w+)$/.exec(right ?? "");
         if (sum) {
-          next[attribute(left)] = { N: String(Number(item[attribute(sum[1])]?.N) + Number(values[sum[2]].N)) };
+          const before = sum[1] ? item[attribute(sum[1])] : (item[attribute(sum[2])] ?? values[sum[3]]);
+          const change = Number(values[sum[5]].N) * (sum[4] === "-" ? -1 : 1);
+          next[attribute(left)] = { N: String(Number(before?.N) + change) };
           continue;
         }
         if (!right?.startsWith(":")) throw new Error(`InMemoryDynamo: unsupported SET ${assignment}`);

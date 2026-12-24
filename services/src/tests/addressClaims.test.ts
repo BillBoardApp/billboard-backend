@@ -36,6 +36,7 @@ import {
   sendTransaction,
   streetClaimKey,
   stripUnitSuffix,
+  under18MessageBody,
   unitClaimKey,
   unitFromAddressLines,
   userClaimMember,
@@ -337,10 +338,12 @@ describe("UserPII claim and vote stamp", () => {
 });
 
 describe("re-stamp message", () => {
-  it("round-trips the user ID", () => {
+  it("round-trips the user ID, and whether it is only for an account that is under 18", () => {
     expect(restampMessageBody("sub-1")).toBe('{"userId":"sub-1"}');
-    expect(parseRestampMessage(restampMessageBody("sub-1"))).toBe("sub-1");
-    expect(parseRestampMessage('{"userId":"  sub-2  "}')).toBe("sub-2");
+    expect(parseRestampMessage(restampMessageBody("sub-1"))).toEqual({ userId: "sub-1", onlyIfUnder18: false });
+    expect(parseRestampMessage('{"userId":"  sub-2  "}')).toEqual({ userId: "sub-2", onlyIfUnder18: false });
+    expect(under18MessageBody("sub-1")).toBe('{"userId":"sub-1","onlyIfUnder18":true}');
+    expect(parseRestampMessage(under18MessageBody("sub-1"))).toEqual({ userId: "sub-1", onlyIfUnder18: true });
   });
 
   it.each([null, undefined, "", "not json", "null", "[]", '{"userId":""}', '{"userId":5}', '{"user":"x"}'])(

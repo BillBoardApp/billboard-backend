@@ -4,13 +4,18 @@ import {
   QueryCommand,
   UpdateItemCommand,
   type AttributeValue,
+  type Update,
 } from "@aws-sdk/client-dynamodb";
 import type { SQSBatchResponse, SQSEvent } from "aws-lambda";
 import {
   ACCOUNT_INTEGRITY_METRIC_NAMESPACE,
+  ADDRESS_CLAIM_PII_ATTRIBUTES,
+  heldAddressClaimFromPii,
   parseRestampMessage,
   sameVerificationStamp,
   verificationStampFromPii,
+  writeReleasingClaim,
+  type RestampMessage,
   type VerificationStamp,
 } from "../../shared/addressClaims";
 import { isMarkedNotCounted } from "../../models/feedback";
@@ -21,16 +26,23 @@ import { emitEmbeddedMetric } from "../../shared/metrics";
 import { processSqsRecords } from "../../shared/sqsBatch";
 
 /**
- * RestampUserVotes corrects an account's stored votes after the account changed. Each
- * `{"userId": "<sub>"}` message from RestampUserVotesQueue names one account (DistrictVerification
- * sends it when an account's verification changes; it can also be sent by hand with
- * `aws sqs send-message`). It makes two corrections, each from the account's UserPII row as it is now.
+ * RestampUserVotes corrects what an account already holds after the account changed. Each
+ * `{"userId": "<sub>"}` message from RestampUserVotesQueue names one account (AdultAttestation sends it
+ * with an under-18 answer, and DistrictVerification when an account's verification changes; it can also be
+ * sent by hand with `aws sqs send-message`). It makes two corrections, each from the account's UserPII row
+ * as it is now. A message with `"onlyIfUnder18": true` makes neither unless the account is under 18: the answer
+ * it was sent for may have been changed back, or never saved, and past votes can keep an older district on
+ * purpose (REL-46).
  *
- * 1. Ages (project decision, 2026-12-23). While the account is under 18 (ages 13 to 17 included), every
- * vote it holds is marked not counted (`adultEligible` false), so none stays in a result other people
- * see: takeVotesOutOfResults. For any other account this does nothing, and it never marks a vote as
- * counted. It runs whatever VOTE_RESTAMP_MODE says, which is a switch for districts, and also while a
- * deletion is in progress: one that fails leaves votes behind, and no other message would come.
+ * 1. Ages (project decision, 2026-12-23). For any account that is not under 18 this does nothing. While the
+ * account is under 18 (ages 13 to 17 included):
+ * - every vote it holds is marked not counted (`adultEligible` false), so none stays in a result other people
+ *   see: takeVotesOutOfResults. It never marks a vote as counted;
+ * - nothing from a home address stays on it: removeAddress. Its place at the address is given back, and the
+ *   district stays as one the person picked.
+ * The votes come first, so a failure with the address never keeps them in a result. This runs whatever
+ * VOTE_RESTAMP_MODE says, which is a switch for districts, and also while a deletion is in progress: one that
+ * fails leaves votes and address behind, and no other message would come.
  *
  * 2. Districts (INT-03, C2 3.3.4 with X8). Rewrites the verification stamp of the stored votes so it
  * matches the UserPII row: `constituentVerified`, `verificationStatus`,
@@ -53,9 +65,14 @@ import { processSqsRecords } from "../../shared/sqsBatch";
  * (and is retried, then lands in RestampUserVotesDLQ) only on an unreadable message, missing
  * configuration or a DynamoDB error.
  *
+ * No line it logs has the user ID, only the message's ID. After a run that sends a message for every under-18
+ * account, the lines would otherwise be a list of those accounts.
+ *
  * Env: PII_TABLE_NAME, PII_PARTITION_KEY (default userId), FEEDBACK_TABLE_NAME,
- * FEEDBACK_PARTITION_KEY (default userId), FEEDBACK_SORT_KEY (default billId), VOTE_RESTAMP_MODE.
- * IAM: GetItem on UserPII; Query and UpdateItem on UserFeedback.
+ * FEEDBACK_PARTITION_KEY (default userId), FEEDBACK_SORT_KEY (default billId), ADDRESS_CLAIMS_TABLE_NAME,
+ * VOTE_RESTAMP_MODE.
+ * IAM: GetItem and UpdateItem on UserPII; Query and UpdateItem on UserFeedback; UpdateItem and DeleteItem on
+ * VerifiedAddressClaims.
  */
 
 export type VoteRestampMode = "plan" | "apply";
@@ -78,6 +95,7 @@ type Db = Pick<DynamoDBClient, "send">;
 export interface RestampConfig {
   pii: { tableName: string; partitionKey: string };
   feedback: { tableName: string; partitionKey: string; sortKey: string };
+  addressClaims: { tableName: string };
   mode: VoteRestampMode;
 }
 
@@ -87,8 +105,11 @@ type Env = Record<string, string | undefined>;
 export function restampConfigFromEnv(env: Env = process.env): RestampConfig {
   const piiTable = env.PII_TABLE_NAME?.trim();
   const feedbackTable = env.FEEDBACK_TABLE_NAME?.trim();
-  if (!piiTable || !feedbackTable) {
-    throw new Error("PII_TABLE_NAME and FEEDBACK_TABLE_NAME must be configured for restampUserVotes.");
+  const claimsTable = env.ADDRESS_CLAIMS_TABLE_NAME?.trim();
+  if (!piiTable || !feedbackTable || !claimsTable) {
+    throw new Error(
+      "PII_TABLE_NAME, FEEDBACK_TABLE_NAME and ADDRESS_CLAIMS_TABLE_NAME must be configured for restampUserVotes.",
+    );
   }
   return {
     pii: { tableName: piiTable, partitionKey: env.PII_PARTITION_KEY?.trim() || "userId" },
@@ -97,11 +118,12 @@ export function restampConfigFromEnv(env: Env = process.env): RestampConfig {
       partitionKey: env.FEEDBACK_PARTITION_KEY?.trim() || "userId",
       sortKey: env.FEEDBACK_SORT_KEY?.trim() || "billId",
     },
+    addressClaims: { tableName: claimsTable },
     mode: voteRestampMode(env.VOTE_RESTAMP_MODE),
   };
 }
 
-export type RestampOutcome = "skipped_no_profile" | "skipped_deletion" | "planned" | "applied";
+export type RestampOutcome = "skipped_no_profile" | "skipped_deletion" | "skipped_not_needed" | "planned" | "applied";
 
 export interface RestampResult {
   outcome: RestampOutcome;
@@ -190,6 +212,31 @@ async function updateVoteRow(
   }
 }
 
+/**
+ * What a home address, and the network a request came from, leaves on an account. Not `addressChangeLog`: the dates of
+ * address changes stay, so changing the age answer back and forth cannot reset the limit on them.
+ */
+const ADDRESS_TRACES = [
+  "resolvedState",
+  "resolvedDistrict",
+  "districtClaimMatch",
+  "verificationLimitReason",
+  "ipHash",
+  "ipStateObserved",
+  ...ADDRESS_CLAIM_PII_ATTRIBUTES.filter((attribute) => attribute !== "addressChangeLog"),
+];
+/** DistrictVerification sets the time with every change of address or district, and the key with every place it takes. */
+const VERIFICATION_VERSION = ["verifiedAt", "verifiedAddressKey"];
+
+const ACCOUNT_PROJECTION = [
+  ...new Set([
+    ...["constituentVerified", "verificationStatus", "selfAttestedState", "selfAttestedDistrict"],
+    ...["deletionStatus", "adultStatus"],
+    ...ADDRESS_TRACES,
+    ...VERIFICATION_VERSION,
+  ]),
+].join(", ");
+
 /** The account's UserPII row now (strongly consistent), with what both corrections read of it. */
 async function readAccount(db: Db, config: RestampConfig, userId: string): Promise<Item | undefined> {
   const profile = await db.send(
@@ -197,8 +244,7 @@ async function readAccount(db: Db, config: RestampConfig, userId: string): Promi
       TableName: config.pii.tableName,
       Key: { [config.pii.partitionKey]: { S: userId } },
       ConsistentRead: true,
-      ProjectionExpression:
-        "constituentVerified, verificationStatus, resolvedState, resolvedDistrict, deletionStatus, adultStatus",
+      ProjectionExpression: ACCOUNT_PROJECTION,
     }),
   );
   return profile.Item;
@@ -266,11 +312,11 @@ async function markVoteNotCounted(db: Db, config: RestampConfig, row: Item): Pro
  * that was on the page may be counted, whenever it was cast. Once it is not, the job stops: the person has said they
  * are 18 or older since, and a vote on the page can be one they cast after that. A vote cast later still has another
  * time, which markVoteNotCounted leaves alone. So no order of answers and votes needs a clock here. The one thing a
- * read cannot see is a vote decided before the answer and still being saved: whoever sends the message after an age
- * answer delays it past SetFeedback's 10 s timeout.
+ * read cannot see is a vote decided before the answer and still being saved: the message of an age answer waits longer
+ * than that can take (AGE_ANSWER_MESSAGE_DELAY_SECONDS).
  *
  * Safe to repeat: a vote already marked is not written again, so a retry after a failure goes on with what is left.
- * It logs nothing. The log names the account, and neither its age answer nor what follows from it belongs there.
+ * It logs nothing: neither an age answer nor what follows from it belongs in a log.
  */
 async function takeVotesOutOfResults(db: Db, config: RestampConfig, userId: string): Promise<void> {
   for await (const page of votePages(db, config, userId, "votedAt, adultEligible")) {
@@ -281,11 +327,86 @@ async function takeVotesOutOfResults(db: Db, config: RestampConfig, userId: stri
 }
 
 /**
+ * The UserPII write that leaves an under-18 account with its district as a picked one, in the shape DistrictVerification
+ * stores a pick, and without a trace of an address. It lands only while the account is still under 18 (a deleted
+ * account's tombstone has no answer) and still has the verification that was read, so an address or district saved
+ * since is not overwritten.
+ */
+function pickedDistrictUpdate(config: RestampConfig, userId: string, account: Item): Update {
+  const set = [
+    "constituentVerified = :notVerified",
+    "verificationStatus = :selfAttested",
+    "verificationMethod = :picked",
+    "ipStateConsistency = :unknown",
+    "updatedAt = :now",
+  ];
+  const values: Item = {
+    ":notVerified": { BOOL: false },
+    ":selfAttested": { S: "self_attested" },
+    ":picked": { S: "manual_state_district" },
+    ":unknown": { S: "unknown" },
+    ":now": { S: new Date().toISOString() },
+    ":under18": { S: "self_reported_under18" },
+  };
+  const [state, district] =
+    account.resolvedState && account.resolvedDistrict
+      ? [account.resolvedState, account.resolvedDistrict]
+      : [account.selfAttestedState, account.selfAttestedDistrict];
+  if (state && district) {
+    set.push("selfAttestedState = :state", "selfAttestedDistrict = :district", "claimedDistrict = :district");
+    Object.assign(values, { ":state": state, ":district": district });
+  }
+  const conditions = ["adultStatus = :under18"];
+  VERIFICATION_VERSION.forEach((attribute, index) => {
+    const read = account[attribute];
+    conditions.push(read ? `${attribute} = :read${index}` : `attribute_not_exists(${attribute})`);
+    if (read) values[`:read${index}`] = read;
+  });
+  return {
+    TableName: config.pii.tableName,
+    Key: { [config.pii.partitionKey]: { S: userId } },
+    UpdateExpression: `SET ${set.join(", ")} REMOVE ${ADDRESS_TRACES.join(", ")}`,
+    ConditionExpression: conditions.join(" AND "),
+    ExpressionAttributeValues: values,
+  };
+}
+
+/** Tries before the message fails: each one lost means the account's verification changed since it was read. */
+const REMOVE_ADDRESS_ATTEMPTS = 4;
+
+/**
+ * Removes the home address from an under-18 account: gives back its place at the address (the claim and both counters)
+ * and rewrites its UserPII row, in one transaction, so neither happens without the other. Safe to repeat: an account
+ * with nothing left from an address is not written. It logs nothing about ages, as takeVotesOutOfResults: only a place
+ * or a counter that should have been there and was not (writeReleasingClaim).
+ */
+async function removeAddress(db: Db, config: RestampConfig, userId: string): Promise<void> {
+  for (let attempt = 0; attempt < REMOVE_ADDRESS_ATTEMPTS; attempt += 1) {
+    const account = await readAccount(db, config, userId);
+    if (!account || !isUnder18(account) || !ADDRESS_TRACES.some((attribute) => account[attribute])) return;
+    const outcome = await writeReleasingClaim({
+      db,
+      tableName: config.addressClaims.tableName,
+      userId,
+      claim: heldAddressClaimFromPii(account),
+      update: pickedDistrictUpdate(config, userId, account),
+    });
+    if (outcome === "ok") return;
+  }
+  throw new Error("The account's verification kept changing while the message was handled");
+}
+
+/**
  * Corrects one account's votes from its UserPII row (see the module comment): first the ages, then the
  * verification stamp. Reads the votes a Query page at a time and, in apply mode, updates the rows of each page
  * whose stamp differs with at most RESTAMP_UPDATE_CONCURRENCY in flight. The result is about the stamp only.
+ * `onlyIfUnder18` stops before the stamp when the account is not under 18, also when it changed during the ages.
  */
-export async function restampUserVotes(db: Db, config: RestampConfig, userId: string): Promise<RestampResult> {
+export async function restampUserVotes(
+  db: Db,
+  config: RestampConfig,
+  { userId, onlyIfUnder18 }: RestampMessage,
+): Promise<RestampResult> {
   const result: RestampResult = {
     outcome: "planned",
     votes: 0,
@@ -295,11 +416,16 @@ export async function restampUserVotes(db: Db, config: RestampConfig, userId: st
     legacyUnstamped: 0,
   };
 
-  const item = await readAccount(db, config, userId);
+  let item = await readAccount(db, config, userId);
+  if (isUnder18(item)) {
+    await takeVotesOutOfResults(db, config, userId);
+    await removeAddress(db, config, userId);
+    item = await readAccount(db, config, userId);
+  }
   if (!item) return { ...result, outcome: "skipped_no_profile" };
-  if (isUnder18(item)) await takeVotesOutOfResults(db, config, userId);
   const deletion = normalizeDeletionStatus(item.deletionStatus?.S);
   if (deletion === "in_progress" || deletion === "completed") return { ...result, outcome: "skipped_deletion" };
+  if (onlyIfUnder18 && !isUnder18(item)) return { ...result, outcome: "skipped_not_needed" };
 
   const target = verificationStampFromPii(item);
   result.outcome = config.mode === "apply" ? "applied" : "planned";
@@ -348,23 +474,21 @@ export async function handler(event: SQSEvent, context?: LambdaContextLike): Pro
   return processSqsRecords(
     event,
     async (record) => {
-      const userId = parseRestampMessage(record.body);
-      if (!userId) throw new Error('Re-stamp message must be {"userId": "<sub>"}');
+      const message = parseRestampMessage(record.body);
+      if (!message) throw new Error('Re-stamp message must be {"userId": "<sub>"}');
       const config = restampConfigFromEnv();
 
-      await logger.withKeys({ userId }, async () => {
-        const result = await restampUserVotes(db, config, userId);
-        logger.info("Vote re-stamp summary", { voteRestampMode: config.mode, ...result });
-        if (result.outcome === "applied") {
-          emitEmbeddedMetric(ACCOUNT_INTEGRITY_METRIC_NAMESPACE, METRIC_VOTES_RESTAMPED, result.updated, {
-            properties: { voteRestampMode: config.mode },
-          });
-        } else if (result.outcome === "planned") {
-          emitEmbeddedMetric(ACCOUNT_INTEGRITY_METRIC_NAMESPACE, METRIC_VOTES_RESTAMP_PLANNED, result.differing, {
-            properties: { voteRestampMode: config.mode },
-          });
-        }
-      });
+      const result = await restampUserVotes(db, config, message);
+      logger.info("Vote re-stamp summary", { voteRestampMode: config.mode, ...result });
+      if (result.outcome === "applied") {
+        emitEmbeddedMetric(ACCOUNT_INTEGRITY_METRIC_NAMESPACE, METRIC_VOTES_RESTAMPED, result.updated, {
+          properties: { voteRestampMode: config.mode },
+        });
+      } else if (result.outcome === "planned") {
+        emitEmbeddedMetric(ACCOUNT_INTEGRITY_METRIC_NAMESPACE, METRIC_VOTES_RESTAMP_PLANNED, result.differing, {
+          properties: { voteRestampMode: config.mode },
+        });
+      }
     },
     { label: "Vote re-stamp failed" },
   );

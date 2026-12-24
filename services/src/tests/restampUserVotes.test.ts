@@ -112,6 +112,7 @@ jest.mock("@aws-sdk/client-dynamodb", () => ({
 const ENV = {
   PII_TABLE_NAME: "UserPII",
   FEEDBACK_TABLE_NAME: "UserFeedback",
+  ADDRESS_CLAIMS_TABLE_NAME: "VerifiedAddressClaims",
 };
 const originalEnv = { ...process.env };
 
@@ -220,17 +221,18 @@ describe("configuration", () => {
     expect(voteRestampMode(value)).toBe(expected);
   });
 
-  it("reads the tables with the shared key defaults, and requires both table names", () => {
-    expect(restampConfigFromEnv({ PII_TABLE_NAME: "P", FEEDBACK_TABLE_NAME: "F" })).toEqual({
+  it("reads the tables with the shared key defaults, and requires every table name", () => {
+    const tables = { PII_TABLE_NAME: "P", FEEDBACK_TABLE_NAME: "F", ADDRESS_CLAIMS_TABLE_NAME: "C" };
+    expect(restampConfigFromEnv(tables)).toEqual({
       pii: { tableName: "P", partitionKey: "userId" },
       feedback: { tableName: "F", partitionKey: "userId", sortKey: "billId" },
+      addressClaims: { tableName: "C" },
       mode: "plan",
     });
     expect(
       restampConfigFromEnv({
-        PII_TABLE_NAME: "P",
+        ...tables,
         PII_PARTITION_KEY: "pk",
-        FEEDBACK_TABLE_NAME: "F",
         FEEDBACK_PARTITION_KEY: "fpk",
         FEEDBACK_SORT_KEY: "fsk",
         VOTE_RESTAMP_MODE: "apply",
@@ -238,10 +240,12 @@ describe("configuration", () => {
     ).toEqual({
       pii: { tableName: "P", partitionKey: "pk" },
       feedback: { tableName: "F", partitionKey: "fpk", sortKey: "fsk" },
+      addressClaims: { tableName: "C" },
       mode: "apply",
     });
-    expect(() => restampConfigFromEnv({ PII_TABLE_NAME: "P" })).toThrow(/FEEDBACK_TABLE_NAME/);
-    expect(() => restampConfigFromEnv({ FEEDBACK_TABLE_NAME: "F" })).toThrow(/PII_TABLE_NAME/);
+    for (const name of Object.keys(tables)) {
+      expect(() => restampConfigFromEnv({ ...tables, [name]: " " })).toThrow(name);
+    }
   });
 });
 
@@ -280,7 +284,7 @@ describe("apply mode", () => {
     expect(emfValues("VotesRestamped")).toEqual([2]);
     expect(summaries()[0]).toEqual(
       expect.objectContaining({
-        userId: "u1",
+        sqsMessageId: "m-u1",
         voteRestampMode: "apply",
         outcome: "applied",
         votes: 2,
@@ -542,10 +546,25 @@ describe("an under-18 account: none of its votes stays in a result (project deci
   const NOT_COUNTED: Row = { adultEligible: { BOOL: false } };
   const at = (votedAt: string): Row => ({ votedAt: { S: votedAt } });
 
-  /** The account's profile, with a verified district its stamped votes already match unless `profile` says otherwise. */
-  const account = (answer: Row, profile: Row = verifiedProfile("u1")) => mockPii.set("u1", { ...profile, ...answer });
-  const countedVote = (billId: string, overrides: Row = {}): Row =>
-    verifiedVote("u1", billId, { ...COUNTED, ...at("2026-12-01T10:00:00.000Z"), ...overrides });
+  /** An account that picked its district, as its votes say. One with an address is in ageAnswers.test.ts. */
+  const account = (answer: Row) =>
+    mockPii.set("u1", {
+      userId: { S: "u1" },
+      constituentVerified: { BOOL: false },
+      verificationStatus: { S: "self_attested" },
+      verificationMethod: { S: "manual_state_district" },
+      selfAttestedState: { S: "IL" },
+      selfAttestedDistrict: { S: "IL-13" },
+      ...answer,
+    });
+  const countedVote = (billId: string, overrides: Row = {}): Row => ({
+    ...unverifiedVote("u1", billId),
+    ...COUNTED,
+    ...at("2026-12-01T10:00:00.000Z"),
+    ...overrides,
+  });
+  /** A vote that still carries a verified district the account no longer has. */
+  const verifiedCountedVote = (billId: string): Row => verifiedVote("u1", billId, COUNTED);
   const updatedBills = () => updates().map((call) => call.input.Key!.billId.S);
 
   beforeEach(() => setMode("apply"));
@@ -584,20 +603,20 @@ describe("an under-18 account: none of its votes stays in a result (project deci
     "marks them whatever VOTE_RESTAMP_MODE says (%j), which is about districts",
     async (mode) => {
       setMode(mode);
-      account(UNDER_18, cappedProfile("u1"));
-      putVote(countedVote("b1"));
+      account(UNDER_18);
+      putVote(verifiedCountedVote("b1"));
 
       await run(messageFor("u1"));
 
       // The mark is set; the district the account no longer has is only planned.
-      expect(vote("u1", "b1")).toEqual(countedVote("b1", NOT_COUNTED));
+      expect(vote("u1", "b1")).toEqual({ ...verifiedCountedVote("b1"), ...NOT_COUNTED });
       expect(emfValues("VotesRestampPlanned")).toEqual([1]);
     },
   );
 
   it("still re-stamps the district of an under-18 account's votes in apply mode", async () => {
-    account(UNDER_18, cappedProfile("u1"));
-    putVote(countedVote("b1"));
+    account(UNDER_18);
+    putVote(verifiedCountedVote("b1"));
 
     await run(messageFor("u1"));
 
@@ -629,6 +648,43 @@ describe("an under-18 account: none of its votes stays in a result (project deci
     expect(updatedBills()).toEqual(["b1", "b2"]);
   });
 
+  describe("a message that is only for an under-18 account", () => {
+    const under18Message = { messageId: "age", body: JSON.stringify({ userId: "u1", onlyIfUnder18: true }) };
+
+    it("marks the votes of one, and its votes still follow its district", async () => {
+      account(AGES_13_TO_17);
+      putVote(verifiedCountedVote("b1"));
+
+      await run(under18Message);
+
+      expect(vote("u1", "b1")).toMatchObject({ ...NOT_COUNTED, constituentVerified: { BOOL: false } });
+    });
+
+    it.each([
+      ["18 or older", ADULT],
+      ["no answer", {} as Row],
+    ])("leaves an account with %s as it is, district stamps included", async (_, answer) => {
+      account(answer);
+      putVote(verifiedCountedVote("b1"));
+
+      expect(await run(under18Message)).toEqual({ batchItemFailures: [] });
+
+      expect(updates()).toEqual([]);
+      expect(summaries()).toEqual([expect.objectContaining({ outcome: "skipped_not_needed", votes: 0 })]);
+      expect(emfValues("VotesRestamped")).toEqual([]);
+    });
+
+    it("leaves the district stamps when the answer changes while the votes are being marked", async () => {
+      account(UNDER_18);
+      putVote(verifiedCountedVote("b1"));
+      mockState.beforeUpdate = () => account(ADULT);
+
+      await run(under18Message);
+
+      expect(vote("u1", "b1")).toEqual({ ...verifiedCountedVote("b1"), ...NOT_COUNTED });
+    });
+  });
+
   it("does nothing when a late message finds an adult account: the marks set before stay, the votes since count", async () => {
     account(ADULT);
     putVote(countedVote("b1", NOT_COUNTED));
@@ -641,7 +697,7 @@ describe("an under-18 account: none of its votes stays in a result (project deci
 
   describe("a vote saved while the correction runs keeps its own mark", () => {
     const newVote = (billId: string) =>
-      countedVote(billId, { ...at("2026-12-24T10:00:00.000Z"), feedback: { S: "Nay" } });
+      countedVote(billId, { ...at("2026-12-24T10:00:00.000Z"), feedback: { S: "Abstain" } });
 
     it("when it replaces a vote that was read", async () => {
       account(UNDER_18);
@@ -741,14 +797,18 @@ describe("an under-18 account: none of its votes stays in a result (project deci
     expect(vote("u1", "b1")).toEqual(countedVote("b1", NOT_COUNTED));
   });
 
-  // The log line names the account, so the age answer, or how many of its votes it took out, must not be on it.
-  it("logs the same lines as for any other account", async () => {
+  // Right after a clean-up run every message is for an under-18 account, so a line with the user ID would name one. Nor
+  // does a line say anything about ages, or how many votes were taken out.
+  it("logs the same lines as for any other account, and never the user ID", async () => {
     putVote(countedVote("b1"));
     const lines = async (answer: Row) => {
       (console.log as jest.Mock).mockClear();
       account(answer);
-      await run(messageFor("u1"));
-      return logLines(console.log).map(({ timestamp: _at, _aws, ...line }) => line);
+      await run(messageFor("u1", "message-1"));
+      const logged = logLines(console.log).map(({ timestamp: _at, _aws, ...line }) => line);
+      expect(logged).toContainEqual(expect.objectContaining({ sqsMessageId: "message-1" }));
+      expect(JSON.stringify(logged)).not.toMatch(/userId|u1/);
+      return logged;
     };
 
     const adult = await lines(ADULT);

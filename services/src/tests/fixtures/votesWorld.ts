@@ -6,7 +6,8 @@ import { InMemoryDynamo, type Command, type DynamoInput, type Item } from "./res
 
 /**
  * The tables votes live in and the real functions that store, correct, count and serve them, over one in-memory
- * DynamoDB, for the tests that a vote marked not counted is in no result other people see.
+ * DynamoDB, for the tests that a vote marked not counted is in no result other people see. loadAccountFunctions adds
+ * the ones that change the account a vote depends on: the age answer, the district and the deletion.
  *
  * A test file mocks the DynamoDB client itself (jest.mock is per file) with one whose send reaches a VotesDynamo.
  */
@@ -16,6 +17,9 @@ export const TABLES = {
   accounts: "UserPII",
   stats: "BillStats",
   manifest: "BillsManifest",
+  claims: "VerifiedAddressClaims",
+  preferences: "UserPreferences",
+  devices: "UserDevices",
 } as const;
 
 /** What every function here reads, at load or at each call. TABLE_NAME, which differs, is set as each one loads. */
@@ -39,6 +43,10 @@ export const VOTES_ENV: EnvOverrides = {
   COMPANION_GROUPS_ENABLED: "true",
   VOTE_DAILY_CAP_MODE: "enforce",
   VOTE_RESTAMP_MODE: "apply",
+  ADDRESS_CLAIMS_TABLE_NAME: TABLES.claims,
+  VERIFICATION_LIMITS_MODE: "enforce",
+  VOTE_RESTAMP_QUEUE_URL: "https://sqs.us-east-1.amazonaws.com/123456789012/RestampUserVotesQueue",
+  HASH_SALT_SECRET_ARN: "arn:aws:secretsmanager:us-east-1:123456789012:secret:Billboard/DistrictVerificationHashSalt",
 };
 
 type VoteStreamRecord = {
@@ -70,7 +78,10 @@ export class VotesDynamo extends InMemoryDynamo {
     this.define(TABLES.votes, { partitionKey: "userId", sortKey: "billId" })
       .define(TABLES.accounts, { partitionKey: "userId" })
       .define(TABLES.stats, { partitionKey: "billId" })
-      .define(TABLES.manifest, { partitionKey: "pk", sortKey: "sk" });
+      .define(TABLES.manifest, { partitionKey: "pk", sortKey: "sk" })
+      .define(TABLES.claims, { partitionKey: "claimKey", sortKey: "member" })
+      .define(TABLES.preferences, { partitionKey: "userId", sortKey: "preference" })
+      .define(TABLES.devices, { partitionKey: "userId", sortKey: "deviceId" });
   }
 
   /** The stream records since the last call. */
@@ -147,34 +158,41 @@ const HANDLERS = {
   restampUserVotes: TABLES.votes,
   fetchBillsManifest: TABLES.manifest,
   publishBillsManifest: TABLES.manifest,
+  adultAttestation: TABLES.accounts,
+  districtVerification: TABLES.accounts,
+  accountData: undefined,
+  fetchMe: TABLES.accounts,
 } as const;
+
+/** One real function, freshly loaded with VOTES_ENV and `env`. */
+function load<T>(name: keyof typeof HANDLERS, env: EnvOverrides): T {
+  const restore = applyTestEnv({ ...VOTES_ENV, TABLE_NAME: HANDLERS[name], ...env });
+  try {
+    let handler: T | undefined;
+    jest.isolateModules(() => {
+      handler = require(`../../handlers/${name}`).handler as T;
+    });
+    return handler!;
+  } finally {
+    restore();
+  }
+}
+
+const as = (userId: string) => ({ requestContext: { authorizer: { claims: { sub: userId } } } });
 
 /**
  * The real functions, freshly loaded, so none keeps what it cached for another world. The stats function answers from
  * its own memory for up to a minute, and a test compares worlds. `env` changes what they load with.
  */
 export function loadVoteFunctions(env: EnvOverrides = {}) {
-  const load = <T>(name: keyof typeof HANDLERS): T => {
-    const restore = applyTestEnv({ ...VOTES_ENV, TABLE_NAME: HANDLERS[name], ...env });
-    try {
-      let handler: T | undefined;
-      jest.isolateModules(() => {
-        handler = require(`../../handlers/${name}`).handler as T;
-      });
-      return handler!;
-    } finally {
-      restore();
-    }
-  };
-  const setFeedback = load<ApiHandler>("setFeedback");
-  const fetchFeedback = load<ApiHandler>("fetchFeedback");
-  const fetchBillStats = load<ApiHandler>("fetchBillStats");
-  const billStatsAggregator = load<(event: DynamoDBStreamEvent) => Promise<unknown>>("billStatsAggregator");
-  const restampUserVotes = load<(event: SQSEvent) => Promise<SQSBatchResponse>>("restampUserVotes");
-  const fetchBillsManifest = load<ApiHandler>("fetchBillsManifest");
-  const publishBillsManifest = load<() => Promise<unknown>>("publishBillsManifest");
+  const setFeedback = load<ApiHandler>("setFeedback", env);
+  const fetchFeedback = load<ApiHandler>("fetchFeedback", env);
+  const fetchBillStats = load<ApiHandler>("fetchBillStats", env);
+  const billStatsAggregator = load<(event: DynamoDBStreamEvent) => Promise<unknown>>("billStatsAggregator", env);
+  const restampUserVotes = load<(event: SQSEvent) => Promise<SQSBatchResponse>>("restampUserVotes", env);
+  const fetchBillsManifest = load<ApiHandler>("fetchBillsManifest", env);
+  const publishBillsManifest = load<() => Promise<unknown>>("publishBillsManifest", env);
 
-  const as = (userId: string) => ({ requestContext: { authorizer: { claims: { sub: userId } } } });
   return {
     /** POST /feedback as an app from 1.2 on sends it. */
     vote: (userId: string, body: Record<string, unknown>) =>
@@ -194,9 +212,12 @@ export function loadVoteFunctions(env: EnvOverrides = {}) {
     /** Recounts the bills of a batch of the UserFeedback stream. */
     recount: (records: VoteStreamRecord[]) =>
       billStatsAggregator({ Records: records } as unknown as DynamoDBStreamEvent),
-    /** Handles one message of RestampUserVotesQueue; false when it failed and would be delivered again. */
-    correct: async (userId: string): Promise<boolean> => {
-      const message = { messageId: "m", body: JSON.stringify({ userId }) };
+    /**
+     * Handles one message of RestampUserVotesQueue: the one with this body, or one sent by hand for the account. False
+     * when it failed and would be delivered again.
+     */
+    correct: async (userId: string, body = JSON.stringify({ userId })): Promise<boolean> => {
+      const message = { messageId: "m", body };
       return (await restampUserVotes(asSqsEvent({ Records: [message] }))).batchItemFailures.length === 0;
     },
     /** GET /bills-manifest. */
@@ -208,6 +229,48 @@ export function loadVoteFunctions(env: EnvOverrides = {}) {
 }
 
 export type VoteFunctions = ReturnType<typeof loadVoteFunctions>;
+
+/** The network address every request in a test comes from. */
+export const SOURCE_IP = "203.0.113.7";
+
+/**
+ * The real functions behind the requests that change an account. The test file also mocks the clients they reach
+ * beside DynamoDB (jest.mock is per file): SQS, Secrets Manager (the hash salt) and `fetch` (the Census geocoder).
+ */
+export function loadAccountFunctions(env: EnvOverrides = {}) {
+  const adultAttestation = load<ApiHandler>("adultAttestation", env);
+  const districtVerification = load<ApiHandler>("districtVerification", env);
+  const fetchMe = load<ApiHandler>("fetchMe", env);
+  const accountData = load<ApiHandler>("accountData", {
+    PREFERENCES_TABLE_NAME: TABLES.preferences,
+    DEVICES_TABLE_NAME: TABLES.devices,
+    ...env,
+  });
+  const district = (userId: string, body: Record<string, string>) =>
+    districtVerification(
+      asApiGatewayEvent({
+        requestContext: { ...as(userId).requestContext, identity: { sourceIp: SOURCE_IP } },
+        httpMethod: "POST",
+        body: JSON.stringify(body),
+      }),
+    );
+  return {
+    /** POST /adult-attestation. */
+    answerAge: (userId: string, body: { isAdult: boolean; ageGroup?: string }) =>
+      adultAttestation(asApiGatewayEvent({ ...as(userId), body: JSON.stringify(body) })),
+    /** POST /district-verification with a home address. */
+    verifyAddress: (userId: string, line1: string) =>
+      district(userId, { line1, city: "Springfield", state: "IL", zip: "62701" }),
+    /** POST /district-verification with a picked district. */
+    pickDistrict: (userId: string, picked: string) => district(userId, { state: "IL", district: picked }),
+    /** DELETE /account-data. */
+    deleteAccount: (userId: string) => accountData(asApiGatewayEvent({ ...as(userId), httpMethod: "DELETE" })),
+    /** GET /me. */
+    me: (userId: string) => fetchMe(asApiGatewayEvent(as(userId))),
+  };
+}
+
+export type AccountFunctions = ReturnType<typeof loadAccountFunctions>;
 
 export const text = (value: string): AttributeValue => ({ S: value });
 

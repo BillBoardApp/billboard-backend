@@ -55,6 +55,11 @@ describe("evaluateCondition (test fixture)", () => {
     expect(check(undefined, "NOT contains(#set, :x) AND attribute_not_exists(#set)")).toBe(true);
   });
 
+  it("supports IN, which a missing attribute fails like every comparison", () => {
+    expect(check({ a: { S: "x" } }, "#a IN (:one, :x) AND NOT #a IN (:one, :two)")).toBe(true);
+    expect(check({}, "#a IN (:one, :x)")).toBe(false);
+  });
+
   it("walks map paths: each part a #name or a plain name", () => {
     const item = { holders: { M: { "user-1": { S: "2026-10-01T00:00:00.000Z" } } }, a: { N: "1" } };
     const inMap = (holder: string) =>
