@@ -9,10 +9,13 @@ import { emitEmbeddedMetrics, type EmbeddedMetricInput } from "./metrics";
  * The counter lives on the caller's UserPII row: `voteDay` (S, YYYY-MM-DD UTC) and `voteDayCount` (N).
  * SetFeedback counts every vote write it is about to make (new, changed or Abstain) after the body
  * validation, the manifest check and the eligibility check, and before its PutItem:
- *   1. SET voteDayCount = voteDayCount + 1 if voteDay = today;
- *   2. otherwise SET voteDay = today, voteDayCount = 1 if voteDay is absent or another day (this creates
+ *   1. SET voteDayCount = voteDayCount + 1 if voteDay is today or later;
+ *   2. otherwise SET voteDay = today, voteDayCount = 1 if voteDay is absent or an earlier day (this creates
  *      the PII row of a user who has none; such a row reads everywhere as an unverified, eligible user);
  *   3. if a concurrent request reset the day in between, step 1 once more; if that fails too, throw.
+ * The stored day only moves forward. Requests overlap at midnight UTC, so one that started before it can
+ * reach the row after another has started the new day: it counts toward the day the row is on, and the
+ * count of that day is kept.
  * Both conditions also require that the row is not being deleted (deletionStatus in_progress or
  * completed), so a deletion that lands after SetFeedback's eligibility read neither gets a counter
  * written onto its tombstone nor a vote written after it.
@@ -84,8 +87,8 @@ export type CountVoteWriteParams = {
 const NAMES = { "#voteDay": "voteDay", "#voteDayCount": "voteDayCount", "#deletionStatus": "deletionStatus" };
 const NOT_DELETING =
   "(attribute_not_exists(#deletionStatus) OR (#deletionStatus <> :deletionInProgress AND #deletionStatus <> :deletionCompleted))";
-const SAME_DAY_CONDITION = `#voteDay = :today AND ${NOT_DELETING}`;
-const NEW_DAY_CONDITION = `(attribute_not_exists(#voteDay) OR #voteDay <> :today) AND ${NOT_DELETING}`;
+const SAME_DAY_CONDITION = `#voteDay >= :today AND ${NOT_DELETING}`;
+const NEW_DAY_CONDITION = `(attribute_not_exists(#voteDay) OR #voteDay < :today) AND ${NOT_DELETING}`;
 
 function isConditionalCheckFailed(error: unknown): error is { name: string; Item?: Record<string, AttributeValue> } {
   return (error as { name?: unknown } | null)?.name === "ConditionalCheckFailedException";
