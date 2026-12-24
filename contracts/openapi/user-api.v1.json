@@ -44,7 +44,7 @@
       "post": {
         "operationId": "registerDevice",
         "summary": "Register this device for push notifications",
-        "description": "Creates or refreshes the SNS APNs endpoint for the push token and stores it with the device's notification settings (defaults: all on). Another account's row with the same push token is removed.",
+        "description": "Creates or refreshes the SNS APNs endpoint for the push token and stores it with the device's notification settings (defaults: all on). Another account's row with the same push token is removed when it has the same device_id (another account signed in on the same phone); otherwise the answer is 409 and nothing changes.",
         "tags": ["Devices"],
         "requestBody": {
           "required": true,
@@ -58,6 +58,10 @@
           "400": { "$ref": "#/components/responses/BadRequest" },
           "401": { "$ref": "#/components/responses/Unauthorized" },
           "403": { "$ref": "#/components/responses/WriteBlocked" },
+          "409": {
+            "description": "PUSH_TOKEN_IN_USE: another account has registered this push token from another device. Nothing was changed",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } } }
+          },
           "500": { "$ref": "#/components/responses/InternalError" }
         },
         "x-billboard-handler": "services/src/handlers/registerUserDevice"
