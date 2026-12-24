@@ -42,6 +42,7 @@ import {
   PRE_SIGN_UP_TRIGGER_ENABLED,
   SIGNUP_FILTER_CHECK_ENABLED,
   SIGNUP_FILTER_MODE,
+  APP_ATTEST_IP_LIMIT_ACTION,
   SIGNUP_RATE_LIMIT_ACTION,
   VERIFICATION_LIMITS_MODE,
   VOTE_DAILY_CAP_MODE,
@@ -318,11 +319,13 @@ describe('the account-integrity switches reach the deployed app as their constan
     });
   });
 
-  test('the sign-up rule follows SIGNUP_RATE_LIMIT_ACTION, and the API rule always blocks', () => {
+  test('the sign-up rule follows SIGNUP_RATE_LIMIT_ACTION, the App Attest rules APP_ATTEST_IP_LIMIT_ACTION, and the API rule always blocks', () => {
     const [acl] = resourcesOfType('AWS::WAFv2::WebACL').filter(({ stack }) => stack === 'UserAPIServiceStack');
     expect(Object.fromEntries((acl.properties.Rules as Json[]).map((rule) => [rule.Name, rule.Action]))).toEqual({
       UserApiRateLimitRule: { Block: {} },
       CognitoSignUpRateLimit: SIGNUP_RATE_LIMIT_ACTION === 'block' ? { Block: {} } : { Count: {} },
+      AppAttestChallengeIpLimit: APP_ATTEST_IP_LIMIT_ACTION === 'block' ? { Block: {} } : { Count: {} },
+      AppAttestAttestIpLimit: APP_ATTEST_IP_LIMIT_ACTION === 'block' ? { Block: {} } : { Count: {} },
     });
   });
 

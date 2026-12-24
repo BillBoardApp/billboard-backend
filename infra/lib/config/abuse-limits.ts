@@ -20,7 +20,7 @@ import type { AppAttestMode, MethodThrottle } from './app-attest-constants';
 
 // The AppAttest function serves the public POST /app-attest/challenge and /app-attest/attest routes (no
 // authorizer, no API key): sign-up and first-launch attestation happen signed out. A flood is held by the WAF's
-// per-IP rule and the routes' own stage throttles below (429), and this reserved concurrency keeps it from taking
+// per-IP rules (APP_ATTEST_CHALLENGE_IP_LIMIT, APP_ATTEST_ATTEST_IP_LIMIT) and the routes' own stage throttles below (429), and this reserved concurrency keeps it from taking
 // concurrency from another function (account limit 400, all unreserved before the account-integrity switches).
 export const APP_ATTEST_RESERVED_CONCURRENCY = 5;
 
@@ -167,6 +167,20 @@ export const USER_API_RATE_LIMIT_PER_5_MINUTES = 2000;
  * everyone. WAF allows no limit below 10. */
 export const COGNITO_SIGN_UP_RATE_LIMIT = 10;
 export const COGNITO_SIGN_UP_RATE_LIMIT_WINDOW_SECONDS = 600;
+
+/** The user API web ACL's rules 2 and 3 (SEC-19): POST /app-attest/challenge and /app-attest/attest calls per IP in
+ * APP_ATTEST_IP_LIMIT_WINDOW_SECONDS, so one caller cannot use up those routes' throttles, which all callers share
+ * (APP_ATTEST_CHALLENGE_THROTTLE, APP_ATTEST_ATTEST_THROTTLE). The app asks for one challenge a vote, sign-up or
+ * attestation, and attests about once an install, so both leave room for many people behind one address. */
+export const APP_ATTEST_CHALLENGE_IP_LIMIT = 300;
+export const APP_ATTEST_ATTEST_IP_LIMIT = 30;
+export const APP_ATTEST_IP_LIMIT_WINDOW_SECONDS = 300;
+
+/** What rules 2 and 3 do with an IP over its limit: 'block' refuses the call (403 from the web ACL), which the app
+ * takes like any other failure of these routes: it backs off and still sends its vote or sign-up with a marker.
+ * 'count' only counts. Ships blocking while votes and sign-ups are in watch, when a refused challenge refuses nobody.
+ * Rollback: 'count'. */
+export const APP_ATTEST_IP_LIMIT_ACTION: 'count' | 'block' = 'block';
 
 /** The share site's web ACL rate rule: requests per IP in WAF's default 5-minute window. */
 export const SHARE_SITE_RATE_LIMIT_PER_5_MINUTES = 2000;

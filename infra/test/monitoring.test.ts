@@ -2605,11 +2605,12 @@ describe("MonitoringStack", () => {
     // MonitoringStack 149, and its alias error alarm the service stacks 52: 201. UX-39d: FetchCongressMemberRecord's
     // Errors alarm here and its alias's error alarm in UserAPIServiceStack make it 150 and 203 (53 in the service stacks).
     // UX-35: FetchRecentActions' Errors alarm here and its alias's error alarm make it 151 and 205 (54 in the service
-    // stacks). UX-40 L7: Billboard-Accounts-VoteExportFailed makes it 152 and 206.
-    test("the app has 206 alarms: 152 in MonitoringStack and 54 in the service stacks", () => {
+    // stacks). UX-40 L7: Billboard-Accounts-VoteExportFailed makes it 152 and 206. SEC-19: Billboard-Waf-AppAttestIpLimited
+    // makes the service stacks 55: 207.
+    test("the app has 207 alarms: 152 in MonitoringStack and 55 in the service stacks", () => {
       const alarms = resources.filter((resource) =>
         resource.Type === "AWS::CloudWatch::Alarm" || resource.Type === "AWS::CloudWatch::CompositeAlarm");
-      expect(alarms).toHaveLength(206);
+      expect(alarms).toHaveLength(207);
       expect(Object.keys({ ...metricAlarms(), ...compositeAlarms() })).toHaveLength(152);
     });
 
