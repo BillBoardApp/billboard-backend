@@ -9,17 +9,22 @@ import * as logs from 'aws-cdk-lib/aws-logs';
 import * as wafv2 from 'aws-cdk-lib/aws-wafv2';
 import { Construct } from 'constructs';
 import {
+  APP_ATTEST_ATTEST_IP_LIMIT_RULE_NAME,
+  APP_ATTEST_CHALLENGE_IP_LIMIT_RULE_NAME,
   COGNITO_SIGN_UP_RATE_LIMIT_RULE_NAME,
   USER_API_NAME,
 } from '../config/user-api-service-constants';
 import {
+  APP_ATTEST_ATTEST_IP_LIMIT,
+  APP_ATTEST_CHALLENGE_IP_LIMIT,
+  APP_ATTEST_IP_LIMIT_WINDOW_SECONDS,
   COGNITO_SIGN_UP_RATE_LIMIT,
   COGNITO_SIGN_UP_RATE_LIMIT_WINDOW_SECONDS,
   SHARE_PUBLIC_USAGE_PLAN_THROTTLE,
   USER_API_STAGE_THROTTLE,
 } from '../config/abuse-limits';
 import { alarmTopicFromName } from '../stacks/helpers/alarm-topic';
-import { buildApiRateLimitRules, type SignUpRateLimitAction } from '../stacks/helpers/api-waf-rules';
+import { buildApiRateLimitRules, type RateLimitAction } from '../stacks/helpers/api-waf-rules';
 
 /** Responses of at least this many bytes are gzip-compressed for clients that send Accept-Encoding: gzip. */
 const API_MIN_COMPRESSION_BYTES = 1024;
@@ -28,11 +33,15 @@ export interface UserApiGatewayProps {
   /** Pool whose tokens the Cognito authorizer accepts. The web ACL is also associated with it (7B). */
   readonly userPool: cognito.IUserPool;
   /** The web ACL's CognitoSignUpRateLimit action (SIGNUP_RATE_LIMIT_ACTION). */
-  readonly signUpRateLimitAction: SignUpRateLimitAction;
+  readonly signUpRateLimitAction: RateLimitAction;
+  /** The action of the two App Attest per-IP rules (APP_ATTEST_IP_LIMIT_ACTION). */
+  readonly appAttestIpLimitAction: RateLimitAction;
 }
 
 /** Name of the alarm on the web ACL's sign-up rule (routine tier, the alarm topic). */
 export const COGNITO_SIGN_UP_RATE_LIMITED_ALARM_NAME = 'Billboard-Waf-CognitoSignUpRateLimited';
+/** Name of the alarm on the web ACL's two App Attest rules (routine tier, the alarm topic). */
+export const APP_ATTEST_IP_LIMITED_ALARM_NAME = 'Billboard-Waf-AppAttestIpLimited';
 
 /**
  * The user API's REST API and the wiring around it: `prod` stage with access logs and throttling
@@ -107,7 +116,7 @@ export class UserApiGateway extends Construct {
     // of the deployment's identity, so changing it creates one.
     this.api.latestDeployment?.addToLogicalId({ minCompressionSize: API_MIN_COMPRESSION_BYTES });
 
-    // 7B: the same resource, updated in place to the two rate rules of buildApiRateLimitRules (the managed
+    // 7B: the same resource, updated in place to the rate rules of buildApiRateLimitRules (the managed
     // rule groups are gone). The share site's ACL keeps its own rules.
     const userApiWebAcl = new wafv2.CfnWebACL(scope, 'UserApiWebAcl', {
       scope: 'REGIONAL',
@@ -122,7 +131,10 @@ export class UserApiGateway extends Construct {
         metricName: 'UserApiWebAcl',
         sampledRequestsEnabled: false,
       },
-      rules: buildApiRateLimitRules({ signUpRateLimitAction: props.signUpRateLimitAction }),
+      rules: buildApiRateLimitRules({
+        signUpRateLimitAction: props.signUpRateLimitAction,
+        appAttestIpLimitAction: props.appAttestIpLimitAction,
+      }),
     });
 
     const userApiStageArn = `arn:aws:apigateway:${stack.region}::/restapis/${this.api.restApiId}/stages/${this.api.deploymentStage.stageName}`;
@@ -142,11 +154,11 @@ export class UserApiGateway extends Construct {
     // BlockedRequests in block mode), summed over an hour. The ACL's name is generated, so the WebACL
     // dimension is taken from its Ref ("name|id|scope"). The alarm topic is MonitoringStack's routine tier.
     const webAclName = cdk.Fn.select(0, cdk.Fn.split('|', userApiWebAcl.ref));
-    const signUpRuleMetric = (metricName: 'CountedRequests' | 'BlockedRequests'): cloudwatch.Metric =>
+    const ruleMetric = (rule: string, metricName: 'CountedRequests' | 'BlockedRequests'): cloudwatch.Metric =>
       new cloudwatch.Metric({
         namespace: 'AWS/WAFV2',
         metricName,
-        dimensionsMap: { WebACL: webAclName, Rule: COGNITO_SIGN_UP_RATE_LIMIT_RULE_NAME, Region: stack.region },
+        dimensionsMap: { WebACL: webAclName, Rule: rule, Region: stack.region },
         statistic: 'Sum',
         period: cdk.Duration.hours(1),
       });
@@ -156,8 +168,8 @@ export class UserApiGateway extends Construct {
       metric: new cloudwatch.MathExpression({
         expression: 'SUM([counted, blocked])',
         usingMetrics: {
-          counted: signUpRuleMetric('CountedRequests'),
-          blocked: signUpRuleMetric('BlockedRequests'),
+          counted: ruleMetric(COGNITO_SIGN_UP_RATE_LIMIT_RULE_NAME, 'CountedRequests'),
+          blocked: ruleMetric(COGNITO_SIGN_UP_RATE_LIMIT_RULE_NAME, 'BlockedRequests'),
         },
         label: `${COGNITO_SIGN_UP_RATE_LIMIT_RULE_NAME} counted plus blocked requests per hour`,
         period: cdk.Duration.hours(1),
@@ -169,6 +181,29 @@ export class UserApiGateway extends Construct {
       treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
     });
     signUpRateLimitedAlarm.addAlarmAction(new cloudwatchActions.SnsAction(alarmTopicFromName(scope)));
+
+    // SEC-19: the same for the two App Attest rules together.
+    const appAttestIpLimitedAlarm = new cloudwatch.Alarm(scope, 'AppAttestIpLimitedAlarm', {
+      alarmName: APP_ATTEST_IP_LIMITED_ALARM_NAME,
+      alarmDescription: `One IP went over its limit on a public App Attest route in the last hour: more than ${APP_ATTEST_CHALLENGE_IP_LIMIT} POST /app-attest/challenge (${APP_ATTEST_CHALLENGE_IP_LIMIT_RULE_NAME}) or ${APP_ATTEST_ATTEST_IP_LIMIT} POST /app-attest/attest calls (${APP_ATTEST_ATTEST_IP_LIMIT_RULE_NAME}) in ${APP_ATTEST_IP_LIMIT_WINDOW_SECONDS / 60} minutes. With APP_ATTEST_IP_LIMIT_ACTION=block those calls got a 403 (BlockedRequests); with count nothing was refused (CountedRequests). A script is the likely cause. The app backs off and still sends its vote or sign-up with a marker, which only an App Attest mode of enforce refuses. The web ACL keeps no sampled requests (privacy, WEB-07): the rules' metrics show which route and how many. If real people share the address, raise the limit or set the action to count (infra/lib/config/abuse-limits.ts) and deploy.`,
+      metric: new cloudwatch.MathExpression({
+        expression: 'SUM([challengeCounted, challengeBlocked, attestCounted, attestBlocked])',
+        usingMetrics: {
+          challengeCounted: ruleMetric(APP_ATTEST_CHALLENGE_IP_LIMIT_RULE_NAME, 'CountedRequests'),
+          challengeBlocked: ruleMetric(APP_ATTEST_CHALLENGE_IP_LIMIT_RULE_NAME, 'BlockedRequests'),
+          attestCounted: ruleMetric(APP_ATTEST_ATTEST_IP_LIMIT_RULE_NAME, 'CountedRequests'),
+          attestBlocked: ruleMetric(APP_ATTEST_ATTEST_IP_LIMIT_RULE_NAME, 'BlockedRequests'),
+        },
+        label: 'App Attest calls over the per-IP limits per hour',
+        period: cdk.Duration.hours(1),
+      }),
+      threshold: 1,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+      evaluationPeriods: 1,
+      datapointsToAlarm: 1,
+      treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+    });
+    appAttestIpLimitedAlarm.addAlarmAction(new cloudwatchActions.SnsAction(alarmTopicFromName(scope)));
 
     const genericJsonBodyModel = this.api.addModel('GenericJsonBodyModel', {
       contentType: 'application/json',

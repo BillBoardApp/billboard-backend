@@ -114,9 +114,16 @@ export const RESTAMP_USER_VOTES_QUEUE_NAME = 'RestampUserVotesQueue';
 export const RESTAMP_USER_VOTES_DLQ_NAME = 'RestampUserVotesDLQ';
 
 // ── 7B: the user API web ACL (SEC-02, CAP-10) ───────────────────────────────────────────────────
-// The two rules' limits are in abuse-limits.ts (USER_API_RATE_LIMIT_PER_5_MINUTES, COGNITO_SIGN_UP_RATE_LIMIT).
+// The rules' limits are in abuse-limits.ts (USER_API_RATE_LIMIT_PER_5_MINUTES, COGNITO_SIGN_UP_RATE_LIMIT, and
+// APP_ATTEST_CHALLENGE_IP_LIMIT and APP_ATTEST_ATTEST_IP_LIMIT).
 export const COGNITO_SIGN_UP_RATE_LIMIT_RULE_NAME = 'CognitoSignUpRateLimit';
 export const COGNITO_SIGN_UP_RATE_LIMITED_OPERATIONS = ['SignUp', 'ResendConfirmationCode', 'ForgotPassword'] as const;
+
+/** SEC-19: the per-IP rules on the two public App Attest routes, and the path each one matches. */
+export const APP_ATTEST_CHALLENGE_IP_LIMIT_RULE_NAME = 'AppAttestChallengeIpLimit';
+export const APP_ATTEST_ATTEST_IP_LIMIT_RULE_NAME = 'AppAttestAttestIpLimit';
+export const APP_ATTEST_CHALLENGE_PATH = '/app-attest/challenge';
+export const APP_ATTEST_ATTEST_PATH = '/app-attest/attest';
 
 /** EMF namespace of the INT-03, INT-05 and INT-06 metrics (log-based; no IAM). */
 export const ACCOUNT_INTEGRITY_METRIC_NAMESPACE = 'BillBoard/AccountIntegrity';

@@ -2,8 +2,12 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { PENDING_NOTIFICATIONS_TABLE_NAME } from '../lib/config/notification-service-constants';
 import {
+  APP_ATTEST_ATTEST_IP_LIMIT,
   APP_ATTEST_ATTEST_THROTTLE,
+  APP_ATTEST_CHALLENGE_IP_LIMIT,
   APP_ATTEST_CHALLENGE_THROTTLE,
+  APP_ATTEST_IP_LIMIT_ACTION,
+  APP_ATTEST_IP_LIMIT_WINDOW_SECONDS,
   COGNITO_SIGN_UP_RATE_LIMIT,
   COGNITO_SIGN_UP_RATE_LIMIT_WINDOW_SECONDS,
   SIGNUP_RATE_LIMIT_ACTION,
@@ -332,10 +336,12 @@ describe('security invariants across every synthesized stack', () => {
       };
       const rules = (): Json[] => userApiAcl().resource.Properties?.Rules ?? [];
 
-      test('has exactly two rate-based rules and no managed rule group', () => {
+      test('has exactly four rate-based rules and no managed rule group', () => {
         expect(rules().map((rule) => [rule.Priority, rule.Name])).toEqual([
           [0, 'UserApiRateLimitRule'],
           [1, 'CognitoSignUpRateLimit'],
+          [2, 'AppAttestChallengeIpLimit'],
+          [3, 'AppAttestAttestIpLimit'],
         ]);
         expect(JSON.stringify(rules())).not.toContain('ManagedRuleGroupStatement');
         expect(userApiAcl().resource.Properties?.DefaultAction).toEqual({ Allow: {} });
@@ -351,7 +357,7 @@ describe('security invariants across every synthesized stack', () => {
           MetricName: 'UserApiWebAcl',
           SampledRequestsEnabled: false,
         });
-        expect(rules()).toHaveLength(2);
+        expect(rules()).toHaveLength(4);
         rules().forEach((rule) => expect(rule.VisibilityConfig).toEqual({
           CloudWatchMetricsEnabled: true,
           MetricName: rule.Name,
@@ -402,6 +408,49 @@ describe('security invariants across every synthesized stack', () => {
             },
           },
         }));
+      });
+
+      // SEC-19: these routes need no sign-in, and their throttles are shared by all callers.
+      test.each([
+        [2, '/app-attest/challenge', APP_ATTEST_CHALLENGE_IP_LIMIT],
+        [3, '/app-attest/attest', APP_ATTEST_ATTEST_IP_LIMIT],
+      ])('rule %i limits each IP on %s, however the path is spelled', (priority, path, limit) => {
+        expect(rules()[priority]).toEqual(expect.objectContaining({
+          Action: APP_ATTEST_IP_LIMIT_ACTION === 'block' ? { Block: {} } : { Count: {} },
+          Statement: {
+            RateBasedStatement: {
+              AggregateKeyType: 'IP',
+              Limit: limit,
+              EvaluationWindowSec: APP_ATTEST_IP_LIMIT_WINDOW_SECONDS,
+              ScopeDownStatement: {
+                ByteMatchStatement: {
+                  FieldToMatch: { UriPath: {} },
+                  PositionalConstraint: 'CONTAINS',
+                  SearchString: path,
+                  TextTransformations: [
+                    { Priority: 0, Type: 'URL_DECODE' },
+                    { Priority: 1, Type: 'NORMALIZE_PATH' },
+                    { Priority: 2, Type: 'LOWERCASE' },
+                  ],
+                },
+              },
+            },
+          },
+        }));
+      });
+
+      test('the App Attest rules name routes the API has, and one IP cannot use up a route on its own', () => {
+        const resources = resourcesOfType('AWS::ApiGateway::Resource').filter(({ stack }) => stack === 'UserAPIServiceStack');
+        const pathOf = (logicalId: string | undefined): string => {
+          const found = resources.find((entry) => entry.logicalId === logicalId);
+          return found ? `${pathOf(referencedId(found.resource.Properties?.ParentId))}/${found.resource.Properties?.PathPart}` : '';
+        };
+        const paths = resources.map(({ logicalId }) => pathOf(logicalId));
+        expect(paths).toEqual(expect.arrayContaining(['/app-attest/challenge', '/app-attest/attest']));
+
+        const perSecond = (limit: number) => limit / APP_ATTEST_IP_LIMIT_WINDOW_SECONDS;
+        expect(perSecond(APP_ATTEST_CHALLENGE_IP_LIMIT)).toBeLessThanOrEqual(APP_ATTEST_CHALLENGE_THROTTLE.rateLimit / 10);
+        expect(perSecond(APP_ATTEST_ATTEST_IP_LIMIT)).toBeLessThanOrEqual(APP_ATTEST_ATTEST_THROTTLE.rateLimit / 10);
       });
 
       test('the API stage and the user pool share that one ACL', () => {

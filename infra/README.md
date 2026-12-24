@@ -123,9 +123,9 @@ CloudWatch composite-alarm notifications ("Event received is not supported"): th
 that a composite's notification reached `BillboardPageTopic` but never the channel, while metric-alarm
 notifications post.
 
-The alarms: 149 metric alarms and 3 composites in `MonitoringStack`, and 206 in the app with the 54 of the service
+The alarms: 149 metric alarms and 3 composites in `MonitoringStack`, and 207 in the app with the 55 of the service
 stacks (each Lambda alias's error alarm, which its CodeDeploy deployment group watches, the API deployment groups' own
-5XX and canary alarms, and the WAF sign-up alarm). `test/monitoring.test.ts` pins these totals: a pull request that
+5XX and canary alarms, and the two WAF alarms: sign-up calls and App Attest calls). `test/monitoring.test.ts` pins these totals: a pull request that
 adds an alarm changes both places in this file.
 
 ## Deploying your own copy

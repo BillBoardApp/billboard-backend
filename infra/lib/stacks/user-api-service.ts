@@ -126,6 +126,7 @@ import {
   APP_ATTEST_CLIENT_MODE,
   APP_ATTEST_EXEMPT_GROUP,
   APP_ATTEST_FAIL_CLOSED,
+  APP_ATTEST_IP_LIMIT_ACTION,
   APP_ATTEST_MAX_ACCOUNTS_PER_KEY,
   APP_ATTEST_RESERVED_CONCURRENCY,
   APP_ATTEST_SIGN_UP_MODE,
@@ -1777,6 +1778,7 @@ export class UserAPIServiceStack extends cdk.Stack {
     const gateway = new UserApiGateway(this, 'UserApiGateway', {
       userPool,
       signUpRateLimitAction: SIGNUP_RATE_LIMIT_ACTION,
+      appAttestIpLimitAction: APP_ATTEST_IP_LIMIT_ACTION,
     });
     this.userApi = gateway.api;
     this.addRoutes(gateway);

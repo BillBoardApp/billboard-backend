@@ -2010,11 +2010,39 @@ describe("UserAPIServiceStack, account integrity", () => {
       ]);
     });
 
+    test("SEC-19: one alarm on the two App Attest rules, counted or blocked, to the routine topic", () => {
+      const alarms = Object.values(templates.userApiTemplate.findResources("AWS::CloudWatch::Alarm", {
+        Properties: { AlarmName: "Billboard-Waf-AppAttestIpLimited" },
+      }));
+      expect(alarms).toHaveLength(1);
+      const { Properties: properties } = alarms[0];
+      expect(properties).toEqual(expect.objectContaining({
+        ComparisonOperator: "GreaterThanOrEqualToThreshold",
+        Threshold: 1,
+        EvaluationPeriods: 1,
+        TreatMissingData: "notBreaching",
+      }));
+      expect(properties.AlarmDescription.length).toBeLessThanOrEqual(1024);
+      expect(JSON.stringify(properties.AlarmActions)).toMatch(/:sns:.*:BillboardAlarmTopic"/);
+      const [expression, ...metrics] = properties.Metrics as Array<Record<string, any>>;
+      expect(expression.Expression).toBe("SUM([challengeCounted, challengeBlocked, attestCounted, attestBlocked])");
+      expect(metrics.map(({ Id, MetricStat }) => [
+        Id,
+        MetricStat.Metric.Dimensions.find(({ Name }: { Name: string }) => Name === "Rule").Value,
+        MetricStat.Metric.MetricName,
+      ])).toEqual([
+        ["challengeCounted", "AppAttestChallengeIpLimit", "CountedRequests"],
+        ["challengeBlocked", "AppAttestChallengeIpLimit", "BlockedRequests"],
+        ["attestCounted", "AppAttestAttestIpLimit", "CountedRequests"],
+        ["attestBlocked", "AppAttestAttestIpLimit", "BlockedRequests"],
+      ]);
+    });
+
     test("the gateway construct follows the action it is given: count or block", () => {
-      const ruleAction = (signUpRateLimitAction: "count" | "block") => {
+      const ruleAction = (signUpRateLimitAction: "count" | "block", appAttestIpLimitAction: "count" | "block") => {
         const stack = new cdk.Stack(new cdk.App(), "GatewayOnly");
         const userPool = new cognito.UserPool(stack, "Pool");
-        const gateway = new UserApiGateway(stack, "Gateway", { userPool, signUpRateLimitAction });
+        const gateway = new UserApiGateway(stack, "Gateway", { userPool, signUpRateLimitAction, appAttestIpLimitAction });
         // An authorizer must be attached to a method before the stack synthesizes.
         gateway.addCognitoMethod(gateway.api.root, "GET", new lambda.Function(stack, "Handler", {
           runtime: lambda.Runtime.NODEJS_24_X,
@@ -2024,8 +2052,19 @@ describe("UserAPIServiceStack, account integrity", () => {
         const acl = Object.values(Template.fromStack(stack).findResources("AWS::WAFv2::WebACL"))[0];
         return Object.fromEntries((acl.Properties.Rules as Array<Record<string, any>>).map((rule) => [rule.Name, rule.Action]));
       };
-      expect(ruleAction("count")).toEqual({ UserApiRateLimitRule: { Block: {} }, CognitoSignUpRateLimit: { Count: {} } });
-      expect(ruleAction("block")).toEqual({ UserApiRateLimitRule: { Block: {} }, CognitoSignUpRateLimit: { Block: {} } });
+      const [count, block] = [{ Count: {} }, { Block: {} }];
+      expect(ruleAction("count", "block")).toEqual({
+        UserApiRateLimitRule: block,
+        CognitoSignUpRateLimit: count,
+        AppAttestChallengeIpLimit: block,
+        AppAttestAttestIpLimit: block,
+      });
+      expect(ruleAction("block", "count")).toEqual({
+        UserApiRateLimitRule: block,
+        CognitoSignUpRateLimit: block,
+        AppAttestChallengeIpLimit: count,
+        AppAttestAttestIpLimit: count,
+      });
     });
   });
 
@@ -2087,7 +2126,7 @@ describe("UserAPIServiceStack, account integrity", () => {
       });
       const rules = flipped.Resources.UserApiWebAcl.Properties.Rules as Array<Record<string, any>>;
       const shippedRules = template().Resources.UserApiWebAcl.Properties.Rules as Array<Record<string, any>>;
-      expect(rules).toEqual([shippedRules[0], { ...shippedRules[1], Action: { Count: {} } }]);
+      expect(rules).toEqual([shippedRules[0], { ...shippedRules[1], Action: { Count: {} } }, ...shippedRules.slice(2)]);
     });
   });
 

@@ -1,20 +1,29 @@
 import * as wafv2 from 'aws-cdk-lib/aws-wafv2';
 import {
+  APP_ATTEST_ATTEST_IP_LIMIT_RULE_NAME,
+  APP_ATTEST_ATTEST_PATH,
+  APP_ATTEST_CHALLENGE_IP_LIMIT_RULE_NAME,
+  APP_ATTEST_CHALLENGE_PATH,
   COGNITO_SIGN_UP_RATE_LIMIT_RULE_NAME,
   COGNITO_SIGN_UP_RATE_LIMITED_OPERATIONS,
 } from '../../config/user-api-service-constants';
 import {
+  APP_ATTEST_ATTEST_IP_LIMIT,
+  APP_ATTEST_CHALLENGE_IP_LIMIT,
+  APP_ATTEST_IP_LIMIT_WINDOW_SECONDS,
   COGNITO_SIGN_UP_RATE_LIMIT,
   COGNITO_SIGN_UP_RATE_LIMIT_WINDOW_SECONDS,
   USER_API_RATE_LIMIT_PER_5_MINUTES,
 } from '../../config/abuse-limits';
 
-/** What the sign-up rule does with an IP over its limit (SIGNUP_RATE_LIMIT_ACTION). */
-export type SignUpRateLimitAction = 'count' | 'block';
+/** What a rule with a switch does with an IP over its limit (SIGNUP_RATE_LIMIT_ACTION, APP_ATTEST_IP_LIMIT_ACTION). */
+export type RateLimitAction = 'count' | 'block';
 
 export interface ApiRateLimitRuleProps {
   /** SIGNUP_RATE_LIMIT_ACTION: 'count' or 'block' (C2 7 step 5). */
-  readonly signUpRateLimitAction: SignUpRateLimitAction;
+  readonly signUpRateLimitAction: RateLimitAction;
+  /** APP_ATTEST_IP_LIMIT_ACTION, for both App Attest rules. */
+  readonly appAttestIpLimitAction: RateLimitAction;
 }
 
 /** The API rule's name, which is also its metric name (and the `Rule` dimension of its WAF metrics). */
@@ -34,6 +43,45 @@ const headerEquals = (headerName: string, value: string): wafv2.CfnWebACL.Statem
   },
 });
 
+// The path as API Gateway will read it: percent-encoding undone, dot segments and doubled slashes resolved, lower case,
+// so no spelling of a route it accepts gets past the rule. The path WAF sees starts with the stage ("/prod/...").
+const pathContains = (path: string): wafv2.CfnWebACL.StatementProperty => ({
+  byteMatchStatement: {
+    fieldToMatch: { uriPath: {} },
+    positionalConstraint: 'CONTAINS',
+    searchString: path,
+    textTransformations: [
+      { priority: 0, type: 'URL_DECODE' },
+      { priority: 1, type: 'NORMALIZE_PATH' },
+      { priority: 2, type: 'LOWERCASE' },
+    ],
+  },
+});
+
+const ruleAction = (action: RateLimitAction): wafv2.CfnWebACL.RuleActionProperty =>
+  action === 'block' ? { block: {} } : { count: {} };
+
+const appAttestIpLimitRule = (
+  name: string,
+  priority: number,
+  path: string,
+  limit: number,
+  action: RateLimitAction,
+): wafv2.CfnWebACL.RuleProperty => ({
+  name,
+  priority,
+  statement: {
+    rateBasedStatement: {
+      aggregateKeyType: 'IP',
+      limit,
+      evaluationWindowSec: APP_ATTEST_IP_LIMIT_WINDOW_SECONDS,
+      scopeDownStatement: pathContains(path),
+    },
+  },
+  action: ruleAction(action),
+  visibilityConfig: visibility(name),
+});
+
 // No sampled requests (WEB-07 privacy draft, checklist item 7; project decision of 2026-11-12): a sample holds the
 // caller's IP address and every request header, which AWS keeps 3 hours, and the privacy policy says "We do not store
 // the IP address itself" apart from the audit log. The rules still act and still send their CloudWatch metrics under
@@ -46,11 +94,11 @@ const visibility = (metricName: string): wafv2.CfnWebACL.VisibilityConfigPropert
 });
 
 /**
- * 7B (SEC-02, CAP-10): the user API web ACL's two rate rules. The share site's ACL builds its own rules
+ * 7B (SEC-02, CAP-10): the user API web ACL's rate rules, with SEC-19's two for the App Attest routes. The share site's ACL builds its own rules
  * through buildManagedRateLimitedWebAclRules, which this file leaves untouched. The limits are in
  * abuse-limits.ts.
  *
- * The same ACL is associated with the API stage and the user pool, so both rules see API Gateway and
+ * The same ACL is associated with the API stage and the user pool, so every rule sees API Gateway and
  * Cognito user-pool calls alike:
  *
  * 0. UserApiRateLimitRule: every request per IP, blocked above USER_API_RATE_LIMIT_PER_5_MINUTES in WAF's
@@ -62,9 +110,13 @@ const visibility = (metricName: string): wafv2.CfnWebACL.VisibilityConfigPropert
  *    operation is recognised by the AWS JSON target header Cognito's SDK clients send, or by the
  *    operation-name header Cognito adds for requests it serves itself; both are compared exactly, lower-case
  *    header names as WAF requires.
+ * 2. AppAttestChallengeIpLimit and 3. AppAttestAttestIpLimit: calls per IP to the two App Attest routes, which need no
+ *    sign-in, above APP_ATTEST_CHALLENGE_IP_LIMIT and APP_ATTEST_ATTEST_IP_LIMIT in
+ *    APP_ATTEST_IP_LIMIT_WINDOW_SECONDS. The action follows `appAttestIpLimitAction`.
  */
 export const buildApiRateLimitRules = ({
   signUpRateLimitAction,
+  appAttestIpLimitAction,
 }: ApiRateLimitRuleProps): wafv2.CfnWebACL.RuleProperty[] => [
   {
     name: USER_API_RATE_LIMIT_RULE_NAME,
@@ -98,7 +150,21 @@ export const buildApiRateLimitRules = ({
         },
       },
     },
-    action: signUpRateLimitAction === 'block' ? { block: {} } : { count: {} },
+    action: ruleAction(signUpRateLimitAction),
     visibilityConfig: visibility(COGNITO_SIGN_UP_RATE_LIMIT_RULE_NAME),
   },
+  appAttestIpLimitRule(
+    APP_ATTEST_CHALLENGE_IP_LIMIT_RULE_NAME,
+    2,
+    APP_ATTEST_CHALLENGE_PATH,
+    APP_ATTEST_CHALLENGE_IP_LIMIT,
+    appAttestIpLimitAction,
+  ),
+  appAttestIpLimitRule(
+    APP_ATTEST_ATTEST_IP_LIMIT_RULE_NAME,
+    3,
+    APP_ATTEST_ATTEST_PATH,
+    APP_ATTEST_ATTEST_IP_LIMIT,
+    appAttestIpLimitAction,
+  ),
 ];
