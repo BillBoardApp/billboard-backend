@@ -16,6 +16,7 @@ type Row = Record<string, AttributeValue>;
 
 /** Every input field the fake DynamoDB reads, across the commands it answers. */
 interface FakeInput extends ConditionInput {
+  ConsistentRead?: boolean;
   Key?: Row;
   ExclusiveStartKey?: Row;
   UpdateExpression?: string;
@@ -39,6 +40,8 @@ const mockState = {
   updateDelayMs: 0,
   failUpdateFor: undefined as string | undefined,
   beforeUpdate: undefined as ((billId: string) => void) | undefined,
+  /** Runs once a page of votes has been read, before its rows are used: what another request does meanwhile. */
+  afterPage: undefined as ((billIds: string[]) => void) | undefined,
 };
 
 const mockApplyUpdate = (row: Row, input: FakeInput): Row => {
@@ -70,11 +73,13 @@ const mockSend = async (command: FakeCommand): Promise<Record<string, unknown>> 
         : 0;
       const page = rows.slice(start, start + mockState.pageSize);
       const last = page[page.length - 1];
-      return {
+      const answer = {
         Items: page.map((row) => ({ ...row })),
         LastEvaluatedKey:
           start + mockState.pageSize < rows.length && last ? { userId: last.userId, billId: last.billId } : undefined,
       };
+      mockState.afterPage?.(page.map((row) => row.billId.S!));
+      return answer;
     }
     case "UpdateItemCommand": {
       const billId = input.Key!.billId.S!;
@@ -189,6 +194,7 @@ beforeEach(() => {
     updateDelayMs: 0,
     failUpdateFor: undefined,
     beforeUpdate: undefined,
+    afterPage: undefined,
   });
   for (const method of ["log", "warn", "error", "info", "debug"] as const) {
     jest.spyOn(console, method).mockImplementation(() => undefined);
@@ -525,5 +531,229 @@ describe("failures", () => {
     delete process.env.FEEDBACK_TABLE_NAME;
     expect(await run(messageFor("u1"))).toEqual({ batchItemFailures: [{ itemIdentifier: "m-u1" }] });
     expect(mockCalls).toEqual([]);
+  });
+});
+
+describe("an under-18 account: none of its votes stays in a result (project decision, 2026-12-23)", () => {
+  const UNDER_18: Row = { adultStatus: { S: "self_reported_under18" } };
+  const AGES_13_TO_17: Row = { ...UNDER_18, ageGroup: { S: "13_17" } };
+  const ADULT: Row = { adultStatus: { S: "attested_adult" } };
+  const COUNTED: Row = { adultEligible: { BOOL: true } };
+  const NOT_COUNTED: Row = { adultEligible: { BOOL: false } };
+  const at = (votedAt: string): Row => ({ votedAt: { S: votedAt } });
+
+  /** The account's profile, with a verified district its stamped votes already match unless `profile` says otherwise. */
+  const account = (answer: Row, profile: Row = verifiedProfile("u1")) => mockPii.set("u1", { ...profile, ...answer });
+  const countedVote = (billId: string, overrides: Row = {}): Row =>
+    verifiedVote("u1", billId, { ...COUNTED, ...at("2026-12-01T10:00:00.000Z"), ...overrides });
+  const updatedBills = () => updates().map((call) => call.input.Key!.billId.S);
+
+  beforeEach(() => setMode("apply"));
+
+  it.each([
+    ["under 18", UNDER_18],
+    ["13 to 17", AGES_13_TO_17],
+  ])(
+    "%s: marks every vote, old ones without a mark, a time or a stamp too, and changes nothing else",
+    async (_, answer) => {
+      account(answer);
+      const { votedAt: _time, ...untimed } = countedVote("b2");
+      const { adultEligible: _mark, ...unmarked } = countedVote("b3");
+      // A vote from before votes had a stamp, a mark or a time: the district re-stamp leaves it alone, and it is counted.
+      const oldest: Row = { userId: { S: "u1" }, billId: { S: "b4" }, feedback: { S: "Nay" } };
+      const stored = [
+        countedVote("b1", { reasons: { SS: ["education"] }, firstVotedAt: { S: "2026-11-01T10:00:00.000Z" } }),
+        untimed,
+        unmarked,
+        oldest,
+        countedVote("b5", NOT_COUNTED),
+      ];
+      stored.forEach(putVote);
+      putVote({ ...countedVote("b1"), userId: { S: "u2" } });
+
+      expect(await run(messageFor("u1"))).toEqual({ batchItemFailures: [] });
+
+      for (const row of stored) expect(vote("u1", row.billId.S!)).toEqual({ ...row, ...NOT_COUNTED });
+      // The vote that was already out is not written again, and nobody else's is touched.
+      expect(updatedBills()).toEqual(["b1", "b2", "b3", "b4"]);
+      expect(vote("u2", "b1")).toEqual({ ...countedVote("b1"), userId: { S: "u2" } });
+    },
+  );
+
+  it.each([[undefined], ["plan"]])(
+    "marks them whatever VOTE_RESTAMP_MODE says (%j), which is about districts",
+    async (mode) => {
+      setMode(mode);
+      account(UNDER_18, cappedProfile("u1"));
+      putVote(countedVote("b1"));
+
+      await run(messageFor("u1"));
+
+      // The mark is set; the district the account no longer has is only planned.
+      expect(vote("u1", "b1")).toEqual(countedVote("b1", NOT_COUNTED));
+      expect(emfValues("VotesRestampPlanned")).toEqual([1]);
+    },
+  );
+
+  it("still re-stamps the district of an under-18 account's votes in apply mode", async () => {
+    account(UNDER_18, cappedProfile("u1"));
+    putVote(countedVote("b1"));
+
+    await run(messageFor("u1"));
+
+    expect(vote("u1", "b1")).toMatchObject({ ...NOT_COUNTED, constituentVerified: { BOOL: false } });
+    expect(vote("u1", "b1")).not.toHaveProperty("resolvedDistrict");
+  });
+
+  it.each([
+    ["18 or older", ADULT],
+    ["no answer", {} as Row],
+  ])("%s: changes no mark, in either direction", async (_, answer) => {
+    account(answer);
+    putVote(countedVote("b1"));
+    putVote(countedVote("b2", NOT_COUNTED));
+
+    await run(messageFor("u1"));
+
+    expect(updates()).toEqual([]);
+  });
+
+  it("does nothing the second time, for a message delivered twice or late", async () => {
+    account(UNDER_18);
+    putVote(countedVote("b1"));
+    putVote(countedVote("b2"));
+
+    await run(messageFor("u1"), messageFor("u1", "again"));
+    await run(messageFor("u1", "late"));
+
+    expect(updatedBills()).toEqual(["b1", "b2"]);
+  });
+
+  it("does nothing when a late message finds an adult account: the marks set before stay, the votes since count", async () => {
+    account(ADULT);
+    putVote(countedVote("b1", NOT_COUNTED));
+    putVote(countedVote("b2", at("2026-12-24T10:00:00.000Z")));
+
+    await run(messageFor("u1", "late"));
+
+    expect(updates()).toEqual([]);
+  });
+
+  describe("a vote saved while the correction runs keeps its own mark", () => {
+    const newVote = (billId: string) =>
+      countedVote(billId, { ...at("2026-12-24T10:00:00.000Z"), feedback: { S: "Nay" } });
+
+    it("when it replaces a vote that was read", async () => {
+      account(UNDER_18);
+      putVote(countedVote("b1"));
+      putVote(countedVote("b2"));
+      mockState.beforeUpdate = (billId) => {
+        if (billId === "b1") putVote(newVote("b1"));
+      };
+
+      expect(await run(messageFor("u1"))).toEqual({ batchItemFailures: [] });
+
+      expect(vote("u1", "b1")).toEqual(newVote("b1"));
+      expect(vote("u1", "b2")).toMatchObject(NOT_COUNTED);
+    });
+
+    it("when it replaces a vote that had no time", async () => {
+      account(UNDER_18);
+      const { votedAt: _time, ...untimed } = countedVote("b1");
+      putVote(untimed);
+      mockState.beforeUpdate = () => putVote(newVote("b1"));
+
+      await run(messageFor("u1"));
+
+      expect(vote("u1", "b1")).toEqual(newVote("b1"));
+    });
+
+    // The person changed the answer to 18 or older after the job read it, and voted before the job read that page.
+    it("when it was cast as an adult before its page was read", async () => {
+      mockState.pageSize = 2;
+      account(UNDER_18);
+      ["b1", "b2", "b3"].forEach((billId) => putVote(countedVote(billId)));
+      mockState.afterPage = (billIds) => {
+        if (!billIds.includes("b3")) return;
+        account(ADULT);
+      };
+      mockState.beforeUpdate = (billId) => {
+        // While the first page is being marked: too early for the job to see the change of answer on that page.
+        if (billId === "b2") putVote(newVote("b3"));
+      };
+
+      await run(messageFor("u1"));
+
+      expect(vote("u1", "b1")).toMatchObject(NOT_COUNTED);
+      expect(vote("u1", "b3")).toEqual(newVote("b3"));
+    });
+
+    it("and one deleted meanwhile is not recreated", async () => {
+      account(UNDER_18);
+      putVote(countedVote("b1"));
+      mockState.beforeUpdate = () => mockVotes.delete("u1|b1");
+
+      expect(await run(messageFor("u1"))).toEqual({ batchItemFailures: [] });
+      expect(vote("u1", "b1")).toBeUndefined();
+    });
+  });
+
+  it("marks every page, 8 votes at a time, and reads the account and the votes strongly consistent", async () => {
+    mockState.pageSize = 20;
+    mockState.updateDelayMs = 1;
+    account(UNDER_18);
+    for (let index = 0; index < 50; index += 1) putVote(countedVote(`b${String(index).padStart(2, "0")}`));
+
+    await run(messageFor("u1"));
+
+    expect(updates()).toHaveLength(50);
+    expect([...mockVotes.values()].every((row) => row.adultEligible.BOOL === false)).toBe(true);
+    expect(mockState.maxInFlight).toBe(8);
+    const reads = mockCalls.filter((call) => call.name !== "UpdateItemCommand");
+    expect(reads.every((call) => call.input.ConsistentRead === true)).toBe(true);
+  });
+
+  it("fails the message when a vote cannot be marked, and the retry marks what is left, once", async () => {
+    account(UNDER_18);
+    const billIds = Array.from({ length: 20 }, (_, index) => `b${String(index).padStart(2, "0")}`);
+    billIds.forEach((billId) => putVote(countedVote(billId)));
+    mockState.failUpdateFor = "b10";
+
+    expect(await run(messageFor("u1"))).toEqual({ batchItemFailures: [{ itemIdentifier: "m-u1" }] });
+    const markedFirst = billIds.filter((billId) => vote("u1", billId)!.adultEligible.BOOL === false);
+    expect(markedFirst).toContain("b00");
+    expect(markedFirst).not.toContain("b10");
+
+    mockState.failUpdateFor = undefined;
+    mockCalls.length = 0;
+    expect(await run(messageFor("u1"))).toEqual({ batchItemFailures: [] });
+    expect(updatedBills()).toEqual(billIds.filter((billId) => !markedFirst.includes(billId)));
+    expect(billIds.every((billId) => vote("u1", billId)!.adultEligible.BOOL === false)).toBe(true);
+  });
+
+  // A deletion that fails leaves the account and the votes it had not reached, with no other message to come.
+  it.each(["in_progress", "failed"])("marks them while the account's deletion is %s", async (status) => {
+    account({ ...UNDER_18, deletionStatus: { S: status } });
+    putVote(countedVote("b1"));
+
+    await run(messageFor("u1"));
+
+    expect(vote("u1", "b1")).toEqual(countedVote("b1", NOT_COUNTED));
+  });
+
+  // The log line names the account, so the age answer, or how many of its votes it took out, must not be on it.
+  it("logs the same lines as for any other account", async () => {
+    putVote(countedVote("b1"));
+    const lines = async (answer: Row) => {
+      (console.log as jest.Mock).mockClear();
+      account(answer);
+      await run(messageFor("u1"));
+      return logLines(console.log).map(({ timestamp: _at, _aws, ...line }) => line);
+    };
+
+    const adult = await lines(ADULT);
+    expect(updates()).toEqual([]);
+    expect(await lines(AGES_13_TO_17)).toEqual(adult);
+    expect(updates()).toHaveLength(1);
   });
 });

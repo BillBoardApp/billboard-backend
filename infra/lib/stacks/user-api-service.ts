@@ -891,7 +891,8 @@ export class UserAPIServiceStack extends cdk.Stack {
         FEEDBACK_TABLE_NAME: USER_FEEDBACK_TABLE_NAME,
         FEEDBACK_PARTITION_KEY: USER_PARTITION_KEY,
         FEEDBACK_SORT_KEY: USER_FEEDBACK_SORT_KEY,
-        // X8: plan reads and logs the rows it would change and writes nothing; apply rewrites them.
+        // X8: plan reads and logs the rows whose district stamp it would change and leaves them; apply rewrites them.
+        // The ages are corrected in both.
         VOTE_RESTAMP_MODE,
       },
       timeout: cdk.Duration.seconds(RESTAMP_USER_VOTES_TIMEOUT_SECONDS),
@@ -906,7 +907,8 @@ export class UserAPIServiceStack extends cdk.Stack {
     );
     this.restampUserVotes = restampUserVotes.alias;
     // Exactly what the worker does: GetItem the account's UserPII row; Query its UserFeedback partition and
-    // UpdateItem each vote row whose stamp differs (apply mode only, conditional on the row still existing).
+    // UpdateItem each vote row whose stamp differs (apply mode only, conditional on the row still existing), and in
+    // either mode each vote of an under-18 account that is not marked not counted yet (project decision, 2026-12-23).
     iam.Grant.addToPrincipal({
       grantee: this.restampUserVotes,
       actions: ['dynamodb:GetItem'],

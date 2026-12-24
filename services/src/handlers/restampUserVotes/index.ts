@@ -13,17 +13,27 @@ import {
   verificationStampFromPii,
   type VerificationStamp,
 } from "../../shared/addressClaims";
-import { normalizeDeletionStatus } from "../../shared/adultEligibility";
+import { isMarkedNotCounted } from "../../models/feedback";
+import { normalizeAdultStatus, normalizeDeletionStatus } from "../../shared/adultEligibility";
 import { mapWithConcurrency } from "../../shared/concurrency";
 import { logger, type LambdaContextLike } from "../../shared/logger";
 import { emitEmbeddedMetric } from "../../shared/metrics";
 import { processSqsRecords } from "../../shared/sqsBatch";
 
 /**
- * RestampUserVotes (INT-03, C2 3.3.4 with X8). For each `{"userId": "<sub>"}` message from
- * RestampUserVotesQueue (sent by DistrictVerification when an account's verification changes, or
- * by hand with `aws sqs send-message`), rewrites the verification stamp of the account's stored
- * votes so it matches the account's UserPII row now: `constituentVerified`, `verificationStatus`,
+ * RestampUserVotes corrects an account's stored votes after the account changed. Each
+ * `{"userId": "<sub>"}` message from RestampUserVotesQueue names one account (DistrictVerification
+ * sends it when an account's verification changes; it can also be sent by hand with
+ * `aws sqs send-message`). It makes two corrections, each from the account's UserPII row as it is now.
+ *
+ * 1. Ages (project decision, 2026-12-23). While the account is under 18 (ages 13 to 17 included), every
+ * vote it holds is marked not counted (`adultEligible` false), so none stays in a result other people
+ * see: takeVotesOutOfResults. For any other account this does nothing, and it never marks a vote as
+ * counted. It runs whatever VOTE_RESTAMP_MODE says, which is a switch for districts, and also while a
+ * deletion is in progress: one that fails leaves votes behind, and no other message would come.
+ *
+ * 2. Districts (INT-03, C2 3.3.4 with X8). Rewrites the verification stamp of the stored votes so it
+ * matches the UserPII row: `constituentVerified`, `verificationStatus`,
  * and `resolvedState`/`resolvedDistrict` when verified (removed when not), with
  * `effectiveWeight = 1`. The feedback stream then recomputes the touched bills' stats through
  * BillStatsAggregator.
@@ -38,7 +48,7 @@ import { processSqsRecords } from "../../shared/sqsBatch";
  * stamping them would change published numbers outside any verification change (project decision).
  *
  * Idempotent: a rerun or a redrive converges on the current UserPII row. An account with no
- * UserPII row, or whose deletion is in progress or completed, is skipped (deletion removes the
+ * UserPII row, or whose deletion is in progress or completed, is skipped here (deletion removes the
  * votes). A vote deleted meanwhile is not recreated (`attribute_exists` condition). A record fails
  * (and is retried, then lands in RestampUserVotesDLQ) only on an unreadable message, missing
  * configuration or a DynamoDB error.
@@ -54,7 +64,7 @@ export type VoteRestampMode = "plan" | "apply";
 export const voteRestampMode = (value: string | undefined = process.env.VOTE_RESTAMP_MODE): VoteRestampMode =>
   value === "apply" ? "apply" : "plan";
 
-/** Conditional vote updates in flight at once. */
+/** Conditional vote updates in flight at once, for either correction. */
 export const RESTAMP_UPDATE_CONCURRENCY = 8;
 /** Planned rows per log line in plan mode. */
 const PLANNED_ROWS_PER_LOG_LINE = 100;
@@ -180,10 +190,100 @@ async function updateVoteRow(
   }
 }
 
+/** The account's UserPII row now (strongly consistent), with what both corrections read of it. */
+async function readAccount(db: Db, config: RestampConfig, userId: string): Promise<Item | undefined> {
+  const profile = await db.send(
+    new GetItemCommand({
+      TableName: config.pii.tableName,
+      Key: { [config.pii.partitionKey]: { S: userId } },
+      ConsistentRead: true,
+      ProjectionExpression:
+        "constituentVerified, verificationStatus, resolvedState, resolvedDistrict, deletionStatus, adultStatus",
+    }),
+  );
+  return profile.Item;
+}
+
+/** Whether the account's age answer is under 18. The status is the same for ages 13 to 17. */
+const isUnder18 = (account: Item | undefined): boolean =>
+  normalizeAdultStatus(account?.adultStatus?.S) === "self_reported_under18";
+
 /**
- * Re-stamps one account's votes from its UserPII row (see the module comment). Reads the votes a
- * Query page at a time and, in apply mode, updates the differing rows of each page with at most
- * RESTAMP_UPDATE_CONCURRENCY in flight.
+ * The account's votes, a Query page at a time, with only `projection`. Strongly consistent, so a vote saved
+ * before the message was delivered is always among them.
+ */
+async function* votePages(db: Db, config: RestampConfig, userId: string, projection: string): AsyncGenerator<Item[]> {
+  const { tableName, partitionKey, sortKey } = config.feedback;
+  let startKey: Item | undefined;
+  do {
+    const page = await db.send(
+      new QueryCommand({
+        TableName: tableName,
+        KeyConditionExpression: "#pk = :pk",
+        ExpressionAttributeNames: { "#pk": partitionKey, "#sk": sortKey },
+        ExpressionAttributeValues: { ":pk": { S: userId } },
+        ProjectionExpression: `#pk, #sk, ${projection}`,
+        ConsistentRead: true,
+        ExclusiveStartKey: startKey,
+      }),
+    );
+    yield page.Items ?? [];
+    startKey = page.LastEvaluatedKey;
+  } while (startKey);
+}
+
+/**
+ * Marks one vote not counted, if it is still the vote that was read: same time, or still without one (a vote
+ * from before votes were timed). A vote cast since has a new time and keeps the mark SetFeedback gave it, and a
+ * vote deleted since is not recreated.
+ */
+async function markVoteNotCounted(db: Db, config: RestampConfig, row: Item): Promise<void> {
+  const { tableName, partitionKey, sortKey } = config.feedback;
+  try {
+    await db.send(
+      new UpdateItemCommand({
+        TableName: tableName,
+        Key: { [partitionKey]: row[partitionKey], [sortKey]: row[sortKey] },
+        UpdateExpression: "SET adultEligible = :notCounted",
+        ConditionExpression: `attribute_exists(#pk) AND ${row.votedAt ? "votedAt = :votedAt" : "attribute_not_exists(votedAt)"}`,
+        ExpressionAttributeNames: { "#pk": partitionKey },
+        ExpressionAttributeValues: {
+          ":notCounted": { BOOL: false },
+          ...(row.votedAt ? { ":votedAt": row.votedAt } : {}),
+        },
+      }),
+    );
+  } catch (error) {
+    if ((error as { name?: string })?.name !== "ConditionalCheckFailedException") throw error;
+  }
+}
+
+/**
+ * Marks every vote of an under-18 account not counted, old ones without a mark, a stamp or a time included; the
+ * feedback stream then recomputes their bills.
+ *
+ * The account is read again after each page, before any vote on it is marked. While it is still under 18, no vote
+ * that was on the page may be counted, whenever it was cast. Once it is not, the job stops: the person has said they
+ * are 18 or older since, and a vote on the page can be one they cast after that. A vote cast later still has another
+ * time, which markVoteNotCounted leaves alone. So no order of answers and votes needs a clock here. The one thing a
+ * read cannot see is a vote decided before the answer and still being saved: whoever sends the message after an age
+ * answer delays it past SetFeedback's 10 s timeout.
+ *
+ * Safe to repeat: a vote already marked is not written again, so a retry after a failure goes on with what is left.
+ * It logs nothing. The log names the account, and neither its age answer nor what follows from it belongs there.
+ */
+async function takeVotesOutOfResults(db: Db, config: RestampConfig, userId: string): Promise<void> {
+  for await (const page of votePages(db, config, userId, "votedAt, adultEligible")) {
+    if (!isUnder18(await readAccount(db, config, userId))) return;
+    const counted = page.filter((row) => !isMarkedNotCounted(row));
+    await mapWithConcurrency(counted, RESTAMP_UPDATE_CONCURRENCY, (row) => markVoteNotCounted(db, config, row));
+  }
+}
+
+/**
+ * Corrects one account's votes from its UserPII row (see the module comment): first the ages, then the
+ * verification stamp. Reads the votes a Query page at a time and, in apply mode, updates the rows of each page
+ * whose stamp differs with at most RESTAMP_UPDATE_CONCURRENCY in flight. The result is about the stamp only.
  */
 export async function restampUserVotes(db: Db, config: RestampConfig, userId: string): Promise<RestampResult> {
   const result: RestampResult = {
@@ -195,40 +295,20 @@ export async function restampUserVotes(db: Db, config: RestampConfig, userId: st
     legacyUnstamped: 0,
   };
 
-  const profile = await db.send(
-    new GetItemCommand({
-      TableName: config.pii.tableName,
-      Key: { [config.pii.partitionKey]: { S: userId } },
-      ConsistentRead: true,
-      ProjectionExpression: "constituentVerified, verificationStatus, resolvedState, resolvedDistrict, deletionStatus",
-    }),
-  );
-  const item = profile.Item;
+  const item = await readAccount(db, config, userId);
   if (!item) return { ...result, outcome: "skipped_no_profile" };
+  if (isUnder18(item)) await takeVotesOutOfResults(db, config, userId);
   const deletion = normalizeDeletionStatus(item.deletionStatus?.S);
   if (deletion === "in_progress" || deletion === "completed") return { ...result, outcome: "skipped_deletion" };
 
   const target = verificationStampFromPii(item);
   result.outcome = config.mode === "apply" ? "applied" : "planned";
   result.targetVerified = target.constituentVerified;
-  const { tableName, partitionKey, sortKey } = config.feedback;
 
-  let startKey: Item | undefined;
-  do {
-    const page = await db.send(
-      new QueryCommand({
-        TableName: tableName,
-        KeyConditionExpression: "#pk = :pk",
-        ExpressionAttributeNames: { "#pk": partitionKey, "#sk": sortKey },
-        ExpressionAttributeValues: { ":pk": { S: userId } },
-        ProjectionExpression: "#pk, #sk, constituentVerified, verificationStatus, resolvedState, resolvedDistrict",
-        ExclusiveStartKey: startKey,
-      }),
-    );
-
+  for await (const page of votePages(db, config, userId, STAMP_FIELDS.join(", "))) {
     const differing: Array<{ billId: string; changes: string[] }> = [];
-    for (const row of page.Items ?? []) {
-      const billId = row[sortKey]?.S;
+    for (const row of page) {
+      const billId = row[config.feedback.sortKey]?.S;
       if (!billId) continue;
       result.votes += 1;
       if (isLegacyUnstampedRow(row)) {
@@ -256,9 +336,7 @@ export async function restampUserVotes(db: Db, config: RestampConfig, userId: st
         });
       }
     }
-
-    startKey = page.LastEvaluatedKey;
-  } while (startKey);
+  }
 
   return result;
 }
