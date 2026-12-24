@@ -70,7 +70,9 @@ describe("fetchFeedback handler", () => {
       votedAt: "2026-09-20T12:00:00.000Z",
       reasons: ["education", "public_safety"],
     });
-    expect(mockSend.mock.calls[0][0].input.ProjectionExpression).toBe("feedback, votedAt, reasons, legacyDismiss");
+    expect(mockSend.mock.calls[0][0].input.ProjectionExpression).toBe(
+      "feedback, votedAt, reasons, legacyDismiss, adultEligible",
+    );
   });
 
   it("returns reasons for each vote in batch mode", async () => {
@@ -96,8 +98,46 @@ describe("fetchFeedback handler", () => {
       ],
     });
     expect(mockSend.mock.calls[0][0].input.RequestItems["test-table"].ProjectionExpression).toBe(
-      "bill_id, feedback, votedAt, reasons, legacyDismiss",
+      "bill_id, feedback, votedAt, reasons, legacyDismiss, adultEligible",
     );
+  });
+
+  // Project decision, 2026-12-23: the caller sees which of their own votes are in no result other people see.
+  describe("counted", () => {
+    const YEA = { feedback: { S: "Yea" }, votedAt: { S: "t1" } };
+    const answer = { feedback: "Yea", votedAt: "t1", reasons: [] };
+    const NOT_COUNTED = { adultEligible: { BOOL: false } };
+    const claims = { requestContext: { authorizer: { jwt: { claims: { sub: "user-1" } } } } };
+
+    it.each<[string, Record<string, unknown>, Record<string, unknown>]>([
+      ["a vote that is not counted", NOT_COUNTED, { counted: false }],
+      ["a counted vote", { adultEligible: { BOOL: true } }, {}],
+      ["a vote stored before votes had the mark, which counts", {}, {}],
+    ])("for one bill: %s", async (_label, mark, expected) => {
+      mockSend.mockResolvedValueOnce({ Item: { ...YEA, ...mark } });
+      const res = await handler({ ...claims, queryStringParameters: { billId: "BILLS-119hr9" } });
+      expect(JSON.parse(res.body)).toEqual({ ...answer, ...expected });
+    });
+
+    it("for many bills: only on the votes that are not counted", async () => {
+      mockSend.mockResolvedValueOnce({
+        Responses: {
+          "test-table": [
+            { bill_id: { S: "bill-1" }, ...YEA, ...NOT_COUNTED },
+            { bill_id: { S: "bill-2" }, ...YEA, adultEligible: { BOOL: true } },
+            { bill_id: { S: "bill-3" }, ...YEA },
+          ],
+        },
+      });
+      const res = await handler({ ...claims, body: JSON.stringify({ billIds: ["bill-1", "bill-2", "bill-3"] }) });
+      expect(JSON.parse(res.body)).toEqual({
+        votes: [
+          { billId: "bill-1", ...answer, counted: false },
+          { billId: "bill-2", ...answer },
+          { billId: "bill-3", ...answer },
+        ],
+      });
+    });
   });
 
   // Votes are kept under the plain guid; a legacy id (BILLS-119hr1181rh) names the same bill.

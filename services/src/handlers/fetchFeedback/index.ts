@@ -1,6 +1,6 @@
 import { type AttributeValue, DynamoDBClient, GetItemCommand, BatchGetItemCommand } from "@aws-sdk/client-dynamodb";
 import type { APIGatewayProxyEvent, APIGatewayProxyResult } from "aws-lambda";
-import { isLegacyDismissRow, LEGACY_DISMISS_ATTRIBUTE } from "../../models/feedback";
+import { isLegacyDismissRow, isMarkedNotCounted, LEGACY_DISMISS_ATTRIBUTE } from "../../models/feedback";
 import { sendsAppVersion } from "../../shared/appAttest/wire";
 import { plainBillGuid } from "../../shared/billCompanions";
 import { exportVotes, VOTE_EXPORT_RESOURCE, type VoteExportConfig } from "./exportVotes";
@@ -34,6 +34,13 @@ function toReasonList(attribute: AttributeValue | undefined): string[] {
   const values = Array.isArray(attribute?.SS) ? attribute.SS : [];
   return values.filter((value: unknown): value is string => typeof value === "string").sort();
 }
+
+/**
+ * `counted: false` on the caller's own vote that is in no result other people see, and nothing on any other, so apps
+ * before 1.4 get the answer they always got.
+ */
+const countedMark = (item: Record<string, AttributeValue>): { counted?: false } =>
+  isMarkedNotCounted(item) ? { counted: false } : {};
 
 function parseJsonBody(event: APIGatewayProxyEvent): Record<string, unknown> | null {
   try {
@@ -103,7 +110,7 @@ async function handleSingle(userId: string, billId: string, hideLegacyDismissals
           [PARTITION_KEY]: { S: userId },
           [SORT_KEY]: { S: billId },
         },
-        ProjectionExpression: `feedback, votedAt, reasons, ${LEGACY_DISMISS_ATTRIBUTE}`,
+        ProjectionExpression: `feedback, votedAt, reasons, ${LEGACY_DISMISS_ATTRIBUTE}, adultEligible`,
       }),
     );
 
@@ -123,6 +130,7 @@ async function handleSingle(userId: string, billId: string, hideLegacyDismissals
         feedback: resp.Item.feedback.S,
         votedAt: resp.Item.votedAt?.S ?? null,
         reasons: toReasonList(resp.Item.reasons),
+        ...countedMark(resp.Item),
       }),
     };
   } catch (e) {
@@ -163,7 +171,13 @@ async function handleBatch(userId: string, rawBillIds: unknown[], hideLegacyDism
   const voteKeys = [...requestedIdsByKey.keys()];
 
   try {
-    const votes: { billId: string; feedback: string; votedAt: string | null; reasons: string[] }[] = [];
+    const votes: {
+      billId: string;
+      feedback: string;
+      votedAt: string | null;
+      reasons: string[];
+      counted?: false;
+    }[] = [];
 
     for (let i = 0; i < voteKeys.length; i += BATCH_GET_CHUNK_SIZE) {
       const chunk = voteKeys.slice(i, i + BATCH_GET_CHUNK_SIZE);
@@ -180,7 +194,7 @@ async function handleBatch(userId: string, rawBillIds: unknown[], hideLegacyDism
             RequestItems: {
               [TABLE_NAME]: {
                 Keys: keys,
-                ProjectionExpression: `${SORT_KEY}, feedback, votedAt, reasons, ${LEGACY_DISMISS_ATTRIBUTE}`,
+                ProjectionExpression: `${SORT_KEY}, feedback, votedAt, reasons, ${LEGACY_DISMISS_ATTRIBUTE}, adultEligible`,
               },
             },
           }),
@@ -196,6 +210,7 @@ async function handleBatch(userId: string, rawBillIds: unknown[], hideLegacyDism
                 feedback,
                 votedAt: item.votedAt?.S ?? null,
                 reasons: toReasonList(item.reasons),
+                ...countedMark(item),
               });
             }
           }

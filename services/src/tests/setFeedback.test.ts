@@ -455,6 +455,86 @@ describe("provideFeedback handler", () => {
   });
 });
 
+describe("a vote that is not counted (project decision, 2026-12-23)", () => {
+  const UNDER_18: Item = { adultStatus: { S: "self_reported_under18" } };
+  const { isCountedVote } = jest.requireActual("../shared/billStats");
+
+  it.each<[string, Item]>([
+    ["18 or older", ADULT],
+    ["no answer yet", {}],
+  ])("stores counted: false as a vote no result holds, for an account with %s", async (_label, answer) => {
+    seedPii("user-1", answer);
+
+    const result = await vote({ billId: "bill-123", feedback: "Yea", reasons: ["education"], counted: false });
+
+    expect(result.statusCode).toBe(200);
+    expect(JSON.parse(result.body)).toEqual({ message: "Feedback submitted" });
+    const row = voteRow("user-1", "bill-123")!;
+    // The whole vote is kept for its person: only the mark differs from a counted one.
+    expect(row).toMatchObject({
+      feedback: { S: "Yea" },
+      reasons: { SS: ["education"] },
+      votedAt: { S: NOW.toISOString() },
+      adultEligible: { BOOL: false },
+    });
+    expect(isCountedVote(row)).toBe(false);
+  });
+
+  it("counts a vote without the field from an account with no answer, as every app before 1.4 sends it", async () => {
+    await vote({ billId: "bill-123", feedback: "Yea" });
+    expect(isCountedVote(voteRow("user-1", "bill-123"))).toBe(true);
+  });
+
+  it("counts an adult's next vote on the bill again, and only that one", async () => {
+    seedPii("user-1", ADULT);
+    await vote({ billId: "bill-1", feedback: "Yea", counted: false });
+    await vote({ billId: "bill-2", feedback: "Nay", counted: false });
+
+    jest.setSystemTime(new Date("2026-10-09T09:00:00.000Z"));
+    await vote({ billId: "bill-1", feedback: "Yea" });
+
+    expect(isCountedVote(voteRow("user-1", "bill-1"))).toBe(true);
+    expect(isCountedVote(voteRow("user-1", "bill-2"))).toBe(false);
+    // The bill's first-vote time is the vote that was not counted: it is on the person's record either way.
+    expect(voteRow("user-1", "bill-1")!.firstVotedAt).toEqual({ S: NOW.toISOString() });
+  });
+
+  it.each([[true], ["false"], [0], [null]])(
+    "refuses counted %j: the field only ever takes a vote out",
+    async (counted) => {
+      seedPii("user-1", ADULT);
+
+      const result = await vote({ billId: "bill-123", feedback: "Yea", counted });
+
+      expect(result.statusCode).toBe(400);
+      expect(JSON.parse(result.body)).toEqual({ error: "Invalid counted value" });
+      expect(send).not.toHaveBeenCalled();
+    },
+  );
+
+  it("changes nothing for an under-18 account: the vote is still refused", async () => {
+    seedPii("user-1", UNDER_18);
+
+    for (const body of [{}, { counted: false }]) {
+      const result = await vote({ billId: "bill-123", feedback: "Yea", ...body });
+      expect(result.statusCode).toBe(403);
+    }
+    expect(voteRow("user-1", "bill-123")).toBeUndefined();
+  });
+
+  it("reads the account strongly consistent, so an answer saved just before the vote decides it", async () => {
+    seedPii("user-1", ADULT);
+
+    await vote({ billId: "bill-123", feedback: "Yea" });
+
+    const [accountRead] = send.mock.calls
+      .map(([command]) => command)
+      .filter(({ input }) => input.TableName === PII_TABLE);
+    expect(accountRead.constructor.name).toBe("GetItemCommand");
+    expect(accountRead.input.ConsistentRead).toBe(true);
+  });
+});
+
 describe("2C: every new vote row stores weight 1", () => {
   it("for verified and self-attested callers alike, whatever the old weight variables say", async () => {
     load({ VERIFIED_VOTE_WEIGHT: "1.25", SELF_ATTESTED_VOTE_WEIGHT: "0.5" });

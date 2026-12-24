@@ -48,7 +48,7 @@ interface Table {
 }
 
 /** The input of a command the fake answers, in DynamoDB's own field names (the batch commands are read as their own types). */
-type DynamoInput = Partial<
+export type DynamoInput = Partial<
   GetItemCommandInput &
     QueryCommandInput &
     ScanCommandInput &
@@ -66,7 +66,8 @@ type UpdateInput = Pick<UpdateItemCommandInput, "ExpressionAttributeNames" | "Ex
   UpdateExpression?: string;
 };
 
-type Command = { constructor: { name: string }; input?: DynamoInput };
+/** A command as InMemoryDynamo reads it. */
+export type Command = { constructor: { name: string }; input?: DynamoInput };
 
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
@@ -196,7 +197,11 @@ export class InMemoryDynamo {
   }
 
   private checkCondition(tableName: string, keyOrItem: Item, input: ConditionInput): void {
-    if (!this.conditionHolds(tableName, keyOrItem, input)) throw conditionalCheckFailed();
+    if (this.conditionHolds(tableName, keyOrItem, input)) return;
+    const { ReturnValuesOnConditionCheckFailure } = input as DynamoInput;
+    throw conditionalCheckFailed(
+      ReturnValuesOnConditionCheckFailure === "ALL_OLD" ? this.get(tableName, keyOrItem) : undefined,
+    );
   }
 
   // All conditions first; one that fails cancels the whole transaction, as DynamoDB does.
@@ -227,7 +232,7 @@ export class InMemoryDynamo {
   }
 }
 
-/** "SET a = :v, #b = :w" and "REMOVE #c", the update forms these handlers send. */
+/** "SET a = :v, #b = :w, #c = #c + :n" and "REMOVE #d", the update forms these handlers send. */
 const applyUpdate = (item: Item, input: UpdateInput): Item => {
   const names: Record<string, string> = input.ExpressionAttributeNames ?? {};
   const values: Record<string, AttributeValue> = input.ExpressionAttributeValues ?? {};
@@ -239,6 +244,11 @@ const applyUpdate = (item: Item, input: UpdateInput): Item => {
     if (action === "SET") {
       for (const assignment of body.split(",")) {
         const [left, right] = assignment.split("=").map((part) => part.trim());
+        const sum = /^(#?\w+) \+ (:\w+)$/.exec(right ?? "");
+        if (sum) {
+          next[attribute(left)] = { N: String(Number(item[attribute(sum[1])]?.N) + Number(values[sum[2]].N)) };
+          continue;
+        }
         if (!right?.startsWith(":")) throw new Error(`InMemoryDynamo: unsupported SET ${assignment}`);
         next[attribute(left)] = values[right];
       }

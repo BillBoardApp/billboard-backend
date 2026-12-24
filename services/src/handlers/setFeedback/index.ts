@@ -308,7 +308,8 @@ type VerificationSnapshot = {
 };
 
 /**
- * Reads the caller's district-verification and eligibility state.
+ * Reads the caller's district-verification and eligibility state, strongly consistent: a vote sent right after an age
+ * answer is decided by that answer, not by the one before it.
  *
  * Fails closed: a missing PII table or a DynamoDB error is thrown (the handler
  * turns it into a 500) instead of being reported as an unverified, eligible
@@ -325,6 +326,7 @@ async function lookupVerificationSnapshot(userId: string): Promise<VerificationS
       Key: { [PII_PARTITION_KEY]: { S: userId } },
       ProjectionExpression:
         "constituentVerified, verificationStatus, resolvedState, resolvedDistrict, adultStatus, deletionStatus",
+      ConsistentRead: true,
     }),
   );
 
@@ -388,6 +390,18 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
       body: JSON.stringify({ error: "Invalid reasons value" }),
     };
   }
+
+  // counted: false keeps this vote out of the results other people see (project decision, 2026-12-23). It is the only
+  // value there is: the field can take a vote out and never put one in. Anything else is refused rather than ignored,
+  // because ignoring a misspelt false would count a vote its sender asked to leave out.
+  if (body?.counted !== undefined && body.counted !== false) {
+    return {
+      statusCode: 400,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ error: "Invalid counted value" }),
+    };
+  }
+  const leaveOutOfResults = body?.counted === false;
 
   // Look up civic profile scores from manifest (best effort)
   const billMetadata = await lookupBillMetadata(billId);
@@ -489,7 +503,8 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
     effectiveWeight: { N: VOTE_WEIGHT },
     constituentVerified: { BOOL: verificationSnapshot.verified },
     verificationStatus: { S: verificationSnapshot.verificationStatus },
-    adultEligible: { BOOL: verificationSnapshot.adultEligible },
+    // False keeps the vote out of every result (isCountedVote in shared/billStats).
+    adultEligible: { BOOL: verificationSnapshot.adultEligible && !leaveOutOfResults },
   };
 
   if (firstVotedAt) {

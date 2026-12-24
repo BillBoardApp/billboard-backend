@@ -59,12 +59,21 @@ export const FORMERLY_FAILED_MARKER_PK = "BILL_FORMERLY_FAILED";
 /** A stored vote row, as DynamoDB returns it (only the attributes these helpers read). */
 type StoredVoteRow = {
   feedback?: { S?: string };
+  adultEligible?: { BOOL?: boolean };
   [LEGACY_DISMISS_ATTRIBUTE]?: { BOOL?: boolean };
 };
 
 /** Whether the row is an Abstain that a 1.0 or 1.1 dismissal stored (LEGACY_DISMISS_ATTRIBUTE). */
 export const isLegacyDismissRow = (item: StoredVoteRow | undefined): boolean =>
   item?.[LEGACY_DISMISS_ATTRIBUTE]?.BOOL === true;
+
+/**
+ * Whether the vote carries the mark that keeps it out of every result other people see: `adultEligible` false, which
+ * isCountedVote (shared/billStats) leaves out. It is the vote of an under-18 account, or one sent with `counted: false`.
+ * A vote without the attribute (stored before votes had it) is counted. The mark goes one way (project decision,
+ * 2026-12-23): nothing turns it back, and only a new vote by the same person on the same bill replaces it.
+ */
+export const isMarkedNotCounted = (item: StoredVoteRow | undefined): boolean => item?.adultEligible?.BOOL === false;
 
 /** INT-11: whether the row is a vote that unlocks other users' votes: Yea, Nay or Abstain, and not a dismissal. */
 export const unlocksResults = (item: StoredVoteRow | undefined): boolean =>

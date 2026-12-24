@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { UNCONFIRMED_SIGNUP_CLEANUP_MODE } from '../lib/config/abuse-limits';
 import { STORE_BUCKETS, STORE_TABLES } from '../lib/stacks/helpers/data-store-refs';
 import { normalizedRolePermissions, type RolePermissions } from './helpers/iam-permissions';
@@ -93,6 +95,49 @@ describe('data store grants (CQ-15)', () => {
       'fn:UserMatcher table/BillsManifest if {"ForAllValues:StringEquals":{"dynamodb:LeadingKeys":["BILL_GUID"]}} -> dynamodb:BatchGetItem',
       `fn:UserNotifier ${groupsOnly} -> dynamodb:GetItem`,
     ]);
+  });
+
+  // Project decision, 2026-12-23: a vote marked not counted (of an under-18 account, or sent with counted: false) is in no
+  // result other people see. Those votes are in UserFeedback beside every other, so each function that reads the table
+  // has to leave them out itself. This names every role that can read a vote, and what it reads votes for. A new one
+  // fails the test until someone has looked at it and adds it here, as one of:
+  // - results: what it makes of the votes reaches other people. It must leave out what isCountedVote
+  //   (services/src/shared/billStats.ts) leaves out, and its source must name that check;
+  // - own: it reads one person's votes, by their user id, only to answer them, write for them or correct or delete them.
+  const RESULTS = 'results: only votes isCountedVote accepts';
+  const OWN = "own: one person's votes, for that person";
+  const VOTE_READERS: Record<string, string> = {
+    'fn:AccountData': OWN,
+    'fn:BillStatsAggregator': RESULTS,
+    'fn:CleanupOrphanedUsers': OWN,
+    'fn:DeletePreferences': OWN,
+    'fn:FetchBillStats': RESULTS,
+    'fn:FetchCivicProfile': OWN,
+    'fn:FetchCivicScore': OWN,
+    'fn:FetchFeedback': OWN,
+    'fn:FetchRecentActions': OWN,
+    'fn:GenerateWeeklyDigests': OWN,
+    'fn:RestampUserVotes': OWN,
+    'fn:SetFeedback': OWN,
+    'fn:UserNotifier': OWN,
+    'fn:WeeklyDigestWorker': OWN,
+  };
+
+  test('every role that can read votes is known, and says how it keeps votes that are not counted out of results', () => {
+    const holdsVotes = (resource: string) => resource === '*' || /:table\/(\*|UserFeedback(?![A-Za-z]))/.test(resource);
+    // Everything that returns an item, an index entry or a stream record. A wildcard counts as a read.
+    const readsVotes = (action: string) =>
+      /^(\*|dynamodb:(\*|.*\*|GetItem|BatchGetItem|Query|Scan|GetRecords|PartiQLSelect|ExportTableToPointInTime))$/.test(action);
+    const readers = Object.entries(permissions)
+      .filter(([, byResource]) => Object.entries(byResource).some(([resource, actions]) => holdsVotes(resource) && actions.some(readsVotes)))
+      .map(([identity]) => identity);
+    expect(readers.sort()).toEqual(Object.keys(VOTE_READERS).sort());
+
+    for (const [identity] of Object.entries(VOTE_READERS).filter(([, use]) => use === RESULTS)) {
+      const handler = identity.replace(/^fn:(.)/, (_match, first: string) => first.toLowerCase());
+      const source = readFileSync(join(__dirname, `../../services/src/handlers/${handler}/index.ts`), 'utf8');
+      expect({ identity, namesTheCheck: /\bisCountedVote\(/.test(source) }).toEqual({ identity, namesTheCheck: true });
+    }
   });
 
   test('the fixed-name references cover every store table and bucket, with the same index grants', () => {
