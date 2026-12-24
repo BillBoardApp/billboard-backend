@@ -4,7 +4,7 @@ process.env.PK_VALUE = "BILL";
 import type { QueryCommandInput } from "@aws-sdk/client-dynamodb";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { handler } from "../handlers/fetchBillsManifest";
+import { fitsLambdaResponse, handler, LAMBDA_RESPONSE_LIMIT_BYTES } from "../handlers/fetchBillsManifest";
 import { applyTestEnv } from "./fixtures/env";
 import { logLines, logLinesWithMessage } from "./logLines";
 
@@ -290,6 +290,73 @@ describe("fetchBillsManifest handler", () => {
     } finally {
       errorSpy.mockRestore();
     }
+  });
+});
+
+// ─── answers over Lambda's response limit ─────────────────────────────────────
+
+describe("fetchBillsManifest answers too large for Lambda", () => {
+  const { __mockSend: mockSend } = jest.requireMock("@aws-sdk/client-dynamodb");
+  let restoreEnv: (() => void) | undefined;
+  let warnSpy: jest.SpyInstance;
+  let errorSpy: jest.SpyInstance;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockSend.mockReset();
+    restoreEnv = applyTestEnv({ TABLE_NAME: "test-table", PRIMARY_KEY: "pk", PK_VALUE: "BILL" });
+    warnSpy = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    errorSpy = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    // One bill whose title alone is over the limit.
+    mockSend.mockResolvedValueOnce({
+      Items: [
+        {
+          pk: { S: "BILL" },
+          sk: { S: "2026-02-01T00:00:00.000Z#BILLS-118s1is" },
+          guid: { S: "BILLS-118s1is" },
+          billType: { S: "senate-bill" },
+          congress: { S: "118" },
+          billNumber: { S: "1" },
+          updatedAt: { S: "2026-02-01T00:00:00.000Z" },
+          title: { S: "x".repeat(LAMBDA_RESPONSE_LIMIT_BYTES) },
+        },
+      ],
+    });
+  });
+
+  afterEach(() => {
+    restoreEnv?.();
+    warnSpy.mockRestore();
+    errorSpy.mockRestore();
+  });
+
+  it.each([
+    ["a window that is too wide", { updatedAfter: "2000-01-01T00:00:00.000Z", facts: "1" }],
+    ["the full list without delivery=snapshot", null],
+  ])("answers 413 to %s", async (_name, queryStringParameters) => {
+    const res = await handler({ queryStringParameters });
+
+    expect(res.statusCode).toBe(413);
+    expect(JSON.parse(res.body)).toEqual({ error: "MANIFEST_TOO_LARGE", message: expect.any(String) });
+    expect(logLinesWithMessage(warnSpy, "The bills manifest is too large to answer inline")).toHaveLength(1);
+  });
+
+  it("stays a 500 when it was the fallback for a snapshot that could not be offered", async () => {
+    const res = await handler({ queryStringParameters: { delivery: "snapshot" } });
+
+    expect(res.statusCode).toBe(500);
+    expect(logLinesWithMessage(errorSpy, "Failed to build the bills manifest")).toHaveLength(1);
+  });
+
+  it("measures the whole result, with the body escaped in it, in bytes", () => {
+    const result = (body: string) => ({ statusCode: 200, body });
+    const room = LAMBDA_RESPONSE_LIMIT_BYTES - Buffer.byteLength(JSON.stringify(result("")), "utf8");
+
+    expect(fitsLambdaResponse(result("x".repeat(room)))).toBe(true);
+    expect(fitsLambdaResponse(result("x".repeat(room + 1)))).toBe(false);
+    // A quote takes two bytes once escaped, and "é" two in UTF-8.
+    expect(fitsLambdaResponse(result('"'.repeat(room / 2 + 1)))).toBe(false);
+    expect(fitsLambdaResponse(result("é".repeat(room / 2 + 1)))).toBe(false);
   });
 });
 
