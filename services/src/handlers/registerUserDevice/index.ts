@@ -81,16 +81,22 @@ function isAlreadyRegistered(existingItem: Record<string, AttributeValue> | unde
  * user signs in on the same phone) the previous account's row for that token
  * must go, or both accounts would receive that device's pushes.
  *
- * Only rows whose pushToken matches are touched. A client-chosen device id is
- * not proof of possession, so it is never used as a match key. The lookup goes
- * through the pushToken GSI; there is no table scan.
+ * Another account's row goes only when it also has this device id. The app keeps one random id per phone in its
+ * Keychain, whichever account is signed in, so on the same phone both match. When any other account's row for the
+ * token has another device id, nothing is removed and the answer is false: the registration is refused. The caller's
+ * own rows for the token are always replaced. The lookup goes through the pushToken GSI; there is no table scan.
  */
-async function removeConflictingDeviceRegistrations(userId: string, deviceId: string, pushToken: string) {
+async function removeConflictingDeviceRegistrations(
+  userId: string,
+  deviceId: string,
+  pushToken: string,
+): Promise<boolean> {
   if (!PUSH_TOKEN_INDEX) {
     console.warn("PUSH_TOKEN_INDEX is not configured; skipping conflicting device cleanup.");
-    return;
+    return true;
   }
 
+  const conflicts: Array<{ userId: string; deviceId: string }> = [];
   let startKey: Record<string, AttributeValue> | undefined;
 
   do {
@@ -117,20 +123,24 @@ async function removeConflictingDeviceRegistrations(userId: string, deviceId: st
       const existingDeviceId = item?.[SORT_KEY]?.S;
       if (!existingUserId || !existingDeviceId) continue;
       if (existingUserId === userId && existingDeviceId === deviceId) continue;
-
-      await db.send(
-        new DeleteItemCommand({
-          TableName: TABLE_NAME,
-          Key: {
-            [PARTITION_KEY]: { S: existingUserId },
-            [SORT_KEY]: { S: existingDeviceId },
-          },
-        }),
-      );
+      conflicts.push({ userId: existingUserId, deviceId: existingDeviceId });
     }
 
     startKey = response.LastEvaluatedKey;
   } while (startKey);
+
+  // Decided before anything is deleted, so a refused registration changes nothing.
+  if (conflicts.some((row) => row.userId !== userId && row.deviceId !== deviceId)) return false;
+
+  for (const row of conflicts) {
+    await db.send(
+      new DeleteItemCommand({
+        TableName: TABLE_NAME,
+        Key: { [PARTITION_KEY]: { S: row.userId }, [SORT_KEY]: { S: row.deviceId } },
+      }),
+    );
+  }
+  return true;
 }
 
 export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayProxyResult> {
@@ -168,7 +178,8 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
     }
 
     const deviceId = device_id;
-    const pushToken = push_token;
+    // One spelling per token: hex has two, and the lookup by token is exact. The app sends lower case.
+    const pushToken = push_token.toLowerCase();
 
     // Look up existing record to reuse endpointArn if present
     const existing = await db.send(
@@ -188,7 +199,13 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
       return { statusCode: 200, body: JSON.stringify({ message: "Device registered", endpointArn }) };
     }
 
-    await removeConflictingDeviceRegistrations(userId, deviceId, pushToken);
+    if (!(await removeConflictingDeviceRegistrations(userId, deviceId, pushToken))) {
+      // Neither the token nor the other account is logged.
+      console.warn("Registration refused: the push token is registered to another account on another device", {
+        userId,
+      });
+      return { statusCode: 409, body: JSON.stringify({ error: "PUSH_TOKEN_IN_USE" }) };
+    }
 
     if (!endpointArn) {
       try {

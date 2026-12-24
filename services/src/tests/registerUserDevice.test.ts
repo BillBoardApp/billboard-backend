@@ -452,6 +452,70 @@ describe("registerUserDevice handler", () => {
       },
     });
   });
+
+  it("refuses a token another account registered from another device, and changes nothing", async () => {
+    mockDynamoSend
+      .mockResolvedValueOnce({ Item: { adultStatus: { S: "attested_adult" } } }) // eligibility
+      .mockResolvedValueOnce({}) // GetItem
+      // Over two pages, with rows that alone would be removed first.
+      .mockResolvedValueOnce({
+        Items: [
+          { user_id: { S: "user123" }, device_id: { S: "older-device" } },
+          { user_id: { S: "same-phone-user" }, device_id: { S: "device123" } },
+        ],
+        LastEvaluatedKey: { user_id: { S: "same-phone-user" } },
+      })
+      .mockResolvedValueOnce({ Items: [{ user_id: { S: "other-user" }, device_id: { S: "other-device" } }] });
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    const result = await handler(registerEvent());
+
+    expect(result.statusCode).toBe(409);
+    expect(JSON.parse(result.body)).toEqual({ error: "PUSH_TOKEN_IN_USE" });
+    expect(DeleteItemCommand).not.toHaveBeenCalled();
+    expect(UpdateItemCommand).not.toHaveBeenCalled();
+    expect(mockSnsSend).not.toHaveBeenCalled();
+    const logged = JSON.stringify(warn.mock.calls);
+    expect(logged).not.toContain(PUSH_TOKEN);
+    expect(logged).not.toContain("other-user");
+    warn.mockRestore();
+  });
+
+  it("replaces the caller's own row for the token, whatever its device id", async () => {
+    mockDynamoSend
+      .mockResolvedValueOnce({ Item: { adultStatus: { S: "attested_adult" } } }) // eligibility
+      .mockResolvedValueOnce({}) // GetItem
+      .mockResolvedValueOnce({ Items: [{ user_id: { S: "user123" }, device_id: { S: "older-device" } }] })
+      .mockResolvedValueOnce({}) // DeleteItem
+      .mockResolvedValueOnce({}); // UpdateItem
+    mockSnsSend.mockResolvedValueOnce({ EndpointArn: ENDPOINT_ARN });
+
+    expect((await handler(registerEvent())).statusCode).toBe(200);
+    expect(DeleteItemCommand).toHaveBeenCalledWith({
+      TableName: "test-table",
+      Key: { user_id: { S: "user123" }, device_id: { S: "older-device" } },
+    });
+  });
+
+  it("looks up and stores the token in lower case", async () => {
+    mockDynamoSend
+      .mockResolvedValueOnce({ Item: { adultStatus: { S: "attested_adult" } } }) // eligibility
+      .mockResolvedValueOnce({}) // GetItem
+      .mockResolvedValueOnce({ Items: [] })
+      .mockResolvedValueOnce({}); // UpdateItem
+    mockSnsSend.mockResolvedValueOnce({ EndpointArn: ENDPOINT_ARN });
+
+    const result = await handler(
+      asApiGatewayEvent({
+        requestContext: { authorizer: { jwt: { claims: { sub: "user123" } } } },
+        body: JSON.stringify({ device_id: "device123", platform: "ios", push_token: PUSH_TOKEN.toUpperCase() }),
+      }),
+    );
+
+    expect(result.statusCode).toBe(200);
+    expect(QueryCommand.mock.calls[0][0].ExpressionAttributeValues).toEqual({ ":pushToken": { S: PUSH_TOKEN } });
+    expect((await writtenRow()).pushToken.S).toBe(PUSH_TOKEN);
+  });
 });
 
 export {};
