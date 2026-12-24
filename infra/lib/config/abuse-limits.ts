@@ -154,8 +154,15 @@ export const UNCONFIRMED_SIGNUP_CLEANUP_MODE: 'off' | 'dry_run' | 'delete' = 'de
 export const UNCONFIRMED_SIGNUP_MAX_AGE_HOURS = 48;
 
 /** At most this many deletions a run, oldest first; more emit UnconfirmedSignUpCleanupCapReached=1 and wait for the
- * next daily run. Raise it if real sign-ups outgrow it (the metric says so). */
-export const UNCONFIRMED_SIGNUP_MAX_DELETIONS_PER_RUN = 50;
+ * next daily run. Each takes about ten short calls, so a full run stays well inside the function's 15 minutes. */
+export const UNCONFIRMED_SIGNUP_MAX_DELETIONS_PER_RUN = 1000;
+
+// ── CleanupOrphanedUsers: sign-ins left by a completed deletion ───────────────────────────────────
+
+/** An account deletion removes the data first and the Cognito user last. When that last step did not happen, the daily
+ * run deletes the user a day later ('delete'), only counts it ('dry_run'), or does not look ('off'). Independent of the
+ * cleanup's DRY_RUN. Rollback: 'off' (or 'dry_run') and deploy. The handler reads any other value as off. */
+export const LEFTOVER_SIGN_IN_CLEANUP_MODE: 'off' | 'dry_run' | 'delete' = 'delete';
 
 // ── Rate limits: the web ACLs and API Gateway throttles ──────────────────────────────────────────
 

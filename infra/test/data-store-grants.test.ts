@@ -1,4 +1,4 @@
-import { UNCONFIRMED_SIGNUP_CLEANUP_MODE } from '../lib/config/abuse-limits';
+import { LEFTOVER_SIGN_IN_CLEANUP_MODE, UNCONFIRMED_SIGNUP_CLEANUP_MODE } from '../lib/config/abuse-limits';
 import { STORE_BUCKETS, STORE_TABLES } from '../lib/stacks/helpers/data-store-refs';
 import { normalizedRolePermissions, type RolePermissions } from './helpers/iam-permissions';
 import { Json, synthesizeApp } from './helpers/synth-app';
@@ -28,7 +28,8 @@ const SERVICE_STACKS = [
 // A stream ARN has no fixed name, so this is the one store export a service stack still imports.
 const FEEDBACK_STREAM_EXPORT = 'UserStoreStack:ExportsOutputFnGetAttUserFeedbackTableAC038F20StreamArn7E26534C';
 
-// REL-53: the two grants that UNCONFIRMED_SIGNUP_CLEANUP_MODE 'delete', and only it, adds to the cleanup role. The
+// REL-53: the two grants that UNCONFIRMED_SIGNUP_CLEANUP_MODE 'delete' adds to the cleanup role (AdminDeleteUser also
+// comes with LEFTOVER_SIGN_IN_CLEANUP_MODE 'delete'). The
 // snapshot leaves them out, so it holds in either position; the test after it checks them against the constant.
 const CLEANUP_ROLE = 'fn:CleanupOrphanedUsers';
 const UNCONFIRMED_DELETE_GRANTS: ReadonlyArray<readonly [RegExp, string]> = [
@@ -58,11 +59,15 @@ describe('data store grants (CQ-15)', () => {
     expect(withoutUnconfirmedDeleteGrants(permissions)).toMatchSnapshot();
   });
 
-  test("the cleanup role has AdminDeleteUser on the pool and DeleteItem on SignUpEmailClaims exactly while UNCONFIRMED_SIGNUP_CLEANUP_MODE is 'delete'", () => {
+  test("the cleanup role has AdminDeleteUser on the pool and DeleteItem on SignUpEmailClaims exactly while a switch that needs them is 'delete'", () => {
     const granted = Object.entries(permissions[CLEANUP_ROLE])
       .flatMap(([resource, actions]) => actions.filter((action) => isUnconfirmedDeleteGrant(resource, action)))
       .sort();
-    expect(granted).toEqual(UNCONFIRMED_SIGNUP_CLEANUP_MODE === 'delete' ? ['cognito-idp:AdminDeleteUser', 'dynamodb:DeleteItem'] : []);
+    const unconfirmed = UNCONFIRMED_SIGNUP_CLEANUP_MODE === 'delete';
+    expect(granted).toEqual([
+      ...(unconfirmed || LEFTOVER_SIGN_IN_CLEANUP_MODE === 'delete' ? ['cognito-idp:AdminDeleteUser'] : []),
+      ...(unconfirmed ? ['dynamodb:DeleteItem'] : []),
+    ]);
   });
 
   // APPF-23: every grant scoped to BillsManifest partitions, across all stacks. Only BillDiffer writes the

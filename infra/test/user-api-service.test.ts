@@ -410,10 +410,10 @@ describe("UserAPIServiceStack", () => {
     });
   });
 
-  test("gives the Synthetics canary its own USER_PASSWORD_AUTH client", () => {
+  test("gives the Synthetics canary its own ADMIN_USER_PASSWORD_AUTH client, and no client USER_PASSWORD_AUTH", () => {
     templates.userApiTemplate.hasResourceProperties("AWS::Cognito::UserPoolClient", {
       ClientName: "BillboardCanaryClient",
-      ExplicitAuthFlows: ["ALLOW_USER_PASSWORD_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"],
+      ExplicitAuthFlows: ["ALLOW_ADMIN_USER_PASSWORD_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"],
       PreventUserExistenceErrors: "ENABLED",
       AllowedOAuthFlowsUserPoolClient: false,
       AllowedOAuthFlows: Match.absent(),
@@ -421,8 +421,10 @@ describe("UserAPIServiceStack", () => {
 
     const clients = templates.userApiTemplate.findResources("AWS::Cognito::UserPoolClient");
     const passwordClients = Object.entries(clients).filter(([, client]) =>
-      (client.Properties.ExplicitAuthFlows as string[]).includes("ALLOW_USER_PASSWORD_AUTH"),
+      (client.Properties.ExplicitAuthFlows as string[]).includes("ALLOW_ADMIN_USER_PASSWORD_AUTH"),
     );
+    Object.values(clients).forEach((client) =>
+      expect(client.Properties.ExplicitAuthFlows).not.toContain("ALLOW_USER_PASSWORD_AUTH"));
     expect(passwordClients.map(([, client]) => client.Properties.ClientName)).toEqual([
       "BillboardCanaryClient",
     ]);
@@ -1492,10 +1494,17 @@ const REL54_STEP2_EMAIL_PROPERTIES = {
     SmsMessage: "The verification code to your new account is {####}",
   },
 };
-const REL54_STEP2_PROPERTY_NAMES = Object.keys(REL54_STEP2_EMAIL_PROPERTIES);
+const PROPERTY_NAMES_CHANGED_SINCE_U9 = [...Object.keys(REL54_STEP2_EMAIL_PROPERTIES), "UserAttributeUpdateSettings"];
 
-/** The pool without its PreSignUp trigger: U9's properties with REL-54 step 2's email properties. */
-const USER_POOL_PROPERTIES_WITHOUT_TRIGGER = { ...U9_USER_POOL_PROPERTIES, ...REL54_STEP2_EMAIL_PROPERTIES };
+/** A changed email address waits for its code before it replaces the old one. */
+const EMAIL_CHANGE_PROPERTIES = { UserAttributeUpdateSettings: { AttributesRequireVerificationBeforeUpdate: ["email"] } };
+
+/** The pool without its PreSignUp trigger: U9's properties with REL-54 step 2's and the email change's. */
+const USER_POOL_PROPERTIES_WITHOUT_TRIGGER = {
+  ...U9_USER_POOL_PROPERTIES,
+  ...REL54_STEP2_EMAIL_PROPERTIES,
+  ...EMAIL_CHANGE_PROPERTIES,
+};
 
 const ABUSE_LIMITS_MODULE = "../lib/config/abuse-limits";
 
@@ -1795,7 +1804,7 @@ describe("UserAPIServiceStack, account integrity", () => {
       expect(LambdaConfig).toBeDefined();
       expect(rest).toEqual(USER_POOL_PROPERTIES_WITHOUT_TRIGGER);
       const unchanged = (properties: Record<string, unknown>) =>
-        Object.fromEntries(Object.entries(properties).filter(([name]) => !REL54_STEP2_PROPERTY_NAMES.includes(name)));
+        Object.fromEntries(Object.entries(properties).filter(([name]) => !PROPERTY_NAMES_CHANGED_SINCE_U9.includes(name)));
       expect(unchanged(rest)).toEqual(unchanged(U9_USER_POOL_PROPERTIES));
       expect(pool.DeletionPolicy).toBe("Retain");
       expect(pool.UpdateReplacePolicy).toBe("Retain");
@@ -2600,11 +2609,11 @@ describe("UserAPIServiceStack, account integrity", () => {
 // abuse-limits.test.ts.
 describe("CleanupOrphanedUsers: sign-ups left unconfirmed (REL-53)", () => {
   const shipped = (): CfnTemplate => templates.userApiTemplate.toJSON() as CfnTemplate;
+  // The leftover sign-in step shares AdminDeleteUser, so it stays in dry run while this step's switch changes.
+  const synthWithMode = (mode: string): CfnTemplate =>
+    synthUserApiWithAbuseLimits({ UNCONFIRMED_SIGNUP_CLEANUP_MODE: mode, LEFTOVER_SIGN_IN_CLEANUP_MODE: "dry_run" });
   let dryRunTemplate: CfnTemplate | undefined;
-  const dryRun = (): CfnTemplate =>
-    (dryRunTemplate ??= UNCONFIRMED_SIGNUP_CLEANUP_MODE === "dry_run"
-      ? shipped()
-      : synthUserApiWithAbuseLimits({ UNCONFIRMED_SIGNUP_CLEANUP_MODE: "dry_run" }));
+  const dryRun = (): CfnTemplate => (dryRunTemplate ??= synthWithMode("dry_run"));
   const cleanupId = (template: CfnTemplate): string => {
     const ids = Object.entries(template.Resources)
       .filter(([, resource]) => resource.Type === "AWS::Lambda::Function" && resource.Properties.FunctionName === "CleanupOrphanedUsers")
@@ -2642,7 +2651,7 @@ describe("CleanupOrphanedUsers: sign-ups left unconfirmed (REL-53)", () => {
   });
 
   test("'delete' adds exactly AdminDeleteUser on the pool and DeleteItem on SignUpEmailClaims, and changes nothing else", () => {
-    const flipped = synthUserApiWithAbuseLimits({ UNCONFIRMED_SIGNUP_CLEANUP_MODE: "delete" });
+    const flipped = synthWithMode("delete");
     const policyIds = (template: CfnTemplate) =>
       Object.entries(template.Resources)
         .filter(([, resource]) => resource.Type === "AWS::IAM::Policy")
@@ -2670,9 +2679,30 @@ describe("CleanupOrphanedUsers: sign-ups left unconfirmed (REL-53)", () => {
   });
 
   test("'off' (the kill switch) changes only the variable", () => {
-    const off = synthUserApiWithAbuseLimits({ UNCONFIRMED_SIGNUP_CLEANUP_MODE: "off" });
+    const off = synthWithMode("off");
     expect(templateChanges(dryRun(), off)).toEqual({ added: [], removed: [], changed: [cleanupId(dryRun())] });
     expect(environmentIn(off)).toEqual({ ...environmentIn(dryRun()), UNCONFIRMED_SIGNUP_CLEANUP_MODE: "off" });
+  });
+
+  test("the leftover sign-in step's 'delete' adds AdminDeleteUser on the pool and no table permission", () => {
+    const flipped = synthUserApiWithAbuseLimits({
+      UNCONFIRMED_SIGNUP_CLEANUP_MODE: "dry_run",
+      LEFTOVER_SIGN_IN_CLEANUP_MODE: "delete",
+    });
+    expect(environmentIn(flipped)).toEqual({ ...environmentIn(dryRun()), LEFTOVER_SIGN_IN_CLEANUP_MODE: "delete" });
+    expect(cognitoActionsIn(flipped)).toEqual([
+      "cognito-idp:AdminDeleteUser",
+      "cognito-idp:AdminGetUser",
+      "cognito-idp:ListUsers",
+    ]);
+    expect(storeActions(statementsIn(flipped))).toEqual(storeActions(statementsIn(dryRun())));
+
+    const step = fs.readFileSync(
+      path.join(__dirname, "..", "..", "services", "src", "handlers", "cleanupOrphanedUsers", "leftoverSignIns.ts"),
+      "utf8",
+    );
+    expect(step).toContain("env.LEFTOVER_SIGN_IN_CLEANUP_MODE");
+    expect(step).toContain('export const LEFTOVER_SIGN_IN_MODES = ["off", "dry_run", "delete"] as const;');
   });
 
   test("the handler reads the variables the stack sets", () => {

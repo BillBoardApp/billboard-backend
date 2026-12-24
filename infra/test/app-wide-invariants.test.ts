@@ -648,8 +648,10 @@ describe('the user pool sends through SES and is updated in place (REL-54 step 2
     resource: Json;
   };
   const STEP2_PROPERTIES = ['EmailConfiguration', 'EmailVerificationMessage', 'EmailVerificationSubject', 'VerificationMessageTemplate'];
-  const withoutStep2 = (properties: Json): Json =>
-    Object.fromEntries(Object.entries(properties).filter(([name]) => !STEP2_PROPERTIES.includes(name)));
+  // Since then: a changed email address waits for its code (UserAttributeUpdateSettings, also "No interruption").
+  const CHANGED_SINCE_MAIN = [...STEP2_PROPERTIES, 'UserAttributeUpdateSettings'];
+  const withoutChanges = (properties: Json): Json =>
+    Object.fromEntries(Object.entries(properties).filter(([name]) => !CHANGED_SINCE_MAIN.includes(name)));
 
   // A new logical id is the one way this change could replace the pool: no property it touches requires replacement.
   test("the app's one user pool keeps main's stack, logical id, type and retain policies", () => {
@@ -662,9 +664,9 @@ describe('the user pool sends through SES and is updated in place (REL-54 step 2
     expect(MAIN.resource.Metadata).toEqual({ 'aws:cdk:path': 'UserAPIServiceStack/BillboardUserPool/Resource' });
   });
 
-  test("every property but the four email ones is main's, value for value (names, sign-in attributes, schema, trigger, tags)", () => {
+  test("every property but the four email ones and the email-change setting is main's, value for value (names, sign-in attributes, schema, trigger, tags)", () => {
     const properties = poolResource().Properties;
-    expect(withoutStep2(properties)).toEqual(withoutStep2(MAIN.resource.Properties));
+    expect(withoutChanges(properties)).toEqual(withoutChanges(MAIN.resource.Properties));
     // The ones Cognito never changes on an existing pool, named so a reader sees they are among them.
     ['UserPoolName', 'UsernameAttributes', 'Schema', 'DeletionProtection'].forEach((name) =>
       expect({ name, value: properties[name] }).toEqual({ name, value: MAIN.resource.Properties[name] }));
@@ -674,11 +676,13 @@ describe('the user pool sends through SES and is updated in place (REL-54 step 2
     expect(properties.DeletionProtection).toBe('ACTIVE');
   });
 
-  test('exactly the four email properties differ from main: EmailConfiguration is new, the other three get the new copy', () => {
+  test('exactly those properties differ from main: EmailConfiguration and the email-change setting are new, the other three get the new copy', () => {
     const properties = poolResource().Properties;
     const names = [...new Set([...Object.keys(properties), ...Object.keys(MAIN.resource.Properties)])];
     const changed = names.filter((name) => JSON.stringify(properties[name]) !== JSON.stringify(MAIN.resource.Properties[name]));
-    expect(changed.sort()).toEqual([...STEP2_PROPERTIES].sort());
+    expect(changed.sort()).toEqual([...CHANGED_SINCE_MAIN].sort());
+    expect(MAIN.resource.Properties.UserAttributeUpdateSettings).toBeUndefined();
+    expect(properties.UserAttributeUpdateSettings).toEqual({ AttributesRequireVerificationBeforeUpdate: ['email'] });
     expect(MAIN.resource.Properties.EmailConfiguration).toBeUndefined();
   });
 

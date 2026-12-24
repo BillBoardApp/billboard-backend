@@ -7,6 +7,7 @@ import {
   COGNITO_SIGN_UP_RATE_LIMIT,
   COGNITO_SIGN_UP_RATE_LIMIT_WINDOW_SECONDS,
   SIGNUP_RATE_LIMIT_ACTION,
+  LEFTOVER_SIGN_IN_CLEANUP_MODE,
   UNCONFIRMED_SIGNUP_CLEANUP_MODE,
   USER_API_RATE_LIMIT_PER_5_MINUTES,
 } from '../lib/config/abuse-limits';
@@ -621,7 +622,7 @@ describe('security invariants across every synthesized stack', () => {
     // INT-05 (C2 3.5): the pre-sign-up trigger reads the pool through its own policy. Cognito actions anywhere
     // in the app name the pool, and only these functions hold them. CB-07: the sign-up filter check finds and
     // deletes its own probe accounts (its code guards AdminDeleteUser, which IAM cannot narrow). REL-53: with
-    // UNCONFIRMED_SIGNUP_CLEANUP_MODE 'delete', and only then, CleanupOrphanedUsers gets AdminDeleteUser too (its code
+    // UNCONFIRMED_SIGNUP_CLEANUP_MODE or LEFTOVER_SIGN_IN_CLEANUP_MODE 'delete', and only then, CleanupOrphanedUsers gets AdminDeleteUser too (its code
     // guards it the same way; the app's policy minimization merges it into the role's pool statement). DRY_RUN is
     // then all that keeps the deletion safety net's resume path from deleting a sign-in (docs/RUNBOOK.md 8.1). UX-36: with
     // RETIRED_PROFILE_ATTRIBUTES_MODE 'clear', ExportCognitoUsers may delete user attributes (its code sends only
@@ -637,7 +638,9 @@ describe('security invariants across every synthesized stack', () => {
         .sort((left, right) => left.role.localeCompare(right.role));
       const pool = JSON.stringify({ 'Fn::GetAtt': ['BillboardUserPoolC41FE3DD', 'Arn'] });
       const cleanupActions = [
-        ...(UNCONFIRMED_SIGNUP_CLEANUP_MODE === 'delete' ? ['cognito-idp:AdminDeleteUser'] : []),
+        ...([UNCONFIRMED_SIGNUP_CLEANUP_MODE, LEFTOVER_SIGN_IN_CLEANUP_MODE].includes('delete')
+          ? ['cognito-idp:AdminDeleteUser']
+          : []),
         'cognito-idp:AdminGetUser',
         'cognito-idp:ListUsers',
       ].join(',');
@@ -655,6 +658,8 @@ describe('security invariants across every synthesized stack', () => {
           actions: 'cognito-idp:AdminDeleteUser,cognito-idp:AdminGetUser,cognito-idp:ListUsers',
           resource: pool,
         },
+        // The canary's sign-in as the smoke user.
+        { role: 'SyntheticsCanaryRole6CD70554', actions: 'cognito-idp:AdminInitiateAuth', resource: pool },
       ]);
     });
 

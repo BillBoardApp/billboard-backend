@@ -26,7 +26,9 @@ export const USER_API_CANARY_SCRIPT_PATH = path.join(__dirname, '..', 'canaries'
 export interface UserApiCanaryProps {
   /** The API the canary calls, at its `prod` stage. */
   readonly api: apigateway.RestApi;
-  /** The canary's own app client; it is the only one with USER_PASSWORD_AUTH. */
+  /** The pool the smoke user is in: the canary's role may call AdminInitiateAuth on it. */
+  readonly userPool: cognito.IUserPool;
+  /** The canary's own app client; it is the only one with ADMIN_USER_PASSWORD_AUTH. */
   readonly userPoolClient: cognito.IUserPoolClient;
   /** Secret with the smoke user's credentials. Without it the authenticated checks are skipped. */
   readonly smokeTestSecretName?: string;
@@ -135,6 +137,15 @@ export class UserApiCanary extends Construct {
                   }),
                 ]
               : []),
+            // The sign-in itself, only when there is an account to sign in.
+            ...(props.smokeTestSecretName
+              ? [
+                  new iam.PolicyStatement({
+                    actions: ['cognito-idp:AdminInitiateAuth'],
+                    resources: [props.userPool.userPoolArn],
+                  }),
+                ]
+              : []),
           ],
         }),
       },
@@ -156,6 +167,7 @@ export class UserApiCanary extends Construct {
         timeoutInSeconds: 180,
         environmentVariables: {
           API_URL: `https://${props.api.restApiId}.execute-api.${stack.region}.${stack.urlSuffix}/prod/`,
+          USER_POOL_ID: props.userPool.userPoolId,
           USER_POOL_CLIENT_ID: props.userPoolClient.userPoolClientId,
           SMOKE_TEST_SECRET_NAME: props.smokeTestSecretName ?? '',
           SMOKE_TEST_FIXTURES_SECRET_NAME: props.smokeTestFixturesSecretName ?? '',
