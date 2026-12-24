@@ -760,6 +760,20 @@ describe("MonitoringStack", () => {
       });
     });
 
+    // An older SetFeedback ignores `counted: false`, and with an older FetchFeedback app 1.4 no longer learns which votes
+    // to send it for. Either way a vote marked not counted is stored as a counted one, and nothing takes it out again.
+    test("neither vote function's alarm calls a rollback past `counted` safe (project decision, 2026-12-23)", () => {
+      const alarms = [
+        ["Billboard-Votes-EarlierVoteReadFailed", "SetFeedback"],
+        ["Billboard-Accounts-VoteExportFailed", "FetchFeedback"],
+      ];
+      for (const [alarmName, functionName] of alarms) {
+        const description = metricAlarms()[alarmLogicalId(alarmName)].Properties.AlarmDescription;
+        expect(description).toContain(`do not roll ${functionName} back to a version without the counted field`);
+        expect(description).not.toMatch(/back is safe/);
+      }
+    });
+
     test("the metrics are the ones the services emit, in those namespaces", () => {
       const handlers = path.join(__dirname, "..", "..", "services", "src", "handlers");
       const setFeedback = fs.readFileSync(path.join(handlers, "setFeedback", "index.ts"), "utf8");

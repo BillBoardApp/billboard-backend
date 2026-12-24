@@ -559,12 +559,12 @@ export class MonitoringStack extends cdk.Stack {
 
     // UX-31: two new reads in the vote and score paths answer a handled 500 instead of throwing, so the alias Errors
     // alarms never count them, the API 5XX alarms cannot reach 5 a minute at this traffic, and the canary calls neither
-    // route. Routine only. Rolling SetFeedback back is safe; rolling FetchCivicScore back is not since the bonus freeze (approved 2026-11-23), as its
-    // alarm says (RUNBOOK 19.6). Neither alarm is in a deployment group: the 10-minute shift would rarely see one at
+    // route. Routine only. Rolling either back is not safe, as its alarm says: SetFeedback since votes can be marked not
+    // counted (project decision, 2026-12-23), FetchCivicScore since the bonus freeze (approved 2026-11-23) (RUNBOOK 19.6). Neither alarm is in a deployment group: the 10-minute shift would rarely see one at
     // this traffic, and RUNBOOK 19.6 checks both right after the deploy.
     notify('service', new cloudwatch.Alarm(this, 'EarlierVoteReadFailedAlarm', {
       alarmName: 'Billboard-Votes-EarlierVoteReadFailed',
-      alarmDescription: 'POST /feedback answered 500 and stored no vote because SetFeedback could not read the caller\'s earlier UserFeedback row on the bill (UX-31 keeps the first-vote time from it). Both apps roll the vote back, so while this lasts nobody can vote. Check /aws/lambda/SetFeedback for "Could not read the caller\'s earlier vote on the bill": AccessDeniedException means the role lost dynamodb:GetItem on UserFeedback, throttling means the table\'s capacity. Rolling SetFeedback back is safe (votes then lose their first-vote time as before UX-31). RUNBOOK 19.6.',
+      alarmDescription: 'POST /feedback answered 500 and stored no vote because SetFeedback could not read the caller\'s earlier UserFeedback row on the bill (UX-31 keeps the first-vote time from it). Both apps roll the vote back, so while this lasts nobody can vote. Check /aws/lambda/SetFeedback for "Could not read the caller\'s earlier vote on the bill": AccessDeniedException means the role lost dynamodb:GetItem on UserFeedback, throttling means the table\'s capacity. Fix forward: do not roll SetFeedback back to a version without the counted field once app 1.4 is out. It would store as counted a vote that the app sends as not counted (project decision, 2026-12-23), and nothing takes such a vote out again. RUNBOOK 19.6.',
       metric: new cloudwatch.Metric({
         namespace: BILL_STATS_METRIC_NAMESPACE,
         metricName: 'EarlierVoteReadFailed',
@@ -922,7 +922,7 @@ export class MonitoringStack extends cdk.Stack {
     // in no deployment group, like the other handled-500 alarms.
     notify('service', new cloudwatch.Alarm(this, 'VoteExportFailedAlarm', {
       alarmName: 'Billboard-Accounts-VoteExportFailed',
-      alarmDescription: 'GET /account-data/votes (Download my votes) answered 500: FetchFeedback could not read a page of the caller\'s votes, the votes stored under a legacy bill id\'s plain guid, or the bills manifest titles, so that download failed. Check /aws/lambda/FetchFeedback for "exportVotes could not read the caller\'s votes": AccessDeniedException means the role lost a read on UserFeedback or BillsManifest, throttling means a table\'s capacity. The log line names no bill and no vote. Rolling FetchFeedback back is safe: the export then lists a bill voted under a legacy id twice again.',
+      alarmDescription: 'GET /account-data/votes (Download my votes) answered 500: FetchFeedback could not read a page of the caller\'s votes, the votes stored under a legacy bill id\'s plain guid, or the bills manifest titles, so that download failed. Check /aws/lambda/FetchFeedback for "exportVotes could not read the caller\'s votes": AccessDeniedException means the role lost a read on UserFeedback or BillsManifest, throttling means a table\'s capacity. The log line names no bill and no vote. Fix forward: do not roll FetchFeedback back to a version without the counted field once app 1.4 is out. The app would no longer learn which votes are not counted, and new reasons on one would count it (project decision, 2026-12-23).',
       metric: new cloudwatch.Metric({
         namespace: ACCOUNTS_METRIC_NAMESPACE,
         metricName: 'VoteExportFailed',
