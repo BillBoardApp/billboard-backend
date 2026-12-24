@@ -67,9 +67,9 @@
             fails, our operational logs record the state, ZIP code, and one-way hashed (irreversibly scrambled)
             forms of the other address fields for troubleshooting; those logs are kept for 30 days.
             If you verify by address, we also keep salted one-way hashes of the address as the Census Bureau
-            matched it, with and without any unit number, and the dates of your last three address changes. We use
-            them only to limit how many accounts can verify at one address and how often an account can change its
-            verified address.
+            matched it, with and without any unit number, a salted one-way hash of the side of the block it is on,
+            and the dates of your last three address changes. We use them only to limit how many accounts can verify
+            at one address or on one block, and how often an account can change its verified address.
           </li>
           <li>
             Network information when you verify your district: a one-way hash (an irreversibly scrambled form) of
