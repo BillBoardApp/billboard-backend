@@ -653,6 +653,68 @@ const VERIFICATION_MUST_REJECT = [
   ],
 ];
 
+// Ages 13 to 17 (project decision, 2026-12-23). ageGroup says which answer the caller gave: 18_plus goes only with
+// isAdult true and 13_17 only with isAdult false, and only 13_17 is ever sent back, beside adultStatus
+// self_reported_under18. adultStatus keeps its three values, because apps 1.2 and 1.3 cannot decode a fourth. counted is
+// only ever false, on a vote sent or read back. Both fields are additive, so a body without them stays valid.
+const ATTESTATION_REQUEST = component("AdultAttestationRequest");
+const ATTESTATION_RESULT = component("AdultAttestationResult");
+const ME = component("Me");
+const ACCOUNT_DATA_STATUS = component("AccountDataStatus");
+const SUBMIT_FEEDBACK = component("SubmitFeedbackRequest");
+const FEEDBACK_VOTE = component("FeedbackVote");
+const FEEDBACK_BATCH = component("FeedbackBatchResult");
+const AGE_ANSWERS = [ATTESTATION_RESULT, ME, ACCOUNT_DATA_STATUS];
+const withCounted = (value) => (vote) => ({ ...vote, counted: value });
+const withFirstBatchVote = (edit) => (batch) => ({
+  ...batch,
+  votes: [edit(batch.votes[0]), ...batch.votes.slice(1)],
+});
+const AGE_GROUP_MUST_ACCEPT = [
+  [ATTESTATION_REQUEST, "18 or older with its age group", { isAdult: true, ageGroup: "18_plus" }],
+  [ATTESTATION_REQUEST, "a yes without ageGroup (apps 1.1 to 1.3)", { isAdult: true }],
+  [ATTESTATION_REQUEST, "under 18 without ageGroup", { isAdult: false }],
+  ...AGE_ANSWERS.flatMap((key) => [
+    [
+      key,
+      "an adult account",
+      (answer) => ({ ...without("ageGroup")(answer), adultStatus: "attested_adult", canWrite: true }),
+    ],
+    [key, "under 18 without ageGroup", (answer) => ({ ...without("ageGroup")(answer), canWrite: false })],
+  ]),
+  [SUBMIT_FEEDBACK, "a vote without counted (every app before 1.4)", without("counted")],
+  [FEEDBACK_VOTE, "a counted vote (no counted field)", without("counted")],
+  [FEEDBACK_VOTE, "a caller who has not voted", {}],
+];
+const AGE_GROUP_MUST_REJECT = [
+  [ATTESTATION_REQUEST, "13_17 with isAdult true", { isAdult: true, ageGroup: "13_17" }],
+  [ATTESTATION_REQUEST, "18_plus with isAdult false", { isAdult: false, ageGroup: "18_plus" }],
+  [ATTESTATION_REQUEST, "ageGroup without isAdult", { ageGroup: "13_17" }],
+  [ATTESTATION_REQUEST, "an age group that is neither of the two", { isAdult: false, ageGroup: "16_17" }],
+  [ATTESTATION_REQUEST, "a null ageGroup", { isAdult: false, ageGroup: null }],
+  ...AGE_ANSWERS.flatMap((key) => [
+    [key, "ageGroup 18_plus (only 13_17 is sent back)", (answer) => ({ ...answer, ageGroup: "18_plus" })],
+    [key, "ageGroup 13_17 on an adult account", (answer) => ({ ...answer, adultStatus: "attested_adult" })],
+    [key, "a null ageGroup (absent when there is none)", (answer) => ({ ...answer, ageGroup: null })],
+    [key, "a fourth adultStatus", (answer) => ({ ...answer, adultStatus: "self_reported_13_17" })],
+  ]),
+  ...[true, "false", 0, null].flatMap((value) => [
+    [SUBMIT_FEEDBACK, `counted ${JSON.stringify(value)} on a vote sent`, withCounted(value)],
+    [FEEDBACK_VOTE, `counted ${JSON.stringify(value)} on a vote read`, withCounted(value)],
+    [
+      FEEDBACK_BATCH,
+      `counted ${JSON.stringify(value)} on a vote read in a batch`,
+      withFirstBatchVote(withCounted(value)),
+    ],
+  ]),
+  [FEEDBACK_VOTE, "the stored adult flag", (vote) => ({ ...vote, adultEligible: false })],
+  [
+    FEEDBACK_BATCH,
+    "the stored adult flag in a batch",
+    withFirstBatchVote((vote) => ({ ...vote, adultEligible: false })),
+  ],
+];
+
 // GET /civic-profile (UX-32): the theme lock's additive fields, and UX-40 L4's themeVotes. Apps 1.1 and 1.2 decode only
 // the first five (and ignore unknown keys), so a body without the new ones (a server before UX-32 or UX-40 L4) stays
 // valid. themeVotes, when sent, names all six themes with a whole count of 0 or more.
@@ -1020,6 +1082,7 @@ const MUST_REJECT = [
   ...LABEL_MUST_REJECT,
   ...STATS_MUST_REJECT,
   ...VERIFICATION_MUST_REJECT,
+  ...AGE_GROUP_MUST_REJECT,
   ...CIVIC_PROFILE_MUST_REJECT,
   ...DEVICE_SETTINGS_MUST_REJECT,
   ...CIVIC_SCORE_MUST_REJECT,
@@ -1123,6 +1186,7 @@ const MUST_ACCEPT = [
   ...LABEL_MUST_ACCEPT,
   ...STATS_MUST_ACCEPT,
   ...VERIFICATION_MUST_ACCEPT,
+  ...AGE_GROUP_MUST_ACCEPT,
   ...CIVIC_PROFILE_MUST_ACCEPT,
   ...DEVICE_SETTINGS_MUST_ACCEPT,
   ...CIVIC_SCORE_MUST_ACCEPT,

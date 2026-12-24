@@ -1,0 +1,17 @@
+{
+  "votes": [
+    {
+      "billId": "BILLS-119hr1285",
+      "feedback": "Yea",
+      "votedAt": "2027-03-01T15:05:00.000Z",
+      "reasons": ["economic_impact", "public_safety"],
+      "counted": false
+    },
+    {
+      "billId": "BILLS-119hr2207",
+      "feedback": "Nay",
+      "votedAt": "2027-03-02T15:05:00.000Z",
+      "reasons": []
+    }
+  ]
+}

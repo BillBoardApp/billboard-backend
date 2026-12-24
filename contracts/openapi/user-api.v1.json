@@ -240,8 +240,8 @@
     "/adult-attestation": {
       "post": {
         "operationId": "attestAdult",
-        "summary": "Record whether the caller is 18 or older",
-        "description": "An under-18 answer is final: a later yes is rejected with ADULT_STATUS_LOCKED.",
+        "summary": "Record the caller's age answer",
+        "description": "The answer is 18 or older (isAdult true, ageGroup 18_plus), 13 to 17 (isAdult false, ageGroup 13_17) or under 18 with no group (isAdult false without ageGroup, the only such answer apps 1.1 to 1.3 have). With ageGroup the caller may change any earlier answer. Without it, as before, an under-18 answer is final: a later yes is rejected with ADULT_STATUS_LOCKED. Every stored answer replaces the earlier one whole, so an answer without ageGroup removes a stored 13_17. An under-18 answer, with or without ageGroup, also takes the votes already stored out of every result other people see, within a few minutes; a later 18-or-older answer does not put them back. A server that predates ageGroup ignores it and answers 200 without it, so a client that sent 13_17 has saved it only when it comes back.",
         "tags": ["Account"],
         "requestBody": {
           "required": true,
@@ -255,7 +255,7 @@
           "400": { "$ref": "#/components/responses/BadRequest" },
           "401": { "$ref": "#/components/responses/Unauthorized" },
           "409": {
-            "description": "ACCOUNT_DELETION_IN_PROGRESS, ACCOUNT_DELETED or ADULT_STATUS_LOCKED",
+            "description": "ACCOUNT_DELETION_IN_PROGRESS, ACCOUNT_DELETED, ADULT_STATUS_LOCKED (a yes without ageGroup after an under-18 answer) or ADULT_STATUS_CHANGED (a different answer was saved at the same moment and this one was not: read GET /me and show what is stored)",
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } } }
           },
           "500": { "$ref": "#/components/responses/InternalError" }
@@ -465,7 +465,7 @@
       "get": {
         "operationId": "getFeedback",
         "summary": "Read the caller's vote on one bill",
-        "description": "An Abstain that builds 1.0 and 1.1 stored when the user dismissed a Passed or Failed bill in Updates is not a vote (INT-11): a request with X-Billboard-App-Version (1.2 and later) gets an empty object for it; one without the header gets it as stored.",
+        "description": "An Abstain that builds 1.0 and 1.1 stored when the user dismissed a Passed or Failed bill in Updates is not a vote (INT-11): a request with X-Billboard-App-Version (1.2 and later) gets an empty object for it; one without the header gets it as stored. counted is false on a vote that is in no result other people see, and absent on every other vote.",
         "tags": ["Votes"],
         "parameters": [{ "$ref": "#/components/parameters/billIdQuery" }],
         "responses": {
@@ -482,7 +482,7 @@
       "post": {
         "operationId": "submitFeedback",
         "summary": "Cast or change the caller's vote on a bill",
-        "description": "The vote row stores weight 1 (every vote counts once, INT-08), the caller's verification state and a snapshot of the bill's civic profile, life areas and sub-categories. Each account may make VOTE_DAILY_LIMIT vote writes (new, changed or Abstain) per UTC day; the 429 for the next one is returned only when VOTE_DAILY_CAP_MODE is enforce. The App Attest checks (X-Billboard-App-Attest, X-Billboard-App-Version) block a vote, with the 403 App Attest codes or the 426, only when APP_ATTEST_MODE is enforce; in watch mode they only record an outcome, and builds without the headers vote as before. An Abstain from a request without X-Billboard-App-Version (builds 1.0 and 1.1, which send one when the user dismisses a Passed or Failed bill in Updates) on a bill that is Passed or Failed, or whose companion is, is stored as a dismissal: it never unlocks GET /bill-stats (INT-11). Answers 500 when the companion groups cannot be read to decide it.",
+        "description": "The vote row stores weight 1 (every vote counts once, INT-08), the caller's verification state and a snapshot of the bill's civic profile, life areas and sub-categories. Each account may make VOTE_DAILY_LIMIT vote writes (new, changed or Abstain) per UTC day; the 429 for the next one is returned only when VOTE_DAILY_CAP_MODE is enforce. The App Attest checks (X-Billboard-App-Attest, X-Billboard-App-Version) block a vote, with the 403 App Attest codes or the 426, only when APP_ATTEST_MODE is enforce; in watch mode they only record an outcome, and builds without the headers vote as before. An Abstain from a request without X-Billboard-App-Version (builds 1.0 and 1.1, which send one when the user dismisses a Passed or Failed bill in Updates) on a bill that is Passed or Failed, or whose companion is, is stored as a dismissal: it never unlocks GET /bill-stats (INT-11). Answers 500 when the companion groups cannot be read to decide it. A vote is counted in the results other people see unless the account is under 18 (with or without ageGroup) or the request says counted false; one that is not counted is still the caller's vote everywhere else, and unlocks the bill's results for them. Each write decides anew, so an adult's next vote on the bill without counted is counted again (apps 1.1 to 1.3 also send one when only the reasons change), and nothing else ever turns a vote back on (project decision, 2026-12-23).",
         "tags": ["Votes"],
         "parameters": [
           { "$ref": "#/components/parameters/appAttestHeader" },
@@ -498,7 +498,7 @@
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Message" } } }
           },
           "400": {
-            "description": "Missing billId or feedback, invalid feedback or reasons, or unknown billId",
+            "description": "Missing billId or feedback, invalid feedback, reasons or counted, or unknown billId",
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } } }
           },
           "401": { "$ref": "#/components/responses/Unauthorized" },
@@ -515,7 +515,7 @@
       "post": {
         "operationId": "getFeedbackBatch",
         "summary": "Read the caller's votes on many bills",
-        "description": "A read that uses POST for its body. Bill ids are trimmed, de-duplicated and capped at 500; bills without a vote are left out. A body without a billIds array falls back to the single-bill lookup of GET /feedback (billId in the body). As there, an Abstain stored for a 1.0 or 1.1 dismissal is left out for a request with X-Billboard-App-Version (INT-11).",
+        "description": "A read that uses POST for its body. Bill ids are trimmed, de-duplicated and capped at 500; bills without a vote are left out. A body without a billIds array falls back to the single-bill lookup of GET /feedback (billId in the body). As there, an Abstain stored for a 1.0 or 1.1 dismissal is left out for a request with X-Billboard-App-Version (INT-11), and counted is false on a vote that is in no result other people see.",
         "tags": ["Votes"],
         "requestBody": {
           "required": true,
@@ -716,7 +716,7 @@
       "post": {
         "operationId": "submitDistrictVerification",
         "summary": "Verify the caller's congressional district",
-        "description": "With an address (line1, city, state, zip), geocodes it with the Census geocoder and marks the caller a likely constituent. With only state and district, records a self-attested district (not verified). The address itself is not stored; a salted one-way hash of the matched address and unit is kept to limit verified accounts per address. Both limits apply only when VERIFICATION_LIMITS_MODE is enforce: an address (matched address and unit) that already has the most verified accounts allowed (MAX_VERIFIED_ACCOUNTS_PER_ADDRESS) still gets a 200, with verified false, status self_attested, method address_capped and limitReason address_limit, so the district is saved but not as verified; and a change to a new address beyond MAX_ADDRESS_CHANGES_PER_WINDOW in the window gets 429 VERIFICATION_RATE_LIMITED.",
+        "description": "With an address (line1, city, state, zip), geocodes it with the Census geocoder and marks the caller a likely constituent. With only state and district, records a self-attested district (not verified). An account for ages 13 to 17 (ageGroup 13_17) can record only a state and district: an address is refused with 403 ADULT_REQUIRED, and nothing is stored. The address itself is not stored; a salted one-way hash of the matched address and unit is kept to limit verified accounts per address. Both limits apply only when VERIFICATION_LIMITS_MODE is enforce: an address (matched address and unit) that already has the most verified accounts allowed (MAX_VERIFIED_ACCOUNTS_PER_ADDRESS) still gets a 200, with verified false, status self_attested, method address_capped and limitReason address_limit, so the district is saved but not as verified; and a change to a new address beyond MAX_ADDRESS_CHANGES_PER_WINDOW in the window gets 429 VERIFICATION_RATE_LIMITED.",
         "tags": ["Account"],
         "requestBody": {
           "required": true,
@@ -963,7 +963,7 @@
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } } }
       },
       "WriteBlocked": {
-        "description": "The account cannot write: ACCOUNT_INELIGIBLE (under 18, or deleted) or ACCOUNT_DELETION_IN_PROGRESS",
+        "description": "The account cannot write: ACCOUNT_INELIGIBLE (under 18 without ageGroup 13_17, or deleted) or ACCOUNT_DELETION_IN_PROGRESS. On POST /district-verification also ADULT_REQUIRED: an address from an account for ages 13 to 17.",
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } } }
       },
       "NotFound": {
@@ -975,7 +975,7 @@
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } } }
       },
       "VoteBlocked": {
-        "description": "The vote was refused. ACCOUNT_INELIGIBLE (under 18, or deleted) or ACCOUNT_DELETION_IN_PROGRESS, as for every write. Only when APP_ATTEST_MODE is enforce, and never for members of the App Attest exempt group: APP_ATTEST_REQUIRED (the header says unsupported device, Debug bypass or client error), APP_ATTEST_FAILED (invalid assertion, or a development key when development keys are not allowed; resend once with a fresh challenge), APP_ATTEST_UNKNOWN_KEY (unknown or revoked key; attest a new key and resend once) or DEVICE_ACCOUNT_LIMIT (one account more than the limit voting from one app install).",
+        "description": "The vote was refused. ACCOUNT_INELIGIBLE (under 18 without ageGroup 13_17, or deleted) or ACCOUNT_DELETION_IN_PROGRESS, as for every write. Only when APP_ATTEST_MODE is enforce, and never for members of the App Attest exempt group: APP_ATTEST_REQUIRED (the header says unsupported device, Debug bypass or client error), APP_ATTEST_FAILED (invalid assertion, or a development key when development keys are not allowed; resend once with a fresh challenge), APP_ATTEST_UNKNOWN_KEY (unknown or revoked key; attest a new key and resend once) or DEVICE_ACCOUNT_LIMIT (one account more than the limit voting from one app install).",
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } } }
       },
       "AppUpdateRequired": {
@@ -1029,7 +1029,16 @@
         "required": ["status"],
         "properties": { "status": { "type": "string", "const": "ok" } }
       },
-      "AdultStatus": { "type": "string", "enum": ["attested_adult", "self_reported_under18", "unknown"] },
+      "AdultStatus": {
+        "type": "string",
+        "enum": ["attested_adult", "self_reported_under18", "unknown"],
+        "description": "Three values, for good: apps 1.2 and 1.3 cannot decode a fourth. An account for ages 13 to 17 is self_reported_under18 with ageGroup 13_17."
+      },
+      "StoredAgeGroup": {
+        "type": "string",
+        "const": "13_17",
+        "description": "Only 13_17, beside adultStatus self_reported_under18: an account for ages 13 to 17, which can vote and save, and whose votes are never counted in the results other people see (project decision, 2026-12-23). Absent for every other account and from a server that predates it. Apps before 1.4 ignore it and show the account as under 18."
+      },
       "DeletionStatus": { "type": "string", "enum": ["not_requested", "in_progress", "completed", "failed"] },
       "Me": {
         "type": "object",
@@ -1041,16 +1050,33 @@
           "adultMethod": { "type": ["string", "null"] },
           "adultStatusSetAt": { "type": ["string", "null"], "format": "date-time" },
           "deletionStatus": { "$ref": "#/components/schemas/DeletionStatus" },
+          "ageGroup": { "$ref": "#/components/schemas/StoredAgeGroup" },
           "canWrite": {
             "type": "boolean",
-            "description": "False until the caller attests to being an adult, and after deletion starts."
+            "description": "True once the caller answered 18 or older, or 13 to 17 (ageGroup 13_17). False without an answer, after an under-18 answer without ageGroup, and after deletion starts."
           }
-        }
+        },
+        "if": { "type": "object", "required": ["ageGroup"] },
+        "then": { "properties": { "adultStatus": { "const": "self_reported_under18" } } }
       },
       "AdultAttestationRequest": {
         "type": "object",
         "required": ["isAdult"],
-        "properties": { "isAdult": { "type": "boolean" } }
+        "properties": {
+          "isAdult": { "type": "boolean" },
+          "ageGroup": {
+            "type": "string",
+            "enum": ["13_17", "18_plus"],
+            "description": "Optional; apps before 1.4 do not know it. 13_17 goes with isAdult false and 18_plus with isAdult true; any other pair or value is a 400. isAdult false without it is under 18, with no group."
+          }
+        },
+        "if": { "type": "object", "required": ["ageGroup"] },
+        "then": {
+          "oneOf": [
+            { "properties": { "isAdult": { "const": false }, "ageGroup": { "const": "13_17" } } },
+            { "properties": { "isAdult": { "const": true }, "ageGroup": { "const": "18_plus" } } }
+          ]
+        }
       },
       "AdultAttestationResult": {
         "type": "object",
@@ -1060,8 +1086,11 @@
           "adultStatus": { "type": "string", "enum": ["attested_adult", "self_reported_under18"] },
           "adultMethod": { "type": "string", "const": "yes_no" },
           "adultStatusSetAt": { "type": "string", "format": "date-time" },
+          "ageGroup": { "$ref": "#/components/schemas/StoredAgeGroup" },
           "canWrite": { "type": "boolean" }
-        }
+        },
+        "if": { "type": "object", "required": ["ageGroup"] },
+        "then": { "properties": { "adultStatus": { "const": "self_reported_under18" } } }
       },
       "AccountDeletionResult": {
         "type": "object",
@@ -1092,8 +1121,11 @@
           "deletionCompletedAt": { "type": ["string", "null"], "format": "date-time" },
           "deletionError": { "type": ["string", "null"] },
           "adultStatus": { "$ref": "#/components/schemas/AdultStatus" },
-          "canWrite": { "type": "boolean" }
-        }
+          "ageGroup": { "$ref": "#/components/schemas/StoredAgeGroup" },
+          "canWrite": { "type": "boolean", "description": "As in Me." }
+        },
+        "if": { "type": "object", "required": ["ageGroup"] },
+        "then": { "properties": { "adultStatus": { "const": "self_reported_under18" } } }
       },
       "RegisterDeviceRequest": {
         "type": "object",
@@ -1256,8 +1288,18 @@
             "maxItems": 3,
             "items": { "$ref": "#/components/schemas/FeedbackReason" },
             "description": "Up to three distinct reasons; duplicates are dropped."
+          },
+          "counted": {
+            "type": "boolean",
+            "const": false,
+            "description": "Optional, and only ever false: keep this vote out of the results other people see. App 1.4 sends it for every vote tapped in an account for ages 13 to 17, also when an unsaved vote goes out later, and when the reasons change on a vote that is not counted. It can only take a vote out: without it an under-18 account's vote is not counted either. Any other value is a 400."
           }
         }
+      },
+      "NotCounted": {
+        "type": "boolean",
+        "const": false,
+        "description": "Only ever false, and only on the caller's own vote that is not counted in the results other people see. Absent on a counted vote, and from a server that predates it. When an account that is not under 18 votes on the bill again without counted, the new vote is counted."
       },
       "FeedbackVote": {
         "type": "object",
@@ -1266,7 +1308,12 @@
         "properties": {
           "feedback": { "type": "string", "description": "As stored; setFeedback writes Yea, Nay or Abstain." },
           "votedAt": { "type": ["string", "null"], "format": "date-time" },
-          "reasons": { "type": "array", "items": { "type": "string" }, "description": "Reason keys as stored, sorted." }
+          "reasons": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Reason keys as stored, sorted."
+          },
+          "counted": { "$ref": "#/components/schemas/NotCounted" }
         }
       },
       "FeedbackBatchRequest": {
@@ -1293,7 +1340,8 @@
                   "type": "array",
                   "items": { "type": "string" },
                   "description": "Reason keys as stored, sorted."
-                }
+                },
+                "counted": { "$ref": "#/components/schemas/NotCounted" }
               }
             }
           }
