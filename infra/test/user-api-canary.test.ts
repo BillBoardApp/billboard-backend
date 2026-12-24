@@ -16,8 +16,9 @@ const canaryTemplate = (props: Partial<UserApiCanaryProps> = {}): Template => {
   const stack = new cdk.Stack(app, "CanaryStack", { env: { account: "123456789012", region: "us-east-1" } });
   const api = new apigateway.RestApi(stack, "Api");
   api.root.addMethod("GET", new apigateway.MockIntegration());
-  const userPoolClient = new cognito.UserPool(stack, "Pool").addClient("CanaryClient");
-  new UserApiCanary(stack, "Canary", { api, userPoolClient, ...props });
+  const userPool = new cognito.UserPool(stack, "Pool");
+  const userPoolClient = userPool.addClient("CanaryClient");
+  new UserApiCanary(stack, "Canary", { api, userPool, userPoolClient, ...props });
   return Template.fromStack(stack);
 };
 
@@ -43,6 +44,25 @@ const secretStatements = (template: Template) =>
 
 const resourcesOf = (statement: Record<string, any>): unknown[] =>
   Array.isArray(statement.Resource) ? statement.Resource : [statement.Resource];
+
+describe("UserApiCanary sign-in", () => {
+  const cognitoStatements = (template: Template) =>
+    canaryRoleStatements(template).filter((statement) => JSON.stringify(statement.Action).includes("cognito-idp:"));
+
+  test("its role may call AdminInitiateAuth on the one pool, and the script gets the pool's id", () => {
+    const template = canaryTemplate({ smokeTestSecretName: ACCOUNT_SECRET });
+    const [poolId] = Object.keys(template.findResources("AWS::Cognito::UserPool"));
+
+    expect(cognitoStatements(template)).toEqual([
+      { Effect: "Allow", Action: "cognito-idp:AdminInitiateAuth", Resource: { "Fn::GetAtt": [poolId, "Arn"] } },
+    ]);
+    expect(canaryEnvironment(template).USER_POOL_ID).toEqual({ Ref: poolId });
+  });
+
+  test("without an account to sign in, its role has no Cognito permission", () => {
+    expect(cognitoStatements(canaryTemplate())).toEqual([]);
+  });
+});
 
 describe("UserApiCanary smoke-test secrets", () => {
   test("without a secret name the signed-in checks are skipped: no name in the environment, no Secrets Manager access", () => {

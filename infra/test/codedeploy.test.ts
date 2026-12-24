@@ -709,10 +709,10 @@ describe('SQS event source mappings use prod alias', () => {
 // ── CloudWatch Synthetics canary ──────────────────────────────────────────────
 
 describe('CloudWatch Synthetics canary', () => {
-  it('canary signs in through its own USER_PASSWORD_AUTH client', () => {
+  it('canary signs in through its own ADMIN_USER_PASSWORD_AUTH client', () => {
     userApiTemplate().hasResourceProperties('AWS::Cognito::UserPoolClient', {
       ClientName: 'BillboardCanaryClient',
-      ExplicitAuthFlows: Match.arrayWith(['ALLOW_USER_PASSWORD_AUTH']),
+      ExplicitAuthFlows: ['ALLOW_ADMIN_USER_PASSWORD_AUTH', 'ALLOW_REFRESH_TOKEN_AUTH'],
     });
     userApiTemplate().hasResourceProperties('AWS::Cognito::UserPoolClient', {
       ClientName: 'BillboardUserPoolClient',
@@ -781,6 +781,7 @@ describe('CloudWatch Synthetics canary', () => {
       'SMOKE_TEST_SECRET_NAME',
       'SMOKE_TEST_WRITE_CHECKS',
       'USER_POOL_CLIENT_ID',
+      'USER_POOL_ID',
     ]);
   });
 

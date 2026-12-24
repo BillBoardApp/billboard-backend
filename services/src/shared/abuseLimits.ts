@@ -58,4 +58,11 @@ export const PENDING_CLAIM_WINDOW_MS = 5 * 60 * 1000;
 /** UNCONFIRMED_SIGNUP_MAX_AGE_HOURS when unset: a sign-up UNCONFIRMED longer than this is deleted. */
 export const UNCONFIRMED_SIGNUP_DEFAULT_MAX_AGE_HOURS = 48;
 /** UNCONFIRMED_SIGNUP_MAX_DELETIONS_PER_RUN when unset: deletions (dry run: candidates) per run. */
-export const UNCONFIRMED_SIGNUP_DEFAULT_MAX_DELETIONS_PER_RUN = 50;
+export const UNCONFIRMED_SIGNUP_DEFAULT_MAX_DELETIONS_PER_RUN = 1000;
+
+// ─── Sign-ins left by a completed deletion (CleanupOrphanedUsers) ───────────
+
+/** A completed deletion's sign-in is left this long for the app to delete itself. */
+export const LEFTOVER_SIGN_IN_MIN_AGE_HOURS = 24;
+/** Sign-ins deleted (dry run: counted) per run, oldest deletion first. */
+export const LEFTOVER_SIGN_IN_MAX_DELETIONS_PER_RUN = 50;

@@ -18,6 +18,8 @@ import type {
 import type { DeleteEndpointCommandInput } from "@aws-sdk/client-sns";
 import type { LogLine } from "./logLines";
 import {
+  LEFTOVER_SIGN_IN_MAX_DELETIONS_PER_RUN,
+  LEFTOVER_SIGN_IN_MIN_AGE_HOURS,
   UNCONFIRMED_SIGNUP_DEFAULT_MAX_AGE_HOURS,
   UNCONFIRMED_SIGNUP_DEFAULT_MAX_DELETIONS_PER_RUN,
 } from "../shared/abuseLimits";
@@ -126,7 +128,7 @@ const SORT_KEYS: Record<string, string> = {
 type DeviceRow = { deviceId: string; pushToken?: string; endpointArn?: string };
 type UserRows = Partial<Record<keyof typeof SORT_KEYS | "UserPII", Array<string | DeviceRow>>>;
 /** A UserPII row's deletion fields. */
-type PiiState = { status?: string; requestedAt?: string; error?: string };
+type PiiState = { status?: string; requestedAt?: string; completedAt?: string; error?: string };
 
 type FakeOptions = {
   /** Push token to the user ids the GSIPushTokenIndex returns. */
@@ -177,10 +179,17 @@ function fakeDynamo(
             userId: { S: userId },
             ...(state.status ? { deletionStatus: { S: state.status } } : {}),
             ...(state.requestedAt ? { deletionRequestedAt: { S: state.requestedAt } } : {}),
+            ...(state.completedAt ? { deletionCompletedAt: { S: state.completedAt } } : {}),
             ...(state.error ? { deletionError: { S: state.error } } : {}),
           };
         });
       return { Items: users };
+    }
+
+    // The leftover sign-in step reads the tombstone again before it deletes the Cognito user.
+    if (name === "GetItemCommand" && input.TableName === "UserPII") {
+      const status = statusOf(input.Key!.userId.S!);
+      return status ? { Item: { deletionStatus: { S: status } } } : {};
     }
 
     if (name === "DeleteItemCommand" && input.TableName === "UserPII") {
@@ -348,6 +357,7 @@ beforeEach(() => {
   delete process.env.UNCONFIRMED_SIGNUP_CLEANUP_MODE;
   delete process.env.UNCONFIRMED_SIGNUP_MAX_AGE_HOURS;
   delete process.env.UNCONFIRMED_SIGNUP_MAX_DELETIONS_PER_RUN;
+  delete process.env.LEFTOVER_SIGN_IN_CLEANUP_MODE;
   mockSnsSend.mockResolvedValue({});
   logSpy = jest.spyOn(console, "log").mockImplementation(() => undefined);
   errorSpy = jest.spyOn(console, "error").mockImplementation(() => undefined);
@@ -576,11 +586,14 @@ describe("cleanupOrphanedUsers handler", () => {
     expect(response.keptTombstones).toBe(30);
     const piiScan = sentDynamo("ScanCommand").find((command: FakeCommand) => command.input.TableName === "UserPII");
     // C1.10: the PII scan also reads the claim's request time and error, nothing else.
-    expect(piiScan!.input.ProjectionExpression).toBe("#pk, #deletionStatus, #deletionRequestedAt, #deletionError");
+    expect(piiScan!.input.ProjectionExpression).toBe(
+      "#pk, #deletionStatus, #deletionRequestedAt, #deletionCompletedAt, #deletionError",
+    );
     expect(piiScan!.input.ExpressionAttributeNames).toEqual({
       "#pk": "userId",
       "#deletionStatus": "deletionStatus",
       "#deletionRequestedAt": "deletionRequestedAt",
+      "#deletionCompletedAt": "deletionCompletedAt",
       "#deletionError": "deletionError",
     });
     // Other tables still project the key only.
@@ -1261,6 +1274,136 @@ describe("cleanupOrphanedUsers handler", () => {
 
 // REL-53: the unconfirmed sign-up step (unconfirmedSignUps.ts, tested on its own in
 // cleanupUnconfirmedSignUps.test.ts), as the handler runs it.
+describe("cleanupOrphanedUsers: sign-ins left by a completed deletion", () => {
+  const deletedSignIns = () =>
+    sentCognito("AdminDeleteUserCommand").map((command: FakeCommand) => command.input.Username);
+  const completed = (hours: number): PiiState => ({ status: "completed", completedAt: hoursAgo(hours) });
+
+  /** Every user is still in the pool; only `old-1` and `old-2` have waited the full day. */
+  const leftovers = (options: FakeOptions = {}) => {
+    const states = new Map<string, string | PiiState>([
+      ["old-1", completed(LEFTOVER_SIGN_IN_MIN_AGE_HOURS + 1)],
+      ["old-2", completed(LEFTOVER_SIGN_IN_MIN_AGE_HOURS + 48)],
+      ["recent", completed(LEFTOVER_SIGN_IN_MIN_AGE_HOURS - 1)],
+      ["undated", { status: "completed" }],
+      ["failed", { status: "failed", requestedAt: hoursAgo(72) }],
+    ]);
+    const users = ["active", ...states.keys()];
+    fakeDynamo(Object.fromEntries(users.map((user) => [user, { UserPII: [] }])), states, new Set(), options);
+    fakeCognito([users]);
+    return states;
+  };
+
+  it("deletes them a day after the deletion, oldest first, while DRY_RUN holds the other paths", async () => {
+    process.env.DRY_RUN = "true";
+    process.env.LEFTOVER_SIGN_IN_CLEANUP_MODE = "delete";
+    leftovers();
+
+    const response = await handler();
+
+    expect(deletedSignIns()).toEqual(["old-2", "old-1"]);
+    expect(writeCalls()).toHaveLength(2);
+    expect(response.leftoverSignIns).toEqual({
+      mode: "delete",
+      found: 4,
+      pending: 1,
+      unknownAge: 1,
+      deferred: 0,
+      deleted: 2,
+      changed: 0,
+      failed: [],
+    });
+  });
+
+  it("dry_run counts them and deletes nothing", async () => {
+    process.env.LEFTOVER_SIGN_IN_CLEANUP_MODE = "dry_run";
+    leftovers();
+
+    const response = await handler();
+
+    expect(writeCalls()).toHaveLength(0);
+    expect(response.leftoverSignIns).toEqual({
+      mode: "dry_run",
+      found: 4,
+      pending: 1,
+      unknownAge: 1,
+      deferred: 0,
+      wouldDelete: 2,
+    });
+  });
+
+  it.each([undefined, "off", "on"])("does nothing when the switch is %s", async (mode) => {
+    if (mode) process.env.LEFTOVER_SIGN_IN_CLEANUP_MODE = mode;
+    leftovers();
+
+    const response = await handler();
+
+    expect(writeCalls()).toHaveLength(0);
+    expect(response.leftoverSignIns).toEqual({ mode: "off" });
+  });
+
+  it("ignores a deletion whose sign-in is already gone", async () => {
+    process.env.LEFTOVER_SIGN_IN_CLEANUP_MODE = "delete";
+    fakeDynamo({ active: { UserPII: [] }, gone: { UserPII: [] } }, new Map([["gone", completed(72)]]));
+    fakeCognito([["active"]]);
+
+    const response = await handler();
+
+    expect(deletedSignIns()).toEqual([]);
+    expect(response.leftoverSignIns).toMatchObject({ found: 0, deleted: 0 });
+  });
+
+  it("keeps a user whose tombstone no longer says completed right before the deletion", async () => {
+    process.env.LEFTOVER_SIGN_IN_CLEANUP_MODE = "delete";
+    const states: Map<string, string | PiiState> = leftovers({
+      failOn: (name) => {
+        if (name === "GetItemCommand") states.delete("old-2");
+        return undefined;
+      },
+    });
+
+    const response = await handler();
+
+    expect(deletedSignIns()).toEqual(["old-1"]);
+    expect(response.leftoverSignIns).toMatchObject({ deleted: 1, changed: 1 });
+  });
+
+  it("deletes at most the per-run limit and leaves the rest for the next run", async () => {
+    process.env.LEFTOVER_SIGN_IN_CLEANUP_MODE = "delete";
+    const users = Array.from({ length: LEFTOVER_SIGN_IN_MAX_DELETIONS_PER_RUN + 1 }, (_, index) => `left-${index}`);
+    fakeDynamo(
+      Object.fromEntries(users.map((user) => [user, { UserPII: [] }])),
+      new Map(users.map((user) => [user, completed(72)])),
+    );
+    fakeCognito([users]);
+
+    const response = await handler();
+
+    expect(deletedSignIns()).toHaveLength(LEFTOVER_SIGN_IN_MAX_DELETIONS_PER_RUN);
+    expect(response.leftoverSignIns).toMatchObject({ deferred: 1 });
+  });
+
+  it("a failure is tried for every user, reported, and fails the run after the summary", async () => {
+    process.env.LEFTOVER_SIGN_IN_CLEANUP_MODE = "delete";
+    leftovers();
+    const users = ["active", "old-1", "old-2"];
+    fakeCognito([users], new Set(users), awsError("TooManyRequestsException"));
+
+    await expect(handler()).rejects.toThrow("2 leftover sign-in(s) not deleted: old-2, old-1");
+
+    expect(loggedSummary().leftoverSignIns).toMatchObject({ deleted: 0, failed: ["old-2", "old-1"] });
+  });
+
+  it("does not run when the orphan path aborts", async () => {
+    process.env.LEFTOVER_SIGN_IN_CLEANUP_MODE = "delete";
+    leftovers();
+    fakeCognito([[]]);
+
+    await expect(handler()).rejects.toThrow("aborted");
+    expect(deletedSignIns()).toEqual([]);
+  });
+});
+
 describe("cleanupOrphanedUsers: sign-ups left unconfirmed (REL-53)", () => {
   const STRANDED = "stranded-sub";
   const unconfirmedListing = () =>

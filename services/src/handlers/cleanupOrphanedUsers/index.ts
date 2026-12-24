@@ -20,6 +20,7 @@ import {
   type UserDataCounts,
 } from "../../shared/accountDeletion";
 import { emitEmbeddedMetric } from "../../shared/metrics";
+import { cleanupLeftoverSignIns, leftoverSignInModeFromEnv, type CompletedDeletion } from "./leftoverSignIns";
 import {
   cleanupUnconfirmedSignUps,
   unconfirmedCleanupConfigFromEnv,
@@ -65,6 +66,9 @@ import {
 // REL-53. After the orphan and resume paths, the run deletes sign-ups left UNCONFIRMED for more than
 // UNCONFIRMED_SIGNUP_MAX_AGE_HOURS (unconfirmedSignUps.ts), under its own switch UNCONFIRMED_SIGNUP_CLEANUP_MODE (off, dry_run, delete), not
 // DRY_RUN. An abort above stops it too. Its counts are the summary's `unconfirmedSignUps` block; it never throws.
+// After the resume path, sign-ins that a completed deletion left in Cognito are deleted (leftoverSignIns.ts), under
+// their own switch LEFTOVER_SIGN_IN_CLEANUP_MODE (off, dry_run, delete), not DRY_RUN. An abort stops that too. Its
+// counts are the summary's `leftoverSignIns` block, and a deletion that fails there fails the run after the summary.
 // S17: the listing of the pool also counts the users created in the 24 hours before the run that are CONFIRMED
 // (SignUpsConfirmed, every run, 0 included), the funnel's other end next to PreSignUpCheck's SignUpAllowed. The
 // sign-up filter check's probes never confirm. No extra call: ListUsers returns UserStatus and UserCreateDate.
@@ -94,6 +98,7 @@ const USER_POOL_ID = config.userPoolId;
 // The statuses the Cognito restore filter drops (RUNBOOK section 8): the same test
 // decides which PII rows are tombstones here.
 const TOMBSTONE_DELETION_STATUSES = ["completed", "in_progress"] as const;
+const COMPLETED = "completed";
 const IN_PROGRESS = "in_progress";
 const FAILED = "failed";
 
@@ -120,6 +125,7 @@ type ScanState = {
   /** Users whose PII row is a deletion tombstone. */
   deletedUserIds: Set<string>;
   claims: DeletionClaim[];
+  completed: CompletedDeletion[];
 };
 
 const tableScans: TableScanConfig[] = [
@@ -141,7 +147,7 @@ async function scanDistinctUserIds(table: TableScanConfig, state: ScanState): Pr
       new ScanCommand({
         TableName: table.tableName,
         ProjectionExpression: table.collectDeletionState
-          ? "#pk, #deletionStatus, #deletionRequestedAt, #deletionError"
+          ? "#pk, #deletionStatus, #deletionRequestedAt, #deletionCompletedAt, #deletionError"
           : "#pk",
         ExpressionAttributeNames: {
           "#pk": table.partitionKey,
@@ -149,6 +155,7 @@ async function scanDistinctUserIds(table: TableScanConfig, state: ScanState): Pr
             ? {
                 "#deletionStatus": "deletionStatus",
                 "#deletionRequestedAt": "deletionRequestedAt",
+                "#deletionCompletedAt": "deletionCompletedAt",
                 "#deletionError": "deletionError",
               }
             : {}),
@@ -165,6 +172,9 @@ async function scanDistinctUserIds(table: TableScanConfig, state: ScanState): Pr
 
       const status = item.deletionStatus?.S?.trim();
       if (isDeletionTombstone(status)) state.deletedUserIds.add(userId);
+      if (status === COMPLETED) {
+        state.completed.push({ userId, deletionCompletedAt: item.deletionCompletedAt?.S || undefined });
+      }
       if (status === IN_PROGRESS || status === FAILED) {
         state.claims.push({
           userId,
@@ -423,7 +433,7 @@ export async function handler() {
   // Scan before listing Cognito: every user id in the scan was written by a
   // user who already existed, so a sign-up during the run cannot look orphaned.
   const allUserIds = new Set<string>();
-  const scanState: ScanState = { deletedUserIds: new Set<string>(), claims: [] };
+  const scanState: ScanState = { deletedUserIds: new Set<string>(), claims: [], completed: [] };
   const { deletedUserIds } = scanState;
   // Users with at least one row other than a tombstone. The PII table is scanned
   // first, so its tombstones are known before its rows are classified.
@@ -567,6 +577,14 @@ export async function handler() {
     resumed.push(await resumeDeletion(claim.userId));
   }
 
+  const leftoverSignIns = await cleanupLeftoverSignIns({
+    mode: leftoverSignInModeFromEnv(),
+    completedDeletions: scanState.completed,
+    cognitoUserIds,
+    deletion,
+    nowMs,
+  });
+
   const unconfirmedSignUps = await runUnconfirmedSignUpStep(USER_POOL_ID);
 
   const summary = {
@@ -607,21 +625,24 @@ export async function handler() {
       deletionRequestedAt: claim.deletionRequestedAt ?? null,
       deletionError: claim.deletionError ?? null,
     })),
+    leftoverSignIns,
     unconfirmedSignUps,
   };
 
   console.log("cleanupOrphanedUsers summary", summary);
 
-  // After the summary, so the run's report is complete: a failed resume fails the invocation and
-  // its async failure destination keeps a record.
-  const failedResumes = resumed.filter((entry) => entry.outcome === "failed");
+  // After the summary, so the run's report is complete: a failed resume, or a sign-in that could not be
+  // deleted, fails the invocation and its async failure destination keeps a record.
+  const failures: string[] = [];
+  const failedResumes = resumed.filter((entry) => entry.outcome === "failed").map((entry) => entry.userId);
   if (failedResumes.length > 0) {
-    throw new Error(
-      `cleanupOrphanedUsers: ${failedResumes.length} resumed deletion(s) failed: ${failedResumes
-        .map((entry) => entry.userId)
-        .join(", ")}`,
-    );
+    failures.push(`${failedResumes.length} resumed deletion(s) failed: ${failedResumes.join(", ")}`);
   }
+  const failedSignIns = leftoverSignIns.failed ?? [];
+  if (failedSignIns.length > 0) {
+    failures.push(`${failedSignIns.length} leftover sign-in(s) not deleted: ${failedSignIns.join(", ")}`);
+  }
+  if (failures.length > 0) throw new Error(`cleanupOrphanedUsers: ${failures.join("; ")}`);
 
   return summary;
 }

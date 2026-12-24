@@ -2,7 +2,7 @@ const https = require('https');
 const zlib = require('zlib');
 const synthetics = require('@aws/synthetics-puppeteer');
 const { SecretsManagerClient, GetSecretValueCommand } = require('@aws-sdk/client-secrets-manager');
-const { CognitoIdentityProviderClient, InitiateAuthCommand } = require('@aws-sdk/client-cognito-identity-provider');
+const { CognitoIdentityProviderClient, AdminInitiateAuthCommand } = require('@aws-sdk/client-cognito-identity-provider');
 const { CloudWatchClient, PutMetricDataCommand } = require('@aws-sdk/client-cloudwatch');
 
 const secrets = new SecretsManagerClient({});
@@ -243,9 +243,10 @@ const signInSmokeUser = async () => {
 
   let auth;
   try {
-    auth = await cognito.send(new InitiateAuthCommand({
+    auth = await cognito.send(new AdminInitiateAuthCommand({
+      UserPoolId: process.env.USER_POOL_ID,
       ClientId: process.env.USER_POOL_CLIENT_ID,
-      AuthFlow: 'USER_PASSWORD_AUTH',
+      AuthFlow: 'ADMIN_USER_PASSWORD_AUTH',
       AuthParameters: {
         USERNAME: username,
         PASSWORD: password,

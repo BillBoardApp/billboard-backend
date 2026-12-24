@@ -142,6 +142,7 @@ import {
   UNCONFIRMED_SIGNUP_CLEANUP_MODE,
   UNCONFIRMED_SIGNUP_MAX_AGE_HOURS,
   UNCONFIRMED_SIGNUP_MAX_DELETIONS_PER_RUN,
+  LEFTOVER_SIGN_IN_CLEANUP_MODE,
   VERIFICATION_LIMITS_MODE,
   VOTE_DAILY_CAP_MODE,
   VOTE_RESTAMP_MODE,
@@ -318,6 +319,8 @@ export class UserAPIServiceStack extends cdk.Stack {
         emailBody: VERIFICATION_EMAIL_BODY,
         emailStyle: cognito.VerificationEmailStyle.CODE,
       },
+      // A changed email address takes effect once its code is confirmed; until then the account keeps the old one.
+      keepOriginal: { email: true },
       accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
       mfa: cognito.Mfa.OPTIONAL,
       mfaSecondFactor: {
@@ -347,11 +350,12 @@ export class UserAPIServiceStack extends cdk.Stack {
       disableOAuth: true,
       preventUserExistenceErrors: true,
     });
-    // USER_PASSWORD_AUTH is needed only by the Synthetics canary, so it lives on its own client.
+    // The Synthetics canary signs in with a password through AdminInitiateAuth, which needs its role's IAM permission,
+    // so the flow lives on its own client and no client allows USER_PASSWORD_AUTH.
     const canaryUserPoolClient = userPool.addClient('BillboardCanaryClient', {
       userPoolClientName: 'BillboardCanaryClient',
       authFlows: {
-        userPassword: true,
+        adminUserPassword: true,
       },
       disableOAuth: true,
       preventUserExistenceErrors: true,
@@ -1366,6 +1370,8 @@ export class UserAPIServiceStack extends cdk.Stack {
         UNCONFIRMED_SIGNUP_MAX_AGE_HOURS: String(UNCONFIRMED_SIGNUP_MAX_AGE_HOURS),
         UNCONFIRMED_SIGNUP_MAX_DELETIONS_PER_RUN: String(UNCONFIRMED_SIGNUP_MAX_DELETIONS_PER_RUN),
         SIGNUP_FILTER_CHECK_ADDRESS,
+        // Sign-ins that a completed deletion left in Cognito, under their own switch too.
+        LEFTOVER_SIGN_IN_CLEANUP_MODE,
       },
       memorySize: 512,
       timeout: cdk.Duration.minutes(15),
@@ -1398,13 +1404,17 @@ export class UserAPIServiceStack extends cdk.Stack {
     // AdminDeleteUser to unconfirmed users: the handler re-reads each one (AdminGetUser) right before. The orphan path
     // never deletes a Cognito user. The deletion safety net's resume path does once DRY_RUN is 'false', and with this grant DRY_RUN is
     // the only thing that stops it (docs/RUNBOOK.md 8.1).
-    if (UNCONFIRMED_SIGNUP_CLEANUP_MODE === 'delete') {
+    // LEFTOVER_SIGN_IN_CLEANUP_MODE 'delete' needs AdminDeleteUser too: the handler deletes only a user whose tombstone
+    // still says the deletion completed.
+    if (UNCONFIRMED_SIGNUP_CLEANUP_MODE === 'delete' || LEFTOVER_SIGN_IN_CLEANUP_MODE === 'delete') {
       cleanupOrphanedUsers.fn.addToRolePolicy(
         new iam.PolicyStatement({
           actions: ['cognito-idp:AdminDeleteUser'],
           resources: [userPool.userPoolArn],
         })
       );
+    }
+    if (UNCONFIRMED_SIGNUP_CLEANUP_MODE === 'delete') {
       iam.Grant.addToPrincipal({
         grantee: this.cleanupOrphanedUsers,
         actions: ['dynamodb:DeleteItem'],
@@ -1785,6 +1795,7 @@ export class UserAPIServiceStack extends cdk.Stack {
 
     const canary = new UserApiCanary(this, 'UserApiSmokeCanary', {
       api: this.userApi,
+      userPool,
       userPoolClient: canaryUserPoolClient,
       smokeTestSecretName: props.smokeTestSecretName,
       smokeTestFixturesSecretName: props.smokeTestFixturesSecretName,

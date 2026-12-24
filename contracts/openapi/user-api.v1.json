@@ -829,6 +829,10 @@
             }
           },
           "401": { "$ref": "#/components/responses/Unauthorized" },
+          "413": {
+            "description": "MANIFEST_TOO_LARGE: the inline answer is over Lambda's 6 MiB response limit. Ask for a later updatedAfter, or for delivery=snapshot without updatedAfter",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } } }
+          },
           "500": { "$ref": "#/components/responses/InternalError" }
         },
         "x-billboard-handler": "services/src/handlers/fetchBillsManifest"

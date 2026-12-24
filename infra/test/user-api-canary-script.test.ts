@@ -31,7 +31,9 @@ interface CanaryFakes {
   httpsGets: unknown[][];
   /** Set to make GetSecretValue fail with an AWS-style error of this name. */
   secretError?: { name: string; message: string };
-  /** What InitiateAuth answers: a reply, or an AWS-style error to throw. */
+  /** The AdminInitiateAuth requests sent. */
+  signIns: unknown[];
+  /** What AdminInitiateAuth answers: a reply, or an AWS-style error to throw. */
   cognito: { reply?: Record<string, unknown>; error?: { name: string; message: string } };
   /** Set to make PutMetricData fail. */
   metricError?: Error;
@@ -47,6 +49,7 @@ const mockFakes: CanaryFakes = {
   snapshot: { status: 200, body: Buffer.from('{}') },
   httpsGets: [],
   secretError: undefined,
+  signIns: [],
   cognito: {},
   metricError: undefined,
 };
@@ -102,12 +105,13 @@ jest.mock(
   '@aws-sdk/client-cognito-identity-provider',
   () => ({
     CognitoIdentityProviderClient: class {
-      async send() {
+      async send(command: { input: unknown }) {
+        mockFakes.signIns.push(command.input);
         if (mockFakes.cognito.error) throw mockAwsError(mockFakes.cognito.error);
         return mockFakes.cognito.reply ?? { AuthenticationResult: { IdToken: 'fake-id-token' } };
       }
     },
-    InitiateAuthCommand: class {
+    AdminInitiateAuthCommand: class {
       constructor(public readonly input: unknown) {}
     },
   }),
@@ -199,6 +203,7 @@ const authenticatedReplies = (overrides: Record<string, HttpReply> = {}): Record
 
 const CANARY_ENV = {
   API_URL: 'https://abc123.execute-api.us-east-1.amazonaws.com/prod/',
+  USER_POOL_ID: 'pool-id',
   USER_POOL_CLIENT_ID: 'client-id',
   SMOKE_TEST_FIXTURES_SECRET_NAME: '',
   SMOKE_TEST_WRITE_CHECKS: 'false',
@@ -219,6 +224,7 @@ beforeEach(() => {
   mockFakes.snapshot = gzipSnapshot();
   mockFakes.httpsGets = [];
   mockFakes.secretError = undefined;
+  mockFakes.signIns = [];
   mockFakes.cognito = {};
   mockFakes.metricError = undefined;
   consoleOutput = [];
@@ -540,6 +546,19 @@ describe('a sign-in the test account or its secret cannot complete does not fail
     await runCanary();
     expect(stepNames()).toContain('auth-me');
     expect(metricNames()).toEqual([]);
+  });
+
+  test('signs in through AdminInitiateAuth on the canary client, with the account in the secret', async () => {
+    await runCanary();
+
+    expect(mockFakes.signIns).toEqual([
+      {
+        UserPoolId: 'pool-id',
+        ClientId: 'client-id',
+        AuthFlow: 'ADMIN_USER_PASSWORD_AUTH',
+        AuthParameters: { USERNAME: expect.any(String), PASSWORD: expect.any(String) },
+      },
+    ]);
   });
 
   test.each(['SOFTWARE_TOKEN_MFA', 'NEW_PASSWORD_REQUIRED', 'MFA_SETUP'])('a %s challenge instead of tokens', async (challenge) => {

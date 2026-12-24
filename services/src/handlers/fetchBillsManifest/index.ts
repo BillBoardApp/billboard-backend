@@ -35,6 +35,11 @@ import { isSyntheticEvent } from "../../shared/syntheticEvent";
 // from S3, with no such limit), so a client that wants wider windows with the facts filters the
 // snapshot instead.
 
+// An inline answer over that limit would fail as a Lambda error, so it is measured first
+// (fitsLambdaResponse) and answered 413 MANIFEST_TOO_LARGE: ask for a later updatedAfter, or for the
+// snapshot. When the inline answer was itself the fallback for a snapshot that could not be offered,
+// the client has nothing else to ask for, so that stays a 500.
+
 export const METRIC_NAMESPACE = "BillBoard/BillsManifest";
 export const DEFAULT_SNAPSHOT_KEY = "bills/manifest-v1.json";
 /** Lifetime of the presigned snapshot URL. */
@@ -45,6 +50,13 @@ export const FACTS_REQUESTED = "1";
 
 /** How long a read of the published companion groups is reused. */
 export const COMPANION_GROUPS_MAX_AGE_MS = 60_000;
+
+/** Lambda's limit on a synchronous response, in bytes: the whole result as JSON, with the body escaped in it. */
+export const LAMBDA_RESPONSE_LIMIT_BYTES = 6 * 1024 * 1024;
+
+/** Whether Lambda can return this result. */
+export const fitsLambdaResponse = (result: APIGatewayProxyResult): boolean =>
+  Buffer.byteLength(JSON.stringify(result), "utf8") <= LAMBDA_RESPONSE_LIMIT_BYTES;
 
 const ddb = new DynamoDBClient({});
 const manifestSource = billsManifestSourceFromEnv(ddb);
@@ -161,7 +173,8 @@ export async function handler(
   try {
     const updatedAfter = normalizeUpdatedAfter(event?.queryStringParameters?.updatedAfter ?? event?.updatedAfter);
 
-    if (!updatedAfter && event?.queryStringParameters?.delivery === "snapshot") {
+    const wantsSnapshot = !updatedAfter && event?.queryStringParameters?.delivery === "snapshot";
+    if (wantsSnapshot) {
       const pointer = await snapshotPointer();
       if (pointer) {
         return {
@@ -176,10 +189,18 @@ export async function handler(
     const withFacts = event?.queryStringParameters?.facts === FACTS_REQUESTED;
     const companionGroups = await readCompanionGroups();
     const manifest = await buildBillsManifest(manifestSource, { updatedAfter, companionGroups, withFacts });
+    const result = { statusCode: 200, headers: { ...JSON_HEADERS }, body: JSON.stringify(manifest) };
+    if (fitsLambdaResponse(result)) return result;
+    if (wantsSnapshot)
+      throw new Error("The snapshot is unavailable and the full manifest is too large to answer inline");
+    logger.warn("The bills manifest is too large to answer inline", { updatedAfter, count: manifest.count });
     return {
-      statusCode: 200,
+      statusCode: 413,
       headers: { ...JSON_HEADERS },
-      body: JSON.stringify(manifest),
+      body: JSON.stringify({
+        error: "MANIFEST_TOO_LARGE",
+        message: "Use a later updatedAfter, or delivery=snapshot without updatedAfter.",
+      }),
     };
   } catch (error) {
     logger.error("Failed to build the bills manifest", { error });

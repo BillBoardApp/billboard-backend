@@ -138,7 +138,7 @@ describe("countVoteWrite", () => {
         Key: { userId: { S: "user-1" } },
         UpdateExpression: "SET #voteDayCount = #voteDayCount + :one",
         ConditionExpression:
-          "#voteDay = :today AND (attribute_not_exists(#deletionStatus) OR (#deletionStatus <> :deletionInProgress AND #deletionStatus <> :deletionCompleted))",
+          "#voteDay >= :today AND (attribute_not_exists(#deletionStatus) OR (#deletionStatus <> :deletionInProgress AND #deletionStatus <> :deletionCompleted))",
         ExpressionAttributeNames: {
           "#voteDay": "voteDay",
           "#voteDayCount": "voteDayCount",
@@ -175,7 +175,7 @@ describe("countVoteWrite", () => {
       "SET #voteDay = :today, #voteDayCount = :one",
     ]);
     expect(fake.calls[1].ConditionExpression).toBe(
-      "(attribute_not_exists(#voteDay) OR #voteDay <> :today) AND (attribute_not_exists(#deletionStatus) OR (#deletionStatus <> :deletionInProgress AND #deletionStatus <> :deletionCompleted))",
+      "(attribute_not_exists(#voteDay) OR #voteDay < :today) AND (attribute_not_exists(#deletionStatus) OR (#deletionStatus <> :deletionInProgress AND #deletionStatus <> :deletionCompleted))",
     );
     expect(fake.state.row).toEqual({
       userId: { S: "user-1" },
@@ -218,11 +218,44 @@ describe("countVoteWrite", () => {
     const fake = fakePiiRow({ userId: { S: "user-1" }, voteDay: { S: YESTERDAY }, voteDayCount: { N: "9" } });
     fake.setBefore((callIndex) => {
       if (callIndex === 1) fake.state.row = { ...fake.state.row!, voteDay: { S: TODAY } };
-      if (callIndex === 2) fake.state.row = { ...fake.state.row!, voteDay: { S: "2026-10-09" } };
+      if (callIndex === 2) fake.state.row = { ...fake.state.row!, voteDay: { S: YESTERDAY } };
     });
 
     await expect(countVoteWrite(params(fake.db))).rejects.toBeInstanceOf(VoteDailyCapConflictError);
     expect(fake.calls).toHaveLength(3);
+  });
+
+  it("counts a request that started before midnight toward the new day, and never sets the day back", async () => {
+    const row = { userId: { S: "user-1" }, voteDay: { S: TODAY }, voteDayCount: { N: "41" } };
+    const fake = fakePiiRow(row);
+    const beforeMidnight = new Date(`${YESTERDAY}T23:59:59.990Z`);
+
+    await expect(countVoteWrite({ ...params(fake.db), now: beforeMidnight })).resolves.toMatchObject({
+      kind: "counted",
+      voteDayCount: 42,
+    });
+    await expect(countVoteWrite(params(fake.db))).resolves.toMatchObject({ kind: "counted", voteDayCount: 43 });
+
+    expect(fake.calls).toHaveLength(2);
+    expect(fake.state.row).toEqual({ ...row, voteDayCount: { N: "43" } });
+  });
+
+  it("keeps a full day full when a request from the day before arrives late (enforce)", async () => {
+    const fake = fakePiiRow({
+      userId: { S: "user-1" },
+      voteDay: { S: TODAY },
+      voteDayCount: { N: String(VOTE_DAILY_LIMIT) },
+    });
+    const log = jest.spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      const late = { ...params(fake.db), now: new Date(`${YESTERDAY}T23:59:59.990Z`), mode: "enforce" as const };
+      await expect(applyVoteDailyCap(late)).resolves.toMatchObject({ action: "refuse_limit" });
+      await expect(applyVoteDailyCap({ ...params(fake.db), mode: "enforce" })).resolves.toMatchObject({
+        action: "refuse_limit",
+      });
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it("rethrows any other DynamoDB error as it is", async () => {
