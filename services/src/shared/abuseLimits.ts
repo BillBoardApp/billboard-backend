@@ -25,6 +25,17 @@ export const ADDRESS_CHANGE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 /** `StreetClusterFlagged` is emitted when a street address holds more active claims than this. */
 export const STREET_CLUSTER_FLAG_THRESHOLD = 10;
 
+// ─── Places per building and block side (2026-12-23) ─────────────────────────
+
+/** Verified accounts without device proof at one building (the matched address without its unit). */
+export const MAX_OPEN_ACCOUNTS_PER_BUILDING = 8;
+/** Verified accounts without device proof on one side of a block. */
+export const MAX_OPEN_ACCOUNTS_PER_BLOCK = 24;
+/** Once a building or block side is full, this many more in each OPEN_PLACE_WINDOW_MS. */
+export const OPEN_PLACES_PER_WINDOW_BUILDING = 4;
+export const OPEN_PLACES_PER_WINDOW_BLOCK = 8;
+export const OPEN_PLACE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
 // ─── INT-04: App Attest (C3 3.1) ─────────────────────────────────────────────
 
 /** What appAttestConfigFromEnv uses when a variable is unset or out of range. */

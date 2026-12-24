@@ -806,11 +806,16 @@ describe("districtVerification handler", () => {
 
 const { __mockSqsSend: mockSqsSend } = jest.requireMock("@aws-sdk/client-sqs");
 const { evaluateCondition, conditionalCheckFailed } = require("./fixtures/dynamoCondition");
-const { addressClaimKeys } = require("../shared/addressClaims");
+const { addressClaimKeys, heldAddressClaimFromPii, releaseAddressClaim } = require("../shared/addressClaims");
 const {
   ADDRESS_CHANGE_WINDOW_MS,
   MAX_ADDRESS_CHANGES_PER_WINDOW,
+  MAX_OPEN_ACCOUNTS_PER_BLOCK,
+  MAX_OPEN_ACCOUNTS_PER_BUILDING,
   MAX_VERIFIED_ACCOUNTS_PER_ADDRESS,
+  OPEN_PLACES_PER_WINDOW_BLOCK,
+  OPEN_PLACES_PER_WINDOW_BUILDING,
+  OPEN_PLACE_WINDOW_MS,
   STREET_CLUSTER_FLAG_THRESHOLD,
 } = require("../shared/abuseLimits");
 const fs = require("fs");
@@ -838,7 +843,7 @@ const CLAIMS_TABLE = "VerifiedAddressClaims";
 const QUEUE_URL = "https://sqs.us-east-1.amazonaws.com/123456789012/RestampUserVotesQueue";
 const DAY_MS = 24 * 60 * 60 * 1000;
 const CAPPED_NEXT_STEP =
-  "This address already has the most verified accounts we allow. Your district is saved; your votes count with all users but not as verified.";
+  "We can't verify more accounts here right now. Your district is saved, but your votes count with all users, not as verified.";
 
 const validationError = (message: string) => Object.assign(new Error(message), { name: "ValidationException" });
 const clone = <T>(value: T): T => (value === undefined ? value : JSON.parse(JSON.stringify(value)));
@@ -1038,7 +1043,14 @@ const claimOf = (fake: FakeDb, keys: { unitKey: string }, userId: string) =>
 const piiOf = (fake: FakeDb, userId: string) => fake.get(PII_TABLE, { userId: { S: userId } });
 
 /** `congress`: the layer the geocoder answers on, 119 unless given. */
-type Place = { fields: Record<string, string>; matched: string; state: string; cd: string; congress?: number };
+type Place = {
+  fields: Record<string, string>;
+  matched: string;
+  state: string;
+  cd: string;
+  congress?: number;
+  tigerLine?: { tigerLineId: string; side: string };
+};
 const HOME: Place = {
   fields: { line1: "100 Main St", city: "Springfield", state: "IL", zip: "62701" },
   matched: "100 MAIN ST, SPRINGFIELD, IL, 62701",
@@ -1060,6 +1072,7 @@ const geocodeTo = (place: Place) =>
         addressMatches: [
           {
             matchedAddress: place.matched,
+            ...(place.tigerLine ? { tigerLine: place.tigerLine } : {}),
             addressComponents: { state: place.state },
             geographies: {
               [`${place.congress ?? 119}th Congressional Districts`]: [{ [`CD${place.congress ?? 119}FP`]: place.cd }],
@@ -1086,6 +1099,320 @@ const selectManually = async (sub: string, state: string, district: string) => {
   return { statusCode: response.statusCode, body: JSON.parse(response.body) };
 };
 const readVerification = async (sub: string) => JSON.parse((await handler(asUser(sub, { httpMethod: "GET" }))).body);
+
+describe("districtVerification places per building and block side", () => {
+  const ATTEST_TABLE = "AppAttest";
+  const LINE = { tigerLineId: "657091557", side: "L" };
+  const TOWER: Place = { ...HOME, tigerLine: LINE };
+  /** Another building on the same block side. */
+  const house = (number: number): Place => ({
+    ...HOME,
+    fields: { ...HOME.fields, line1: `${number} Main St` },
+    matched: `${number} MAIN ST, SPRINGFIELD, IL, 62701`,
+    tigerLine: LINE,
+  });
+  const WEEK_MS = OPEN_PLACE_WINDOW_MS;
+  let fake: FakeDb;
+  let logSpy: jest.SpyInstance;
+  let clock: number;
+  /** App Attest rows: each account's keys, and each key. */
+  let keysOf: Record<string, string[]>;
+  let attestKeys: Record<string, { environment?: string; status?: string; accountCount?: number }>;
+  let attestFailure: Error | undefined;
+
+  const placeRow = (key: string) => fake.get(CLAIMS_TABLE, { claimKey: { S: key }, member: { S: "#OPEN" } });
+  const openAt = (key: string) => Number(placeRow(key)?.open?.N ?? 0);
+  const buildingKey = (place: Place) => `S#${keysFor(place.matched, "").streetKey}`;
+  const blockKeyHash = saltedHash(`addr-block:v1:${LINE.tigerLineId}|${LINE.side}`);
+  const BLOCK = `B#${blockKeyHash}`;
+  const verifyUnit = (sub: string, unit: number | string, place = TOWER) =>
+    verifyAt(sub, place, { line2: `Apt ${unit}` });
+  const fillBuilding = async () => {
+    for (let index = 0; index < MAX_OPEN_ACCOUNTS_PER_BUILDING; index += 1) {
+      expect((await verifyUnit(`fill-${index}`, index)).body.verified).toBe(true);
+    }
+  };
+  const giveProof = (sub: string, key: (typeof attestKeys)[string] = {}) => {
+    keysOf[sub] = [`key-${sub}`];
+    attestKeys[`key-${sub}`] = key;
+  };
+  const streetLimitLines = () =>
+    logSpy.mock.calls
+      .map(([line]) => line)
+      .filter((line): line is string => typeof line === "string" && line.includes('"StreetLimitReached"'))
+      .map((line) => JSON.parse(line))
+      .map(({ scope, outcome }) => ({ scope, outcome }));
+
+  beforeEach(() => {
+    fake = createFakeDb();
+    keysOf = {};
+    attestKeys = {};
+    attestFailure = undefined;
+    clock = Date.parse("2026-12-01T12:00:00.000Z");
+    jest.useFakeTimers({ now: clock, doNotFake: ["setTimeout", "setImmediate", "nextTick", "queueMicrotask"] });
+    // The App Attest store makes its client at its first use; resetAllMocks (above) emptied the client factory.
+    jest.requireMock("@aws-sdk/client-dynamodb").DynamoDBClient.mockImplementation(() => ({ send: mockSend }));
+    mockSend.mockReset();
+    mockSend.mockImplementation(async (command: { constructor: { name: string }; input: DbInput }) => {
+      if (command.input.TableName !== ATTEST_TABLE) return fake.send(command);
+      if (attestFailure) throw attestFailure;
+      if (command.constructor.name === "QueryCommand") {
+        const sub = command.input.ExpressionAttributeValues![":pk"].S!.replace("USER#", "");
+        return { Items: (keysOf[sub] ?? []).map((key) => ({ sk: { S: `KEY#${key}` } })) };
+      }
+      const key = attestKeys[command.input.Key!.pk.S!.replace("KEY#", "")];
+      if (!key) return {};
+      return {
+        Item: {
+          publicKeySpki: { B: new Uint8Array([1]) },
+          environment: { S: key.environment ?? "production" },
+          status: { S: key.status ?? "active" },
+          accountCount: { N: String(key.accountCount ?? 1) },
+        },
+      };
+    });
+    mockSqsSend.mockReset();
+    mockSqsSend.mockResolvedValue({ MessageId: "m-1" });
+    global.fetch = jest.fn();
+    process.env.ADDRESS_CLAIMS_TABLE_NAME = CLAIMS_TABLE;
+    process.env.VOTE_RESTAMP_QUEUE_URL = QUEUE_URL;
+    process.env.APP_ATTEST_TABLE_NAME = ATTEST_TABLE;
+    process.env.VERIFICATION_LIMITS_MODE = "enforce";
+    process.env.STREET_LIMITS_MODE = "enforce";
+    logSpy = jest.spyOn(console, "log").mockImplementation(() => undefined);
+    jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    jest.spyOn(console, "error").mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    for (const name of [
+      "ADDRESS_CLAIMS_TABLE_NAME",
+      "VOTE_RESTAMP_QUEUE_URL",
+      "APP_ATTEST_TABLE_NAME",
+      "VERIFICATION_LIMITS_MODE",
+      "STREET_LIMITS_MODE",
+    ]) {
+      delete process.env[name];
+    }
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  it.each([undefined, "off", "on"])("stores and reads no place while the switch is %s", async (mode) => {
+    if (mode === undefined) delete process.env.STREET_LIMITS_MODE;
+    else process.env.STREET_LIMITS_MODE = mode;
+    for (let index = 0; index <= MAX_OPEN_ACCOUNTS_PER_BUILDING; index += 1) {
+      expect((await verifyUnit(`u${index}`, index)).body.verified).toBe(true);
+    }
+
+    expect(fake.rows(CLAIMS_TABLE).filter((row) => row.member.S === "#OPEN")).toEqual([]);
+    expect(JSON.stringify([...fake.rows(CLAIMS_TABLE), ...fake.rows(PII_TABLE)])).not.toContain(blockKeyHash);
+    expect(piiOf(fake, "u0")).not.toHaveProperty("addressPlaceOpen");
+    expect(mockSend.mock.calls.some(([{ input }]: [{ input: DbInput }]) => input.TableName === ATTEST_TABLE)).toBe(
+      false,
+    );
+  });
+
+  it("holds back the account after the last place in a building, whatever its unit", async () => {
+    await fillBuilding();
+    // The window opens with the first place past the limit; use up its allowance.
+    for (let index = 0; index < OPEN_PLACES_PER_WINDOW_BUILDING; index += 1) {
+      expect((await verifyUnit(`more-${index}`, `m${index}`)).body.verified).toBe(true);
+    }
+    logSpy.mockClear();
+
+    const refused = await verifyUnit("late", "z9");
+
+    expect(refused.statusCode).toBe(200);
+    expect(refused.body).toMatchObject({
+      verified: false,
+      method: "address_capped",
+      limitReason: "address_limit",
+      nextStep: CAPPED_NEXT_STEP,
+      resolved: { districtId: "IL-13" },
+    });
+    expect(openAt(buildingKey(TOWER))).toBe(MAX_OPEN_ACCOUNTS_PER_BUILDING + OPEN_PLACES_PER_WINDOW_BUILDING);
+    expect(piiOf(fake, "late")).not.toHaveProperty("addressPlaceOpen");
+    // A refused try does not use an address change.
+    expect(piiOf(fake, "late")).not.toHaveProperty("addressChangeLog");
+    expect(streetLimitLines()).toEqual([{ scope: "building", outcome: "capped" }]);
+  });
+
+  it("gives a full building its allowance again after the window, and not before", async () => {
+    await fillBuilding();
+    for (let index = 0; index < OPEN_PLACES_PER_WINDOW_BUILDING; index += 1) await verifyUnit(`a${index}`, `a${index}`);
+
+    jest.setSystemTime(clock + WEEK_MS - 1);
+    expect((await verifyUnit("early", "e")).body.verified).toBe(false);
+    jest.setSystemTime(clock + WEEK_MS);
+    for (let index = 0; index < OPEN_PLACES_PER_WINDOW_BUILDING; index += 1) {
+      expect((await verifyUnit(`b${index}`, `b${index}`)).body.verified).toBe(true);
+    }
+    expect((await verifyUnit("again", "g")).body.verified).toBe(false);
+  });
+
+  it("holds back the account after the last place on a block side, across buildings", async () => {
+    const total = MAX_OPEN_ACCOUNTS_PER_BLOCK + OPEN_PLACES_PER_WINDOW_BLOCK;
+    for (let index = 0; index < total; index += 1) {
+      expect((await verifyAt(`u${index}`, house(100 + 2 * index))).body.verified).toBe(true);
+    }
+    logSpy.mockClear();
+
+    expect((await verifyAt("late", house(900))).body.verified).toBe(false);
+    expect(streetLimitLines()).toEqual([{ scope: "block", outcome: "capped" }]);
+    expect(openAt(BLOCK)).toBe(total);
+    expect(openAt(buildingKey(house(900)))).toBe(0);
+    // The other side of the street is its own block side.
+    const across = { ...house(901), tigerLine: { ...LINE, side: "R" } };
+    expect((await verifyAt("across", across)).body.verified).toBe(true);
+  });
+
+  it("without a street segment, only the building counts", async () => {
+    expect((await verifyAt("u1", HOME)).body.verified).toBe(true);
+    expect(openAt(buildingKey(HOME))).toBe(1);
+    expect(fake.rows(CLAIMS_TABLE).some((row) => row.claimKey.S!.startsWith("B#"))).toBe(false);
+    expect(piiOf(fake, "u1")).toMatchObject({ addressPlaceOpen: { BOOL: true } });
+    expect(piiOf(fake, "u1")).not.toHaveProperty("verifiedBlockKey");
+  });
+
+  it("an account with device proof is verified in a full building and takes no place", async () => {
+    await fillBuilding();
+    for (let index = 0; index < OPEN_PLACES_PER_WINDOW_BUILDING; index += 1) await verifyUnit(`a${index}`, `a${index}`);
+    const before = [openAt(buildingKey(TOWER)), openAt(BLOCK)];
+    giveProof("resident");
+
+    expect((await verifyUnit("resident", "12c")).body.verified).toBe(true);
+    expect(emfMetricNames(logSpy)).not.toContain("DeviceProofReadFailed");
+    expect([openAt(buildingKey(TOWER)), openAt(BLOCK)]).toEqual(before);
+    expect(piiOf(fake, "resident")).not.toHaveProperty("addressPlaceOpen");
+    expect(piiOf(fake, "resident")).not.toHaveProperty("verifiedBlockKey");
+  });
+
+  it("device proof does not lift the limit per unit", async () => {
+    for (let index = 0; index <= MAX_VERIFIED_ACCOUNTS_PER_ADDRESS; index += 1) {
+      giveProof(`u${index}`);
+      expect((await verifyUnit(`u${index}`, 1)).body.verified).toBe(index < MAX_VERIFIED_ACCOUNTS_PER_ADDRESS);
+    }
+  });
+
+  it.each([
+    ["a development key", { environment: "development" }],
+    ["a revoked key", { status: "revoked" }],
+    ["a key with too many accounts", { accountCount: 4 }],
+  ])("%s is no device proof", async (_name, key) => {
+    giveProof("u1", key);
+    await verifyUnit("u1", 1);
+    expect(openAt(buildingKey(TOWER))).toBe(1);
+    expect(emfMetricNames(logSpy)).not.toContain("DeviceProofReadFailed");
+  });
+
+  it("treats a failed read of the device proof as none, and reports it", async () => {
+    giveProof("u1");
+    attestFailure = new Error("unavailable");
+    expect((await verifyUnit("u1", 1)).body.verified).toBe(true);
+    expect(openAt(buildingKey(TOWER))).toBe(1);
+    expect(emfMetricNames(logSpy)).toContain("DeviceProofReadFailed");
+  });
+
+  it("gives the places back when the same address is saved again with device proof", async () => {
+    await verifyUnit("u1", 1);
+    expect([openAt(buildingKey(TOWER)), openAt(BLOCK)]).toEqual([1, 1]);
+    giveProof("u1");
+
+    // Twice at once: the places are given back once.
+    await verifyUnit("u2", 2);
+    const both = await Promise.all([verifyUnit("u1", 1), verifyUnit("u1", 1)]);
+
+    expect(both.map(({ body }) => body.verified)).toEqual([true, true]);
+    expect([openAt(buildingKey(TOWER)), openAt(BLOCK)]).toEqual([1, 1]);
+    expect(piiOf(fake, "u1")).not.toHaveProperty("addressPlaceOpen");
+    expect(piiOf(fake, "u1")).not.toHaveProperty("verifiedBlockKey");
+    expect(claimOf(fake, keysFor(TOWER.matched, "1"), "u1")).toMatchObject({ open: { BOOL: false } });
+    expect(claimOf(fake, keysFor(TOWER.matched, "1"), "u1")).not.toHaveProperty("blockKey");
+  });
+
+  it("keeps the place on a move inside the building, even when it is full", async () => {
+    await fillBuilding();
+    for (let index = 0; index < OPEN_PLACES_PER_WINDOW_BUILDING; index += 1) await verifyUnit(`a${index}`, `a${index}`);
+    const before = [openAt(buildingKey(TOWER)), openAt(BLOCK)];
+
+    expect((await verifyUnit("fill-0", "new")).body.verified).toBe(true);
+    expect([openAt(buildingKey(TOWER)), openAt(BLOCK)]).toEqual(before);
+  });
+
+  it("moves the places on a move away, also after the switch is turned off", async () => {
+    await verifyUnit("u1", 1);
+    await verifyAt("u1", house(200));
+    expect([openAt(buildingKey(TOWER)), openAt(buildingKey(house(200))), openAt(BLOCK)]).toEqual([0, 1, 1]);
+
+    process.env.STREET_LIMITS_MODE = "off";
+    await verifyAt("u1", OTHER);
+    expect([openAt(buildingKey(house(200))), openAt(BLOCK)]).toEqual([0, 0]);
+    expect(piiOf(fake, "u1")).not.toHaveProperty("addressPlaceOpen");
+  });
+
+  it("gives the places back on a manual choice and on account deletion", async () => {
+    await verifyUnit("u1", 1);
+    await verifyUnit("u2", 2);
+    await selectManually("u1", "IL", "13");
+    expect([openAt(buildingKey(TOWER)), openAt(BLOCK)]).toEqual([1, 1]);
+    expect(piiOf(fake, "u1")).not.toHaveProperty("addressPlaceOpen");
+
+    const claim = heldAddressClaimFromPii(piiOf(fake, "u2"));
+    await expect(releaseAddressClaim({ db: fake, tableName: CLAIMS_TABLE, userId: "u2", claim })).resolves.toBe(
+      "released",
+    );
+    expect([openAt(buildingKey(TOWER)), openAt(BLOCK)]).toEqual([0, 0]);
+  });
+
+  it("the self-heal of a full unit gives back a deleted account's places", async () => {
+    for (let index = 0; index < MAX_VERIFIED_ACCOUNTS_PER_ADDRESS; index += 1) await verifyUnit(`u${index}`, 1);
+    fake.remove(PII_TABLE, { userId: { S: "u0" } });
+
+    expect((await verifyUnit("next", 1)).body.verified).toBe(true);
+    expect(openAt(buildingKey(TOWER))).toBe(MAX_VERIFIED_ACCOUNTS_PER_ADDRESS);
+    expect(openAt(BLOCK)).toBe(MAX_VERIFIED_ACCOUNTS_PER_ADDRESS);
+  });
+
+  it("parallel requests cannot pass the limit together", async () => {
+    await fillBuilding();
+    for (let index = 0; index < OPEN_PLACES_PER_WINDOW_BUILDING - 1; index += 1)
+      await verifyUnit(`a${index}`, `a${index}`);
+
+    const results = await Promise.all(["p1", "p2", "p3"].map((sub) => verifyUnit(sub, sub)));
+
+    expect(results.map(({ body }) => body.verified).filter(Boolean)).toHaveLength(1);
+    expect(openAt(buildingKey(TOWER))).toBe(MAX_OPEN_ACCOUNTS_PER_BUILDING + OPEN_PLACES_PER_WINDOW_BUILDING);
+  });
+
+  it.each([
+    ["STREET_LIMITS_MODE is watch", { STREET_LIMITS_MODE: "watch" }],
+    ["VERIFICATION_LIMITS_MODE is watch", { VERIFICATION_LIMITS_MODE: "watch" }],
+  ])("counts and reports but refuses nobody when %s", async (_name, environment) => {
+    Object.assign(process.env, environment);
+    const total = MAX_OPEN_ACCOUNTS_PER_BUILDING + OPEN_PLACES_PER_WINDOW_BUILDING + 1;
+    for (let index = 0; index < total; index += 1) {
+      expect((await verifyUnit(`u${index}`, index)).body.verified).toBe(true);
+    }
+    expect(openAt(buildingKey(TOWER))).toBe(total);
+    expect(streetLimitLines()).toEqual([{ scope: "building", outcome: "would_cap" }]);
+  });
+
+  it("a bad App Attest header never refuses the request", async () => {
+    geocodeTo(TOWER);
+    const response = await handler(
+      asUser("u1", {
+        httpMethod: "POST",
+        resource: "/district-verification",
+        headers: { "X-Billboard-App-Attest": "not-a-marker" },
+        body: JSON.stringify(TOWER.fields),
+      }),
+    );
+    expect(response.statusCode).toBe(200);
+    expect(JSON.parse(response.body).verified).toBe(true);
+    expect(openAt(buildingKey(TOWER))).toBe(1);
+  });
+});
 
 describe("districtVerification address claims and limits", () => {
   /** The verified-account cap per unit, the accounts that fill it, and the next account. */

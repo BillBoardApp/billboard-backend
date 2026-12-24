@@ -29,6 +29,7 @@ describe('lib/config/abuse-limits.ts', () => {
       APP_ATTEST_EXEMPT_GROUP: 'AppAttestExempt',
       VOTE_DAILY_CAP_MODE: 'enforce',
       VERIFICATION_LIMITS_MODE: 'enforce',
+      STREET_LIMITS_MODE: 'off',
       VOTE_RESTAMP_MODE: 'apply',
       SIGNUP_FILTER_MODE: 'enforce',
       SIGNUP_RATE_LIMIT_ACTION: 'block',

@@ -716,7 +716,7 @@
       "post": {
         "operationId": "submitDistrictVerification",
         "summary": "Verify the caller's congressional district",
-        "description": "With an address (line1, city, state, zip), geocodes it with the Census geocoder and marks the caller a likely constituent. With only state and district, records a self-attested district (not verified). The address itself is not stored; a salted one-way hash of the matched address and unit is kept to limit verified accounts per address. Both limits apply only when VERIFICATION_LIMITS_MODE is enforce: an address (matched address and unit) that already has the most verified accounts allowed (MAX_VERIFIED_ACCOUNTS_PER_ADDRESS) still gets a 200, with verified false, status self_attested, method address_capped and limitReason address_limit, so the district is saved but not as verified; and a change to a new address beyond MAX_ADDRESS_CHANGES_PER_WINDOW in the window gets 429 VERIFICATION_RATE_LIMITED.",
+        "description": "With an address (line1, city, state, zip), geocodes it with the Census geocoder and marks the caller a likely constituent. With only state and district, records a self-attested district (not verified). The address itself is not stored; a salted one-way hash of the matched address and unit is kept to limit verified accounts per address. Both limits apply only when VERIFICATION_LIMITS_MODE is enforce: an address (matched address and unit) that already has the most verified accounts allowed (MAX_VERIFIED_ACCOUNTS_PER_ADDRESS) still gets a 200, with verified false, status self_attested, method address_capped and limitReason address_limit, so the district is saved but not as verified. With STREET_LIMITS_MODE enforce the same answer is given when the building or the side of the block is full; an account that has used the app on a real device (App Attest) is not counted there and never held back by it, and a request may carry X-Billboard-App-Attest to show that. A missing or bad assertion never refuses the request. And a change to a new address beyond MAX_ADDRESS_CHANGES_PER_WINDOW in the window gets 429 VERIFICATION_RATE_LIMITED.",
         "tags": ["Account"],
         "requestBody": {
           "required": true,
@@ -1786,7 +1786,7 @@
           "status": { "type": "string", "description": "likely_constituent or self_attested." },
           "method": {
             "type": "string",
-            "description": "address_geocode, manual_state_district, or address_capped (INT-03: the address geocoded, but its address and unit already have the most verified accounts allowed, so the district is saved as self_attested and verified is false)."
+            "description": "address_geocode, manual_state_district, or address_capped (INT-03: the address geocoded, but its address and unit, building or side of the block already have the most verified accounts allowed, so the district is saved as self_attested and verified is false)."
           },
           "verifiedAt": { "type": "string", "format": "date-time" },
           "resolved": {

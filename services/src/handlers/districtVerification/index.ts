@@ -20,12 +20,14 @@ import {
   addressClaimKeys,
   adjustReleaseAfterCancellation,
   appendAddressChange,
+  clearClaimPlaceItem,
   heldAddressClaimFromPii,
   incrementCounterItem,
   nextAddressChangeAllowedAt,
   putClaimItem,
   readClaimCounters,
   releaseClaimParts,
+  releasePlaceParts,
   releaseStaleUnitClaims,
   restampMessageBody,
   sameVerificationStamp,
@@ -40,19 +42,35 @@ import {
   type HeldAddressClaim,
   type ReleaseOptions,
   type ReleaseRole,
+  type StreetSegment,
   type TransactionPart,
   type VerificationLimitsMode,
   type VerificationStamp,
 } from "../../shared/addressClaims";
+import {
+  PLACE_LIMITS,
+  blockPlaceKey,
+  readPlaces,
+  streetLimitsMode,
+  takePlace,
+  takePlaceItem,
+  type PlaceScope,
+  type StreetLimitsMode,
+} from "../../shared/addressPlaces";
 import {
   normalizeAdultStatus,
   normalizeDeletionStatus,
   toForbiddenResponse,
   writeEligibilityBlockReason,
 } from "../../shared/adultEligibility";
+import { appAttestConfigFromEnv } from "../../shared/appAttest/config";
+import { hasDeviceProof } from "../../shared/appAttest/deviceProof";
+import { evaluateRequestAttestation } from "../../shared/appAttest/evaluate";
+import { APP_ATTEST_HEADER, readHeader } from "../../shared/appAttest/wire";
 import { GEOCODER_VINTAGE_CURRENT, geocoderVintageFor } from "../../shared/districtLines";
 import { logger, type LambdaContextLike } from "../../shared/logger";
 import { emitEmbeddedMetric } from "../../shared/metrics";
+import { backoffDelayMs, sleep } from "../../shared/retry";
 
 const TABLE_NAME = process.env.TABLE_NAME!;
 const PARTITION_KEY = process.env.PARTITION_KEY!;
@@ -92,19 +110,25 @@ async function ensureHashSalt(): Promise<void> {
  * instead of failing the module:
  * - ADDRESS_CLAIMS_TABLE_NAME unset: no claims and no limits (the behaviour without address claims);
  * - VOTE_RESTAMP_QUEUE_URL unset: verification changes are not re-stamped onto existing votes;
- * - VERIFICATION_LIMITS_MODE: `enforce` caps and refuses; anything else is `watch`.
+ * - VERIFICATION_LIMITS_MODE: `enforce` caps and refuses; anything else is `watch`;
+ * - STREET_LIMITS_MODE (addressPlaces.ts): off unless `watch` or `enforce`. It needs the claims, and it only watches
+ *   while VERIFICATION_LIMITS_MODE does.
  */
 interface LimitsConfig {
   claimsTableName?: string;
   restampQueueUrl?: string;
   mode: VerificationLimitsMode;
+  streetMode: StreetLimitsMode;
 }
 
 function limitsConfig(): LimitsConfig {
+  const mode = verificationLimitsMode();
+  const streetMode = streetLimitsMode();
   return {
     claimsTableName: (process.env.ADDRESS_CLAIMS_TABLE_NAME ?? "").trim() || undefined,
     restampQueueUrl: (process.env.VOTE_RESTAMP_QUEUE_URL ?? "").trim() || undefined,
-    mode: verificationLimitsMode(),
+    mode,
+    streetMode: streetMode === "enforce" && mode !== "enforce" ? "watch" : streetMode,
   };
 }
 
@@ -112,12 +136,16 @@ const METRIC_ADDRESS_VERIFIED = "AddressVerified";
 const METRIC_ADDRESS_LIMIT_REACHED = "AddressLimitReached";
 const METRIC_REVERIFICATION_LIMIT_REACHED = "ReverificationLimitReached";
 const METRIC_STREET_CLUSTER_FLAGGED = "StreetClusterFlagged";
+/** A building or block side had no place left (addressPlaces.ts). */
+const METRIC_STREET_LIMIT_REACHED = "StreetLimitReached";
+/** The account's device proof could not be read; it was treated as having none. */
+const METRIC_DEVICE_PROOF_READ_FAILED = "DeviceProofReadFailed";
 const METRIC_IP_MISMATCH = "AddressVerifiedIpMismatch";
 const METRIC_GEOCODER_VINTAGE_FALLBACK = "GeocoderVintageFallback";
 const METRIC_RESTAMP_SKIPPED_DISTRICT_ONLY = "RestampSkippedDistrictOnly";
 
 const ADDRESS_CAPPED_NEXT_STEP =
-  "This address already has the most verified accounts we allow. Your district is saved; your votes count with all users but not as verified.";
+  "We can't verify more accounts here right now. Your district is saved, but your votes count with all users, not as verified.";
 const MANUAL_NEXT_STEP = "Add a full street address to verify district for representative delivery.";
 
 /** The stamp a capped or self-attested account gives its votes. */
@@ -161,6 +189,8 @@ type GeocodeResult = {
   districtId: string;
   /** The geocoder's `matchedAddress`, when the match carries one. */
   matchedAddress?: string;
+  /** The street segment and side the match lies on, when it names them. */
+  segment?: StreetSegment;
   /** The Congress the district comes from (CDSESSN, or the layer's number), and the vintage asked for. */
   congress?: string;
   vintage: string;
@@ -390,6 +420,15 @@ function matchedAddressOf(match: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value : undefined;
 }
 
+function segmentOf(match: unknown): StreetSegment | undefined {
+  const line = (match as { tigerLine?: { tigerLineId?: unknown; side?: unknown } } | null | undefined)?.tigerLine;
+  const id = String(line?.tigerLineId ?? "").trim();
+  const side = String(line?.side ?? "")
+    .trim()
+    .toUpperCase();
+  return id && side ? { id, side } : undefined;
+}
+
 async function resolveDistrictFromAddress(address: {
   line1: string;
   line2?: string;
@@ -497,6 +536,7 @@ function geocodeResultOf(answer: GeocoderAnswer, state: string | null): GeocodeR
     districtCode,
     districtId: `${state}-${districtCode}`,
     matchedAddress: matchedAddressOf(firstMatch),
+    segment: segmentOf(firstMatch),
     congress: session != null && String(session).trim() !== "" ? String(session).trim() : String(layer?.congress),
     vintage,
   };
@@ -616,7 +656,7 @@ async function readCallerState(userId: string): Promise<CallerState> {
       Key: { [PARTITION_KEY]: { S: userId } },
       ConsistentRead: true,
       ProjectionExpression:
-        "adultStatus, deletionStatus, constituentVerified, verificationStatus, resolvedState, resolvedDistrict, verifiedAddressKey, verifiedStreetKey, addressChangeLog",
+        "adultStatus, deletionStatus, constituentVerified, verificationStatus, resolvedState, resolvedDistrict, verifiedAddressKey, verifiedStreetKey, addressChangeLog, addressPlaceOpen, verifiedBlockKey",
     }),
   );
   const item = result.Item;
@@ -675,11 +715,16 @@ function throwIfWriteBlocked(caller: CallerState): void {
   if (reason) throw new WriteBlockedError(reason);
 }
 
-/** The write lands only if the account still holds the claim this request read (C2 3.3.3 step 8). */
+/** The write lands only if the account still holds the claim, and its place, that this request read (C2 3.3.3 step 8). */
 function heldClaimCondition(held: HeldAddressClaim | null): PiiCondition {
-  return held
-    ? { expression: "verifiedAddressKey = :prevAddressKey", values: { ":prevAddressKey": { S: held.unitKey } } }
-    : { expression: "attribute_not_exists(verifiedAddressKey)" };
+  if (!held) return { expression: "attribute_not_exists(verifiedAddressKey)" };
+  return {
+    expression: `verifiedAddressKey = :prevAddressKey AND ${held.open ? "addressPlaceOpen = :placeOpen" : "attribute_not_exists(addressPlaceOpen)"}`,
+    values: {
+      ":prevAddressKey": { S: held.unitKey },
+      ...(held.open ? { ":placeOpen": { BOOL: true } } : {}),
+    },
+  };
 }
 
 type WriteOutcome = "ok" | "pii_conflict";
@@ -723,13 +768,22 @@ async function writeReleasingClaim(
   throw new Error("districtVerification: releasing the address claim did not settle");
 }
 
-type ClaimRole = "unitCounter" | "newClaim" | "streetCounter" | ReleaseRole | "pii";
-type ClaimOutcome = "claimed" | "unit_full" | "pii_conflict";
+type ClaimRole = "unitCounter" | "newClaim" | "streetCounter" | PlaceRole | ReleaseRole | "pii";
+type PlaceRole = "buildingPlace" | "blockPlace";
+type ClaimOutcome =
+  /** `full`: the places that were full and were given anyway (watch). */
+  | { result: "claimed"; full: PlaceScope[] }
+  | { result: "unit_full" | "pii_conflict" }
+  | { result: "place_full"; full: PlaceScope[] };
+
+const CLAIM_ATTEMPTS = 8;
 
 /**
  * C2 3.3.3 step 6 in one transaction: count and claim the new unit (in enforce only while it has
  * fewer than 4 claims), count the street, release the previous claim, and write the UserPII row.
  * A move between units of one street address leaves the street counter unchanged.
+ * With `placeMode` (an account without device proof while STREET_LIMITS_MODE is on) it also takes a place at the
+ * building and on the block side, except where the released claim's own place is the same one and is kept.
  */
 async function claimAddress(input: {
   tableName: string;
@@ -737,16 +791,41 @@ async function claimAddress(input: {
   keys: AddressClaimKeys;
   held: HeldAddressClaim | null;
   mode: VerificationLimitsMode;
+  placeMode: Exclude<StreetLimitsMode, "off"> | null;
   nowIso: string;
   update: Update;
 }): Promise<ClaimOutcome> {
-  const { tableName, userId, keys, held, mode, nowIso, update } = input;
+  const { tableName, userId, keys, held, mode, placeMode, nowIso, update } = input;
+  const keepsBuilding = Boolean(placeMode && held?.open && held.streetKey === keys.streetKey);
+  const keepsBlock = Boolean(placeMode && held?.open && held.blockKey && held.blockKey === keys.blockKey);
+  const wanted: Array<{ scope: PlaceScope; role: PlaceRole; claimKey: string }> = [];
+  if (placeMode && !keepsBuilding) {
+    wanted.push({ scope: "building", role: "buildingPlace", claimKey: streetClaimKey(keys.streetKey) });
+  }
+  if (placeMode && keys.blockKey && !keepsBlock) {
+    wanted.push({ scope: "block", role: "blockPlace", claimKey: blockPlaceKey(keys.blockKey) });
+  }
   // True when the account already holds a claim row on this unit that its UserPII row does not
   // record (a hand edit or a partial restore): that row is already counted, so it is kept.
   let adoptExistingClaim = false;
   let release: ReleaseOptions | null = held ? { skipStreetCounter: !held.streetKey } : null;
 
-  for (let attempt = 0; attempt < 5; attempt += 1) {
+  if (release && keepsBuilding) release = { ...release, skipBuildingPlace: true };
+  if (release && keepsBlock) release = { ...release, skipBlockPlace: true };
+
+  for (let attempt = 0; attempt < CLAIM_ATTEMPTS; attempt += 1) {
+    const seen = await readPlaces(
+      db,
+      tableName,
+      wanted.map(({ claimKey }) => claimKey),
+    );
+    const taken = wanted.map((place) => {
+      const current = seen.get(place.claimKey);
+      return { ...place, current, ...takePlace(current, PLACE_LIMITS[place.scope], Date.parse(nowIso)) };
+    });
+    const full = taken.filter((place) => place.full).map(({ scope }) => scope);
+    if (placeMode === "enforce" && full.length > 0) return { result: "place_full", full };
+
     const sameStreet =
       !adoptExistingClaim &&
       held !== null &&
@@ -757,7 +836,16 @@ async function claimAddress(input: {
     if (!adoptExistingClaim) {
       const cap = mode === "enforce" ? MAX_VERIFIED_ACCOUNTS_PER_ADDRESS : undefined;
       parts.push({ role: "unitCounter", item: incrementCounterItem(tableName, unitClaimKey(keys.unitKey), cap) });
-      parts.push({ role: "newClaim", item: putClaimItem(tableName, keys.unitKey, userId, nowIso) });
+      parts.push({
+        role: "newClaim",
+        item: putClaimItem(
+          tableName,
+          keys.unitKey,
+          userId,
+          nowIso,
+          placeMode ? { blockKey: keys.blockKey } : undefined,
+        ),
+      });
       if (!sameStreet) {
         parts.push({ role: "streetCounter", item: incrementCounterItem(tableName, streetClaimKey(keys.streetKey)) });
       }
@@ -767,12 +855,15 @@ async function claimAddress(input: {
         ...releaseClaimParts(tableName, userId, held, sameStreet ? { ...release, skipStreetCounter: true } : release),
       );
     }
+    for (const { role, claimKey, current, next } of taken) {
+      parts.push({ role, item: takePlaceItem(tableName, claimKey, current, next) });
+    }
     parts.push({ role: "pii", item: { Update: update } });
 
     const result = await sendTransaction(db, parts);
-    if (result.ok) return "claimed";
+    if (result.ok) return { result: "claimed", full };
     const { failed } = result;
-    if (failed.has("pii")) return "pii_conflict";
+    if (failed.has("pii")) return { result: "pii_conflict" };
 
     let adjusted = false;
     if (failed.has("newClaim") && !adoptExistingClaim) {
@@ -783,7 +874,11 @@ async function claimAddress(input: {
     if (
       held &&
       release &&
-      (failed.has("prevClaim") || failed.has("prevUnitCounter") || failed.has("prevStreetCounter"))
+      (failed.has("prevClaim") ||
+        failed.has("prevUnitCounter") ||
+        failed.has("prevStreetCounter") ||
+        failed.has("prevBuildingPlace") ||
+        failed.has("prevBlockPlace"))
     ) {
       if (failed.has("prevClaim")) {
         logger.warn("The account's recorded address claim row is missing; verifying without releasing it");
@@ -792,13 +887,72 @@ async function claimAddress(input: {
       adjusted = true;
     }
     if (adjusted) continue;
-    if (failed.has("unitCounter")) return "unit_full";
+    if (failed.has("unitCounter")) return { result: "unit_full" };
+    if (failed.has("buildingPlace") || failed.has("blockPlace")) {
+      // Another account took or gave back a place in between: read them again.
+      await sleep(backoffDelayMs(attempt, { baseMs: 25, maxMs: 200 }));
+      continue;
+    }
     throw new Error(`districtVerification: unexpected claim condition failure (${[...failed].join(", ")})`);
   }
   throw new Error("districtVerification: the address claim did not settle");
 }
 
 // ─── Address mode ─────────────────────────────────────────────────────────────
+
+/**
+ * The same address again, now with device proof: writes the UserPII update and gives back the places the claim took,
+ * in one transaction. The row's condition includes the place, so two such requests cannot give it back twice.
+ */
+async function writeGivingBackPlace(
+  tableName: string,
+  userId: string,
+  held: HeldAddressClaim,
+  update: PiiUpdate,
+): Promise<WriteOutcome> {
+  const pii = piiUpdateInput(
+    userId,
+    { ...update, remove: [...update.remove, "addressPlaceOpen", "verifiedBlockKey"] },
+    heldClaimCondition(held),
+  );
+  let release: ReleaseOptions = {};
+  let claimHasPlace = true;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const parts: TransactionPart<ReleaseRole | "claimPlace" | "pii">[] = [
+      ...releasePlaceParts(tableName, held, release),
+      ...(claimHasPlace
+        ? [{ role: "claimPlace" as const, item: clearClaimPlaceItem(tableName, held.unitKey, userId) }]
+        : []),
+      { role: "pii", item: { Update: pii } },
+    ];
+    const result = await sendTransaction(db, parts);
+    if (result.ok) return "ok";
+    if (result.failed.has("pii")) return "pii_conflict";
+    if (result.failed.has("claimPlace")) claimHasPlace = false;
+    release = adjustReleaseAfterCancellation(release, result.failed) ?? release;
+  }
+  throw new Error("districtVerification: giving back the address place did not settle");
+}
+
+/**
+ * Whether the caller has device proof. A request that carries an App Attest assertion is checked first, before the
+ * geocode and before anything is counted, always in watch: a bad one never refuses the request, so the app has no
+ * reason to send it twice. A failed read counts as no proof.
+ */
+async function deviceProofOf(userId: string, event: APIGatewayProxyEvent): Promise<boolean> {
+  const config = appAttestConfigFromEnv();
+  if (!config.tableName) return false;
+  if (readHeader(event, APP_ATTEST_HEADER)) {
+    await evaluateRequestAttestation(event, userId, "district-verification", { config: { ...config, mode: "watch" } });
+  }
+  try {
+    return await hasDeviceProof(userId, config);
+  } catch (error) {
+    emitIntegrityMetric(METRIC_DEVICE_PROOF_READ_FAILED, {});
+    logger.warn("Could not read the account's device proof; treating it as having none", { error });
+    return false;
+  }
+}
 
 interface AddressVerificationInput {
   userId: string;
@@ -807,6 +961,8 @@ interface AddressVerificationInput {
   /** The matched address the claim keys hash (the geocoder's, else rebuilt from the request). */
   matchedAddress: string;
   unit: string;
+  /** The account has used the app on a real device (looked up only while STREET_LIMITS_MODE is on). */
+  deviceProof: boolean;
   claimedDistrict: string | null;
   districtClaimMatch: boolean | null;
   ip: string | null;
@@ -868,7 +1024,7 @@ function verifiedPiiUpdate(input: AddressVerificationInput): PiiUpdate {
 }
 
 /** The verified fields plus the new claim and the change log (step 6). */
-function claimingPiiUpdate(input: AddressVerificationInput, keys: AddressClaimKeys): PiiUpdate {
+function claimingPiiUpdate(input: AddressVerificationInput, keys: AddressClaimKeys, takesPlace: boolean): PiiUpdate {
   const update = verifiedPiiUpdate(input);
   update.set.push(
     "verifiedAddressKey = :verifiedAddressKey",
@@ -877,6 +1033,18 @@ function claimingPiiUpdate(input: AddressVerificationInput, keys: AddressClaimKe
   );
   update.values[":verifiedAddressKey"] = { S: keys.unitKey };
   update.values[":verifiedStreetKey"] = { S: keys.streetKey };
+  if (takesPlace) {
+    update.set.push("addressPlaceOpen = :takesPlace");
+    update.values[":takesPlace"] = { BOOL: true };
+  } else {
+    update.remove.push("addressPlaceOpen");
+  }
+  if (takesPlace && keys.blockKey) {
+    update.set.push("verifiedBlockKey = :verifiedBlockKey");
+    update.values[":verifiedBlockKey"] = { S: keys.blockKey };
+  } else {
+    update.remove.push("verifiedBlockKey");
+  }
   update.values[":addressChangeLog"] = {
     L: appendAddressChange(input.caller.addressChangeLog, input.nowIso).map((entry) => ({ S: entry })),
   };
@@ -897,7 +1065,14 @@ function cappedPiiUpdate(input: AddressVerificationInput): PiiUpdate {
       "ipStateConsistency = :ipStateConsistency",
       "updatedAt = :updatedAt",
     ],
-    remove: ["resolvedState", "resolvedDistrict", "verifiedAddressKey", "verifiedStreetKey"],
+    remove: [
+      "resolvedState",
+      "resolvedDistrict",
+      "verifiedAddressKey",
+      "verifiedStreetKey",
+      "addressPlaceOpen",
+      "verifiedBlockKey",
+    ],
     values: {
       ":verificationStatus": { S: "self_attested" },
       ":verificationMethod": { S: "address_capped" },
@@ -1013,6 +1188,11 @@ async function enqueueRestamp(userId: string, queueUrl: string | undefined): Pro
   );
 }
 
+/** StreetLimitReached for each full place: `capped` (refused) or `would_cap` (watch). */
+function reportFullPlaces(full: readonly PlaceScope[], outcome: "capped" | "would_cap"): void {
+  for (const scope of full) emitIntegrityMetric(METRIC_STREET_LIMIT_REACHED, { scope, outcome });
+}
+
 /** Emits StreetClusterFlagged and (watch) AddressLimitReached from the counters after a new claim. */
 async function reportNewClaim(tableName: string, keys: AddressClaimKeys, mode: VerificationLimitsMode): Promise<void> {
   emitIntegrityMetric(METRIC_ADDRESS_VERIFIED, { verificationLimitsMode: mode });
@@ -1089,9 +1269,15 @@ async function verifyAddressWithLimits(
   config: LimitsConfig & { claimsTableName: string },
 ): Promise<APIGatewayProxyResult> {
   const { userId, nowIso } = initial;
-  const { claimsTableName: tableName, mode } = config;
+  const { claimsTableName: tableName, mode, streetMode } = config;
+  const placeMode = streetMode === "off" || initial.deviceProof ? null : streetMode;
   const nowMs = Date.parse(nowIso);
-  const keys = addressClaimKeys(initial.matchedAddress, initial.unit, toHash);
+  const keys = addressClaimKeys(
+    initial.matchedAddress,
+    initial.unit,
+    toHash,
+    placeMode ? initial.geocode.segment : undefined,
+  );
   const verifiedStamp = verifiedStampFor(initial.geocode);
 
   let input = initial;
@@ -1124,7 +1310,10 @@ async function verifyAddressWithLimits(
     if (held?.unitKey === keys.unitKey) {
       const districtOnly = onlyDistrictDiffers(input.caller.stamp, verifiedStamp) && onLinesAfter119th(input.geocode);
       await queueRestampIf(changesTo(verifiedStamp) && !districtOnly);
-      const outcome = await writePii(piiUpdateInput(userId, verifiedPiiUpdate(input), heldClaimCondition(held)));
+      const outcome =
+        input.deviceProof && held.open
+          ? await writeGivingBackPlace(tableName, userId, held, verifiedPiiUpdate(input))
+          : await writePii(piiUpdateInput(userId, verifiedPiiUpdate(input), heldClaimCondition(held)));
       if (outcome === "pii_conflict") {
         await reread();
         continue;
@@ -1162,20 +1351,21 @@ async function verifyAddressWithLimits(
     await queueRestampIf(changesTo(verifiedStamp) || (mode === "enforce" && changesTo(UNVERIFIED_STAMP)));
 
     // Step 6.
-    const update = piiUpdateInput(userId, claimingPiiUpdate(input, keys), heldClaimCondition(held));
-    const outcome = await claimAddress({ tableName, userId, keys, held, mode, nowIso, update });
-    if (outcome === "claimed") {
+    const update = piiUpdateInput(userId, claimingPiiUpdate(input, keys, placeMode !== null), heldClaimCondition(held));
+    const outcome = await claimAddress({ tableName, userId, keys, held, mode, placeMode, nowIso, update });
+    if (outcome.result === "claimed") {
+      reportFullPlaces(outcome.full, "would_cap");
       await reportNewClaim(tableName, keys, mode);
       finishAddressWrite(input, mode, "verified");
       return json(200, verifiedBody(input));
     }
-    if (outcome === "pii_conflict") {
+    if (outcome.result === "pii_conflict") {
       await reread();
       continue;
     }
 
     // Step 7 (enforce only): the unit is full. Release claims of deleted accounts once, retry.
-    if (!selfHealed) {
+    if (outcome.result === "unit_full" && !selfHealed) {
       selfHealed = true;
       const healed = await releaseStaleUnitClaims({
         db,
@@ -1188,7 +1378,8 @@ async function verifyAddressWithLimits(
       if (healed.released > 0) continue;
     }
 
-    // Still full: save the district as self-attested and release the previous claim.
+    // Still full, or no place at the building or block side: save the district as self-attested and release the
+    // previous claim.
     const capped = await writeReleasingClaim(
       tableName,
       userId,
@@ -1199,7 +1390,8 @@ async function verifyAddressWithLimits(
       await reread();
       continue;
     }
-    emitIntegrityMetric(METRIC_ADDRESS_LIMIT_REACHED, { verificationLimitsMode: mode, outcome: "capped" });
+    if (outcome.result === "place_full") reportFullPlaces(outcome.full, "capped");
+    else emitIntegrityMetric(METRIC_ADDRESS_LIMIT_REACHED, { verificationLimitsMode: mode, outcome: "capped" });
     finishAddressWrite(input, mode, "capped");
     return json(200, cappedBody(input));
   }
@@ -1279,7 +1471,7 @@ async function selectDistrictManually(
     } else {
       const withoutClaim: PiiUpdate = {
         ...update,
-        remove: [...update.remove, "verifiedAddressKey", "verifiedStreetKey"],
+        remove: [...update.remove, "verifiedAddressKey", "verifiedStreetKey", "addressPlaceOpen", "verifiedBlockKey"],
       };
       outcome = await writeReleasingClaim(
         config.claimsTableName,
@@ -1316,6 +1508,8 @@ async function handlePost(userId: string, event: APIGatewayProxyEvent, caller: C
       });
     }
 
+    const deviceProof =
+      config.claimsTableName && config.streetMode !== "off" ? await deviceProofOf(userId, event) : false;
     const { result: geocodeResult, attempts } = await resolveDistrictFromAddress({
       line1,
       line2,
@@ -1366,6 +1560,7 @@ async function handlePost(userId: string, event: APIGatewayProxyEvent, caller: C
       geocode: geocodeResult,
       matchedAddress,
       unit: unitFromAddressLines(line1, line2),
+      deviceProof,
       claimedDistrict,
       districtClaimMatch,
       ip,

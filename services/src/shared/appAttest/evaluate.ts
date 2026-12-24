@@ -54,7 +54,7 @@ export type AppAttestOutcome =
   | "error";
 /** Sign-up adds `admin` (AdminCreateUser, never checked) and `other` (any other trigger source). */
 export type SignUpOutcome = AppAttestOutcome | "admin" | "other";
-export type AppAttestRoute = "feedback" | "signup";
+export type AppAttestRoute = "feedback" | "signup" | "district-verification";
 
 /** The codes a blocked request or sign-up carries (contracts/README.md "App Attest (INT-04)"). */
 export type AppAttestBlockCode =

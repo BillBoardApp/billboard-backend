@@ -18,6 +18,7 @@ import {
   DynamoDBClient,
   GetItemCommand,
   PutItemCommand,
+  QueryCommand,
   TransactWriteItemsCommand,
   UpdateItemCommand,
   type AttributeValue,
@@ -300,6 +301,33 @@ export class AppAttestStore {
     const item = result?.Item;
     if (!item) return null;
     return { firstSeenAt: item.firstSeenAt?.S, lastSeenAt: item.lastSeenAt?.S };
+  }
+
+  /** The account's bindings (its `USER#<sub>` partition), strongly consistent. Needs dynamodb:Query. */
+  async listBindings(userId: string, options: CallOptions = {}): Promise<Array<{ keyId: string } & StoredBinding>> {
+    const bindings: Array<{ keyId: string } & StoredBinding> = [];
+    let startKey: Record<string, AttributeValue> | undefined;
+    do {
+      const page: { Items?: Record<string, AttributeValue>[]; LastEvaluatedKey?: Record<string, AttributeValue> } =
+        await this.send(
+          new QueryCommand({
+            TableName: this.tableName,
+            KeyConditionExpression: "#pk = :pk AND begins_with(#sk, :prefix)",
+            ExpressionAttributeNames: { "#pk": "pk", "#sk": "sk" },
+            ExpressionAttributeValues: { ":pk": { S: userPartitionKey(userId) }, ":prefix": { S: "KEY#" } },
+            ProjectionExpression: "#sk, firstSeenAt, lastSeenAt",
+            ConsistentRead: true,
+            ExclusiveStartKey: startKey,
+          }),
+          options,
+        );
+      for (const item of page.Items ?? []) {
+        const keyId = item.sk?.S?.slice("KEY#".length);
+        if (keyId) bindings.push({ keyId, firstSeenAt: item.firstSeenAt?.S, lastSeenAt: item.lastSeenAt?.S });
+      }
+      startKey = page.LastEvaluatedKey;
+    } while (startKey);
+    return bindings;
   }
 
   async refreshBinding(input: { userId: string; keyId: string; now: Date }, options: CallOptions = {}) {

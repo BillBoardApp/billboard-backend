@@ -13,6 +13,7 @@ import {
   MAX_VERIFIED_ACCOUNTS_PER_ADDRESS,
   STREET_CLUSTER_FLAG_THRESHOLD,
 } from "./abuseLimits";
+import { blockPlaceKey, releasePlaceItem } from "./addressPlaces";
 import { normalizeDeletionStatus } from "./adultEligibility";
 import { logger } from "./logger";
 import { backoffDelayMs, sleep } from "./retry";
@@ -28,9 +29,11 @@ import { backoffDelayMs, sleep } from "./retry";
  * - `S#<streetKey>` / `#COUNT`: `n`, the active claims across every unit of the street address.
  * The keys are salted one-way hashes; neither the address nor the unit is stored. A claim and its
  * two counters always change in one transaction, so the counters equal the claims.
+ * A claim that took a place at its building and block side (addressPlaces.ts) also has `open` and, when the match
+ * named its street segment, `blockKey`.
  *
  * The account's current claim is mirrored on its UserPII row (`verifiedAddressKey`,
- * `verifiedStreetKey`), with `addressChangeLog` (the times of its last MAX_ADDRESS_CHANGES_PER_WINDOW address
+ * `verifiedStreetKey`, and for a claim with a place `addressPlaceOpen` and `verifiedBlockKey`), with `addressChangeLog` (the times of its last MAX_ADDRESS_CHANGES_PER_WINDOW address
  * changes).
  *
  * Used by DistrictVerification (claims, limits, self-heal), RestampUserVotes (the vote stamp) and
@@ -57,7 +60,13 @@ export const ADDRESS_CLAIM_USER_PREFIX = "USER#";
 const COUNTER_ATTRIBUTE = "n";
 
 /** UserPII attributes that describe the account's address claim (X5 removes them at deletion). */
-export const ADDRESS_CLAIM_PII_ATTRIBUTES = ["verifiedAddressKey", "verifiedStreetKey", "addressChangeLog"] as const;
+export const ADDRESS_CLAIM_PII_ATTRIBUTES = [
+  "verifiedAddressKey",
+  "verifiedStreetKey",
+  "addressChangeLog",
+  "addressPlaceOpen",
+  "verifiedBlockKey",
+] as const;
 
 /** Delay on the re-stamp message, so the verification write lands before the worker reads it. */
 export const RESTAMP_MESSAGE_DELAY_SECONDS = 10;
@@ -141,6 +150,14 @@ export interface AddressClaimKeys {
   unitKey: string;
   /** Hash of the matched address alone: every unit of the street address. */
   streetKey: string;
+  /** Hash of the street segment and side the Census Bureau matched; absent when the match names none. */
+  blockKey?: string;
+}
+
+/** The street segment a geocoder match lies on, and its side. */
+export interface StreetSegment {
+  id: string;
+  side: string;
 }
 
 /**
@@ -151,11 +168,13 @@ export function addressClaimKeys(
   matchedAddress: string,
   unit: string,
   hash: (value: string) => string,
+  segment?: StreetSegment,
 ): AddressClaimKeys {
   const matched = normalizeMatchedAddress(matchedAddress);
   return {
     unitKey: hash(`addr-unit:v1:${matched}|${unit}`),
     streetKey: hash(`addr-street:v1:${matched}`),
+    ...(segment ? { blockKey: hash(`addr-block:v1:${segment.id}|${segment.side}`) } : {}),
   };
 }
 
@@ -175,6 +194,9 @@ export interface HeldAddressClaim {
   unitKey: string;
   /** Absent only on a row written by hand; the street counter is then left alone. */
   streetKey?: string;
+  /** The claim took a place at its building and, with a blockKey, on its block side. */
+  open?: true;
+  blockKey?: string;
 }
 
 /** The claim recorded on a UserPII item (`verifiedAddressKey`, `verifiedStreetKey`), or null. */
@@ -182,8 +204,14 @@ export function heldAddressClaimFromPii(item: Item | null | undefined): HeldAddr
   const unitKey = item?.verifiedAddressKey?.S;
   if (!unitKey) return null;
   const streetKey = item?.verifiedStreetKey?.S;
-  return streetKey ? { unitKey, streetKey } : { unitKey };
+  return { unitKey, ...(streetKey ? { streetKey } : {}), ...placeOf(item?.addressPlaceOpen, item?.verifiedBlockKey) };
 }
+
+const placeOf = (
+  open: AttributeValue | undefined,
+  blockKey: AttributeValue | undefined,
+): Pick<HeldAddressClaim, "open" | "blockKey"> =>
+  open?.BOOL === true ? { open: true, ...(blockKey?.S ? { blockKey: blockKey.S } : {}) } : {};
 
 const isTimestamp = (value: unknown): value is string =>
   typeof value === "string" && Number.isFinite(Date.parse(value));
@@ -345,14 +373,39 @@ export function decrementCounterItem(tableName: string, claimKey: string): Trans
   };
 }
 
-/** Puts the account's claim on a unit; fails when it already holds one there. */
-export function putClaimItem(tableName: string, unitKey: string, userId: string, claimedAt: string): TransactWriteItem {
+/** Puts the account's claim on a unit, with the place it took, if any; fails when it already holds one there. */
+export function putClaimItem(
+  tableName: string,
+  unitKey: string,
+  userId: string,
+  claimedAt: string,
+  place?: { blockKey?: string },
+): TransactWriteItem {
   return {
     Put: {
       TableName: tableName,
-      Item: { ...claimTableKey(unitClaimKey(unitKey), userClaimMember(userId)), claimedAt: { S: claimedAt } },
+      Item: {
+        ...claimTableKey(unitClaimKey(unitKey), userClaimMember(userId)),
+        claimedAt: { S: claimedAt },
+        ...(place ? { open: { BOOL: true } } : {}),
+        ...(place?.blockKey ? { blockKey: { S: place.blockKey } } : {}),
+      },
       ConditionExpression: "attribute_not_exists(#m)",
       ExpressionAttributeNames: { "#m": ADDRESS_CLAIM_SORT_KEY },
+    },
+  };
+}
+
+/** Records on the account's claim that it no longer has a place; fails when there is no such claim with one. */
+export function clearClaimPlaceItem(tableName: string, unitKey: string, userId: string): TransactWriteItem {
+  return {
+    Update: {
+      TableName: tableName,
+      Key: claimTableKey(unitClaimKey(unitKey), userClaimMember(userId)),
+      UpdateExpression: "SET #open = :false REMOVE #block",
+      ConditionExpression: "#open = :true",
+      ExpressionAttributeNames: { "#open": "open", "#block": "blockKey" },
+      ExpressionAttributeValues: { ":false": { BOOL: false }, ":true": { BOOL: true } },
     },
   };
 }
@@ -369,16 +422,44 @@ export function deleteClaimItem(tableName: string, unitKey: string, userId: stri
   };
 }
 
-export type ReleaseRole = "prevClaim" | "prevUnitCounter" | "prevStreetCounter";
+export type ReleaseRole =
+  | "prevClaim"
+  | "prevUnitCounter"
+  | "prevStreetCounter"
+  | "prevBuildingPlace"
+  | "prevBlockPlace";
 
 export interface ReleaseOptions {
   /** Leave the unit counter alone (it is already 0: counter drift). */
   skipUnitCounter?: boolean;
   /** Leave the street counter alone (drift, no street key, or the caller nets it out itself). */
   skipStreetCounter?: boolean;
+  /** Leave the place at the building or block side alone (drift, or the new claim keeps it). */
+  skipBuildingPlace?: boolean;
+  skipBlockPlace?: boolean;
 }
 
-/** The parts that release a claim: delete it, then decrement its unit and street counters. */
+/** The parts that give back the places a claim took; none for a claim without one. */
+export function releasePlaceParts(
+  tableName: string,
+  claim: HeldAddressClaim,
+  options: ReleaseOptions = {},
+): TransactionPart<ReleaseRole>[] {
+  if (!claim.open) return [];
+  const parts: TransactionPart<ReleaseRole>[] = [];
+  if (!options.skipBuildingPlace && claim.streetKey) {
+    parts.push({ role: "prevBuildingPlace", item: releasePlaceItem(tableName, streetClaimKey(claim.streetKey)) });
+  }
+  if (!options.skipBlockPlace && claim.blockKey) {
+    parts.push({ role: "prevBlockPlace", item: releasePlaceItem(tableName, blockPlaceKey(claim.blockKey)) });
+  }
+  return parts;
+}
+
+/**
+ * The parts that release a claim: delete it, decrement its unit and street counters, and give back its places. Every
+ * path that ends a claim (a move, a manual choice, a deletion, the self-heal) goes through here.
+ */
 export function releaseClaimParts(
   tableName: string,
   userId: string,
@@ -394,7 +475,7 @@ export function releaseClaimParts(
   if (!options.skipStreetCounter && claim.streetKey) {
     parts.push({ role: "prevStreetCounter", item: decrementCounterItem(tableName, streetClaimKey(claim.streetKey)) });
   }
-  return parts;
+  return [...parts, ...releasePlaceParts(tableName, claim, options)];
 }
 
 /**
@@ -409,15 +490,20 @@ export function adjustReleaseAfterCancellation(
   if (failed.has("prevClaim")) return null;
   const unitDrift = failed.has("prevUnitCounter");
   const streetDrift = failed.has("prevStreetCounter");
-  if (unitDrift || streetDrift) {
+  const buildingDrift = failed.has("prevBuildingPlace");
+  const blockDrift = failed.has("prevBlockPlace");
+  if (unitDrift || streetDrift || buildingDrift || blockDrift) {
     logger.warn("Address claim counter drift: a counter was already 0; releasing the claim without it", {
       unitCounter: unitDrift,
       streetCounter: streetDrift,
+      ...(buildingDrift || blockDrift ? { buildingPlace: buildingDrift, blockPlace: blockDrift } : {}),
     });
   }
   return {
     skipUnitCounter: Boolean(options.skipUnitCounter) || unitDrift,
     skipStreetCounter: Boolean(options.skipStreetCounter) || streetDrift,
+    ...(options.skipBuildingPlace || buildingDrift ? { skipBuildingPlace: true } : {}),
+    ...(options.skipBlockPlace || blockDrift ? { skipBlockPlace: true } : {}),
   };
 }
 
@@ -475,28 +561,36 @@ export async function addressClaimExists(input: {
 
 // ─── Reads and the self-heal ──────────────────────────────────────────────────
 
-/** The user IDs holding a claim on a unit (Query `U#<unit>`, members beginning `USER#`). */
-export async function listUnitClaimants(db: Db, tableName: string, unitKey: string): Promise<string[]> {
-  const userIds: string[] = [];
+type UnitClaim = { userId: string } & Pick<HeldAddressClaim, "open" | "blockKey">;
+
+/** The claims on a unit (Query `U#<unit>`, members beginning `USER#`): who holds each, and its place. */
+export async function listUnitClaims(db: Db, tableName: string, unitKey: string): Promise<UnitClaim[]> {
+  const claims: UnitClaim[] = [];
   let startKey: Item | undefined;
   do {
     const page = await db.send(
       new QueryCommand({
         TableName: tableName,
         KeyConditionExpression: "#k = :k AND begins_with(#m, :prefix)",
-        ExpressionAttributeNames: { "#k": ADDRESS_CLAIM_PARTITION_KEY, "#m": ADDRESS_CLAIM_SORT_KEY },
+        ExpressionAttributeNames: {
+          "#k": ADDRESS_CLAIM_PARTITION_KEY,
+          "#m": ADDRESS_CLAIM_SORT_KEY,
+          "#open": "open",
+          "#block": "blockKey",
+        },
         ExpressionAttributeValues: { ":k": { S: unitClaimKey(unitKey) }, ":prefix": { S: ADDRESS_CLAIM_USER_PREFIX } },
-        ProjectionExpression: "#m",
+        ProjectionExpression: "#m, #open, #block",
         ExclusiveStartKey: startKey,
       }),
     );
     for (const item of page.Items ?? []) {
       const member = item[ADDRESS_CLAIM_SORT_KEY]?.S;
-      if (member?.startsWith(ADDRESS_CLAIM_USER_PREFIX)) userIds.push(member.slice(ADDRESS_CLAIM_USER_PREFIX.length));
+      if (!member?.startsWith(ADDRESS_CLAIM_USER_PREFIX)) continue;
+      claims.push({ userId: member.slice(ADDRESS_CLAIM_USER_PREFIX.length), ...placeOf(item.open, item.blockKey) });
     }
     startKey = page.LastEvaluatedKey;
   } while (startKey);
-  return userIds;
+  return claims;
 }
 
 /** Counter values (`n`, 0 when the row is missing) for the given claim keys, in one BatchGetItem. */
@@ -594,15 +688,19 @@ export async function releaseStaleUnitClaims(input: {
   streetKey: string;
 }): Promise<{ claimants: number; released: number }> {
   const { db, tableName, pii, unitKey, streetKey } = input;
-  const claimants = await listUnitClaimants(db, tableName, unitKey);
+  const claimants = await listUnitClaims(db, tableName, unitKey);
   if (claimants.length === 0) return { claimants: 0, released: 0 };
 
-  const states = await claimantStates(db, pii, claimants);
+  const states = await claimantStates(
+    db,
+    pii,
+    claimants.map(({ userId }) => userId),
+  );
   let released = 0;
-  for (const userId of claimants) {
+  for (const { userId, ...place } of claimants) {
     const state = states.get(userId);
     if (state !== "missing" && state !== "deleting") continue;
-    const outcome = await releaseAddressClaim({ db, tableName, userId, claim: { unitKey, streetKey } });
+    const outcome = await releaseAddressClaim({ db, tableName, userId, claim: { unitKey, streetKey, ...place } });
     if (outcome === "released") {
       released += 1;
       logger.info("Released a stale address claim", { claimantState: state });

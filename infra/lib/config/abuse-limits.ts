@@ -95,6 +95,14 @@ export const VOTE_DAILY_CAP_MODE: 'watch' | 'enforce' = 'enforce';
  * starts from them). */
 export const VERIFICATION_LIMITS_MODE: 'watch' | 'enforce' = 'enforce';
 
+/** Places for verified accounts per building and per block side (DistrictVerification; services'
+ * src/shared/addressPlaces.ts): 'off' reads and stores nothing about them; 'watch' counts them and emits
+ * StreetLimitReached; 'enforce' saves an account beyond them as self-attested. Accounts with App Attest device proof
+ * are never counted. Turn it on only once the privacy policy that names the hash of the block side is live, and to
+ * 'enforce' only once the app sends its proof with the address. It only watches while VERIFICATION_LIMITS_MODE does.
+ * Rollback: 'watch', or 'off' (places already counted are given back as their accounts move or are deleted). */
+export const STREET_LIMITS_MODE: 'off' | 'watch' | 'enforce' = 'off';
+
 /** INT-03 re-stamp (RestampUserVotes, X8): 'plan' reads an account's votes and logs the rows it would
  * change (VotesRestampPlanned) without writing; 'apply' rewrites their verification stamp. DistrictVerification
  * enqueues in both modes. Flip no later than, and in the same PR as, VERIFICATION_LIMITS_MODE='enforce'.

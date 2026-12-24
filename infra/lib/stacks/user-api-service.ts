@@ -142,6 +142,7 @@ import {
   UNCONFIRMED_SIGNUP_CLEANUP_MODE,
   UNCONFIRMED_SIGNUP_MAX_AGE_HOURS,
   UNCONFIRMED_SIGNUP_MAX_DELETIONS_PER_RUN,
+  STREET_LIMITS_MODE,
   VERIFICATION_LIMITS_MODE,
   VOTE_DAILY_CAP_MODE,
   VOTE_RESTAMP_MODE,
@@ -907,6 +908,7 @@ export class UserAPIServiceStack extends cdk.Stack {
       resourceArns: [feedbackTable.tableArn],
     });
 
+    const streetLimitsOn = ([STREET_LIMITS_MODE] as string[]).some((mode) => mode !== 'off');
     const districtVerification = addProdFunction('DistrictVerification', 'districtVerification', {
       environment: {
         ...userPiiEnvironment,
@@ -920,6 +922,11 @@ export class UserAPIServiceStack extends cdk.Stack {
         // counters as enforce does but never caps or refuses (see the constant).
         ADDRESS_CLAIMS_TABLE_NAME: VERIFIED_ADDRESS_CLAIMS_TABLE_NAME,
         VERIFICATION_LIMITS_MODE,
+        // Places per building and block side, and what it takes to read an account's App Attest proof while on.
+        STREET_LIMITS_MODE,
+        ...(streetLimitsOn
+          ? { APP_ATTEST_TABLE_NAME, APP_ATTEST_MAX_ACCOUNTS_PER_KEY: String(APP_ATTEST_MAX_ACCOUNTS_PER_KEY) }
+          : {}),
         // Sent before any write whenever the verification state changes, in both modes.
         VOTE_RESTAMP_QUEUE_URL: restampUserVotesQueue.queueUrl,
       },
@@ -943,6 +950,15 @@ export class UserAPIServiceStack extends cdk.Stack {
       ],
       resourceArns: [verifiedAddressClaimsTable.tableArn],
     });
+    if (streetLimitsOn) {
+      // The account's bindings (Query) and their keys (GetItem); a request that carries an assertion also consumes its
+      // challenge, moves the key's counter and binds the account (UpdateItem, PutItem), as a vote does.
+      iam.Grant.addToPrincipal({
+        grantee: this.districtVerification,
+        actions: ['dynamodb:Query', 'dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem'],
+        resourceArns: [appAttestTable.tableArn],
+      });
+    }
     restampUserVotesQueue.grantSendMessages(this.districtVerification);
 
     // ── INT-05: the Cognito pre-sign-up filter (C2 3.5 with X4, X5, X11) ────

@@ -12,5 +12,5 @@
   },
   "repsSignalEligible": false,
   "limitReason": "address_limit",
-  "nextStep": "This address already has the most verified accounts we allow. Your district is saved; your votes count with all users but not as verified."
+  "nextStep": "We can't verify more accounts here right now. Your district is saved, but your votes count with all users, not as verified."
 }
