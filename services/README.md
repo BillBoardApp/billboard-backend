@@ -260,6 +260,7 @@ means the mild mode. With a table variable unset, that feature is off.
 |---|---|---|---|
 | `VOTE_DAILY_CAP_MODE` | `setFeedback` | `watch`, `enforce` | `watch` |
 | `VERIFICATION_LIMITS_MODE` | `districtVerification` | `watch`, `enforce` | `watch` |
+| `STREET_LIMITS_MODE` | `districtVerification` | `off`, `watch`, `enforce` (places per building and block side, `src/shared/addressPlaces.ts`; needs `APP_ATTEST_TABLE_NAME` to see device proof) | `off` |
 | `ADDRESS_CLAIMS_TABLE_NAME` | `districtVerification`, `accountData`, `cleanupOrphanedUsers` | `VerifiedAddressClaims` | No claims and no limits; no address-claim deletion step |
 | `VOTE_RESTAMP_QUEUE_URL` | `districtVerification` | The queue URL | A warning; existing votes keep their stamp |
 | `VOTE_RESTAMP_MODE` | `restampUserVotes` | `plan`, `apply` | `plan` |

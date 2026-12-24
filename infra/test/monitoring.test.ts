@@ -1864,7 +1864,7 @@ describe("MonitoringStack", () => {
       });
     });
 
-    test("Billboard-Integrity-AddressCapSignal sums the three INT-03 limit signals over its window", () => {
+    test("Billboard-Integrity-AddressCapSignal sums the four address limit signals over its window", () => {
       const signal = (id: string, metricName: string) => Match.objectLike({
         Id: id,
         ReturnData: false,
@@ -1877,10 +1877,11 @@ describe("MonitoringStack", () => {
       templates.monitoringTemplate.hasResourceProperties("AWS::CloudWatch::Alarm", {
         AlarmName: "Billboard-Integrity-AddressCapSignal",
         Metrics: [
-          Match.objectLike({ Expression: "SUM([addressLimit, reverificationLimit, streetCluster])", ReturnData: true }),
+          Match.objectLike({ Expression: "SUM([addressLimit, reverificationLimit, streetCluster, streetLimit])", ReturnData: true }),
           signal("addressLimit", "AddressLimitReached"),
           signal("reverificationLimit", "ReverificationLimitReached"),
           signal("streetCluster", "StreetClusterFlagged"),
+          signal("streetLimit", "StreetLimitReached"),
         ],
         Threshold: addressCapSignal.threshold,
         ComparisonOperator: "GreaterThanOrEqualToThreshold",

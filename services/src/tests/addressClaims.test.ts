@@ -22,7 +22,7 @@ import {
   addressClaimKeys,
   appendAddressChange,
   heldAddressClaimFromPii,
-  listUnitClaimants,
+  listUnitClaims,
   nextAddressChangeAllowedAt,
   normalizeMatchedAddress,
   normalizeUnit,
@@ -215,7 +215,13 @@ describe("addressClaims keys (C2 3.3.1)", () => {
     expect(MAX_ADDRESS_CHANGES_PER_WINDOW).toBe(abuseLimits.MAX_ADDRESS_CHANGES_PER_WINDOW);
     expect(ADDRESS_CHANGE_WINDOW_MS).toBe(abuseLimits.ADDRESS_CHANGE_WINDOW_MS);
     expect(ACCOUNT_INTEGRITY_METRIC_NAMESPACE).toBe("BillBoard/AccountIntegrity");
-    expect(ADDRESS_CLAIM_PII_ATTRIBUTES).toEqual(["verifiedAddressKey", "verifiedStreetKey", "addressChangeLog"]);
+    expect(ADDRESS_CLAIM_PII_ATTRIBUTES).toEqual([
+      "verifiedAddressKey",
+      "verifiedStreetKey",
+      "addressChangeLog",
+      "addressPlaceOpen",
+      "verifiedBlockKey",
+    ]);
   });
 });
 
@@ -526,7 +532,7 @@ describe("claim reads", () => {
       })
       .mockResolvedValueOnce({ Items: [{ member: { S: "USER#u2" } }] });
 
-    expect(await listUnitClaimants({ send }, TABLE, "unit")).toEqual(["u1", "u2"]);
+    expect(await listUnitClaims({ send }, TABLE, "unit")).toEqual([{ userId: "u1" }, { userId: "u2" }]);
     expect(send.mock.calls[0][0]).toBeInstanceOf(QueryCommand);
     expect(send.mock.calls[0][0].input).toEqual(
       expect.objectContaining({

@@ -1005,13 +1005,14 @@ export class MonitoringStack extends cdk.Stack {
     integrityAlarm(
       'IntegrityAddressCapSignalAlarm',
       'AddressCapSignal',
-      `An address verification hit an INT-03 limit in the last hour: a ${ordinal(MAX_VERIFIED_ACCOUNTS_PER_ADDRESS + 1)} verified account at one address and unit (AddressLimitReached), a ${ordinal(MAX_ADDRESS_CHANGES_PER_WINDOW + 1)} address change by one account in ${ADDRESS_CHANGE_WINDOW_DAYS} days (ReverificationLimitReached), or more than ${STREET_CLUSTER_FLAG_THRESHOLD} verified accounts across one street address (StreetClusterFlagged). With VERIFICATION_LIMITS_MODE=enforce (since the 2026-11 flip) the account was saved self-attested (a full address) or refused with 429 (a 4th address change); a street cluster is only flagged. Check /aws/lambda/DistrictVerification; if a real household was capped, set the mode back to watch.`,
+      `An address verification hit an INT-03 limit in the last hour: a ${ordinal(MAX_VERIFIED_ACCOUNTS_PER_ADDRESS + 1)} verified account at one address and unit (AddressLimitReached), a ${ordinal(MAX_ADDRESS_CHANGES_PER_WINDOW + 1)} address change by one account in ${ADDRESS_CHANGE_WINDOW_DAYS} days (ReverificationLimitReached), more than ${STREET_CLUSTER_FLAG_THRESHOLD} verified accounts across one street address (StreetClusterFlagged), or no place left at a building or block side while STREET_LIMITS_MODE is on (StreetLimitReached). With VERIFICATION_LIMITS_MODE=enforce (since the 2026-11 flip) the account was saved self-attested (a full address) or refused with 429 (a 4th address change); a street cluster is only flagged. Check /aws/lambda/DistrictVerification; if a real household was capped, set the mode back to watch.`,
       new cloudwatch.MathExpression({
-        expression: 'SUM([addressLimit, reverificationLimit, streetCluster])',
+        expression: 'SUM([addressLimit, reverificationLimit, streetCluster, streetLimit])',
         usingMetrics: {
           addressLimit: integrityMetric('AddressLimitReached', detectionPeriod(addressCapSignal)),
           reverificationLimit: integrityMetric('ReverificationLimitReached', detectionPeriod(addressCapSignal)),
           streetCluster: integrityMetric('StreetClusterFlagged', detectionPeriod(addressCapSignal)),
+          streetLimit: integrityMetric('StreetLimitReached', detectionPeriod(addressCapSignal)),
         },
         label: 'INT-03 limit signals per hour',
         period: detectionPeriod(addressCapSignal),
@@ -1972,7 +1973,7 @@ export class MonitoringStack extends cdk.Stack {
       integrityGraph(
         'Address verifications (left) and INT-03 limit signals (right), 1h sum',
         ['AddressVerified'],
-        ['AddressLimitReached', 'ReverificationLimitReached', 'StreetClusterFlagged', 'AddressVerifiedIpMismatch', 'GeocoderVintageFallback'],
+        ['AddressLimitReached', 'ReverificationLimitReached', 'StreetClusterFlagged', 'StreetLimitReached', 'AddressVerifiedIpMismatch', 'GeocoderVintageFallback'],
       ),
       integrityGraph(
         'Sign-up filter: hits and rejections (left), errors (right), 1h sum',

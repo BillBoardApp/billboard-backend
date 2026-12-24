@@ -1912,6 +1912,30 @@ describe("UserAPIServiceStack, account integrity", () => {
       expect(sends).toEqual([expect.objectContaining({ Resource: { "Fn::GetAtt": [queueId("RestampUserVotesQueue"), "Arn"] } })]);
     });
 
+    test("STREET_LIMITS_MODE ships off: no App Attest variable or permission until it is on", () => {
+      expect(environmentOf("DistrictVerification")).toMatchObject({ STREET_LIMITS_MODE: "off" });
+      expect(environmentOf("DistrictVerification")).not.toHaveProperty("APP_ATTEST_TABLE_NAME");
+
+      const on = synthUserApiWithAbuseLimits({ STREET_LIMITS_MODE: "watch" });
+      const [, fn] = Object.entries(on.Resources).find(([, resource]) =>
+        resource.Type === "AWS::Lambda::Function" && resource.Properties.FunctionName === "DistrictVerification")!;
+      expect(fn.Properties.Environment.Variables).toMatchObject({
+        STREET_LIMITS_MODE: "watch",
+        APP_ATTEST_TABLE_NAME: "AppAttest",
+        APP_ATTEST_MAX_ACCOUNTS_PER_KEY: String(APP_ATTEST_MAX_ACCOUNTS_PER_KEY),
+      });
+      const roleId = fn.Properties.Role["Fn::GetAtt"][0];
+      const statements = Object.values(on.Resources)
+        .filter((resource) => resource.Type === "AWS::IAM::Policy" && JSON.stringify(resource.Properties.Roles).includes(roleId))
+        .flatMap((policy) => policy.Properties.PolicyDocument.Statement);
+      expect(storeActions(statements)["table/AppAttest"]).toEqual([
+        "dynamodb:GetItem",
+        "dynamodb:PutItem",
+        "dynamodb:Query",
+        "dynamodb:UpdateItem",
+      ]);
+    });
+
     test("only DistrictVerification and the account deletion may write the address claims, and only DistrictVerification may send re-stamp messages", () => {
       const policiesNaming = (needle: string) => Object.values(templates.userApiTemplate.findResources("AWS::IAM::Policy"))
         .filter((policy) => JSON.stringify(policy.Properties.PolicyDocument).includes(needle))

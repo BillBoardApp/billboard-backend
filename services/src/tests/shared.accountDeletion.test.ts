@@ -906,11 +906,13 @@ describe("deleteUserData X5 steps", () => {
       TableName: "UserPII",
       Key: { userId: s("u1") },
       ConsistentRead: true,
-      ProjectionExpression: "#claim0, #claim1, #claim2",
+      ProjectionExpression: "#claim0, #claim1, #claim2, #claim3, #claim4",
       ExpressionAttributeNames: {
         "#claim0": "verifiedAddressKey",
         "#claim1": "verifiedStreetKey",
         "#claim2": "addressChangeLog",
+        "#claim3": "addressPlaceOpen",
+        "#claim4": "verifiedBlockKey",
       },
     });
 
@@ -947,12 +949,14 @@ describe("deleteUserData X5 steps", () => {
     expect(piiClear.input).toEqual({
       TableName: "UserPII",
       Key: { userId: s("u1") },
-      UpdateExpression: "REMOVE #claim0, #claim1, #claim2",
+      UpdateExpression: "REMOVE #claim0, #claim1, #claim2, #claim3, #claim4",
       ConditionExpression: "#claim0 = :unitKey",
       ExpressionAttributeNames: {
         "#claim0": "verifiedAddressKey",
         "#claim1": "verifiedStreetKey",
         "#claim2": "addressChangeLog",
+        "#claim3": "addressPlaceOpen",
+        "#claim4": "verifiedBlockKey",
       },
       ExpressionAttributeValues: { ":unitKey": s("unitA") },
     });
