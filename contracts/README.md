@@ -82,6 +82,7 @@ How the schemas map to code:
   listed there: both spellings of each renamed sub-category and the near-miss spellings; `BillStats` with and without
   `comparison`, a withheld verified split, and the `weighted*` fields old builds need; `limitReason`;
   `UserCivicProfile` with and without the theme lock's fields and `themeVotes`; `CivicScore`'s weeks (`CIVIC_SCORE_*`);
+  the age answer and votes that are not counted (`AGE_GROUP_*`, see "Ages 13 to 17");
   `VoteExport` (`VOTE_EXPORT_*`); the App Attest bodies, header grammar, `clientData`, version, ClientMetadata and
   `Retry-After`. A case may also be a literal value (for a schema with no fixture, such as a header). The script
   prints how many cases ran.
@@ -412,6 +413,38 @@ their own votes, a page at a time; app 1.3 writes them as CSV or JSON on the pho
   page, an empty page and a non-guid bill id, and reject the internal fields, another vote value, a missing field,
   a `null` or padded `nextToken` and an undeclared field. The sample's reasons must be sorted and distinct. Not
   generated, so services and the app type it by hand.
+
+## Ages 13 to 17 (project decision 2026-12-23)
+
+Accounts start at 13. An account for ages 13 to 17 votes and keeps its own record, and none of its votes is ever counted
+in a result other people see. Two optional fields carry this; both are additive, and apps 1.1 to 1.3 ignore them.
+
+- **`ageGroup`.** `AdultAttestationRequest` takes `13_17` (with `isAdult` false) or `18_plus` (with `isAdult` true); any
+  other pair or value is a 400. `AdultAttestationResult`, `Me` and `AccountDataStatus` send back only `13_17`, and leave
+  the field out for every other account. The status stays one of three values, because apps 1.2 and 1.3 cannot decode a
+  fourth and would open such an account instead of closing it: 13 to 17 is `self_reported_under18` with `ageGroup`, so
+  those apps show it as under 18, with their sign-out and delete screen.
+- **The answers.** 18 or older, 13 to 17, or under 18 with no group (`isAdult` false without `ageGroup`). With `ageGroup`
+  any answer may follow any other. Without it an under-18 answer stays final (409 `ADULT_STATUS_LOCKED`), as apps 1.1 to
+  1.3 know it. An answer without `ageGroup` removes a stored `13_17`. When two different answers arrive at once, one is
+  stored and the other gets 409 `ADULT_STATUS_CHANGED`.
+- **`canWrite`** is true for 18 or older and for 13 to 17, and false for under 18 without `ageGroup` and with no answer.
+  An account with no answer can still vote, as before, and its votes count until an answer says otherwise.
+- **`counted`** is only ever `false`. On `SubmitFeedbackRequest` it keeps that vote out of the results; it cannot put one
+  in, since a vote from an under-18 account is not counted whatever the request says. On `FeedbackVote` and the votes of
+  `FeedbackBatchResult` it marks the caller's own vote that is not counted. A vote marked so stays so until its person
+  votes on that bill again from an account that is not under 18. App 1.4 sends `counted` false when only the reasons of
+  such a vote change. Apps 1.1 to 1.3 do not know the field and send the whole vote again, so there, new reasons from an
+  account that is 18 or older by then count the vote. `VoteExport` does not carry it.
+- **District.** `POST /district-verification` refuses an address from an account for ages 13 to 17 (403
+  `ADULT_REQUIRED`); a state and district are stored as picked.
+- A server that predates the fields ignores them on requests and never sends them. A client that sent `13_17` has saved
+  it only when the answer carries it back.
+- The `AGE_GROUP_*` cases accept each body without the new fields, both pairs and a caller who has not voted, and reject
+  the mismatched pairs, any other group, a `null` group, `18_plus` or `13_17` on an adult account in an answer, a
+  fourth status, any `counted` other than `false`, and the stored flag's own name (`adultEligible`) on a vote. Not
+  generated (only `ApiError` is), so `generated/` does not change, and services and the app type them by hand with
+  `fixtures/openapi/` as samples.
 
 ## App Attest (INT-04)
 
