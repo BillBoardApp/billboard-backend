@@ -18,6 +18,7 @@ import {
   CONGRESS_MEMBERS_MANIFEST_TABLE_PRIMARY_KEY,
   CONGRESS_MEMBERS_MANIFEST_TABLE_NAME,
   CONGRESS_MEMBERS_MANIFEST_BATCH_SIZE,
+  HOUSE_WEEKLY_LIST_KEY,
   MEMBER_STATS_RAW_BILL_TRIGGER,
 } from '../config/congress-store-constants';
 import { SqsEventSource } from 'aws-cdk-lib/aws-lambda-event-sources';
@@ -100,6 +101,13 @@ export class CongressStoreStack extends cdk.Stack {
           enabled: true,
           noncurrentVersionExpiration: cdk.Duration.days(30),
           prefix: 'processed-bills/',
+        },
+        {
+          // Written every hour, and only the last one counts.
+          id: 'HouseWeeklyListExpireNoncurrentVersionsAfter7Days',
+          enabled: true,
+          noncurrentVersionExpiration: cdk.Duration.days(7),
+          prefix: HOUSE_WEEKLY_LIST_KEY,
         },
       ]
     });

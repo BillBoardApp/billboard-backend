@@ -9,6 +9,7 @@ import type {
   PublicBillsIndexV1,
   PublicBillV1,
 } from "../contracts";
+import type { HouseWeek, HouseWeeklyList } from "../shared/houseWeeklyList";
 import { applyTestEnv } from "./fixtures/env";
 import { logLines } from "./logLines";
 
@@ -81,6 +82,7 @@ const PRIVATE = "private-list";
 const PUBLIC = "public-files";
 const LIST = `${PRIVATE}/bills/manifest-v1.json`;
 const LAST_RUN = `${PRIVATE}/bills/manifest-v1.last-run.json`;
+const HOUSE_LISTS = "bill-store/house-weekly-list.json";
 const INDEX = `${PUBLIC}/v1/index.json`;
 
 const MINUTE = 60_000;
@@ -208,6 +210,8 @@ describe("publishPublicBills", () => {
       MANIFEST_LAST_RUN_KEY: "bills/manifest-v1.last-run.json",
       PUBLIC_BILLS_BUCKET: PUBLIC,
       BROWSE_ENABLED: undefined,
+      BILL_STORE_BUCKET: "bill-store",
+      HOUSE_WEEKLY_LIST_KEY: "house-weekly-list.json",
     });
   });
 
@@ -531,6 +535,118 @@ describe("publishPublicBills", () => {
     expect((await runAt(START)).browseEnabled).toBe(false);
     process.env.BROWSE_ENABLED = "true";
     expect((await runAt(START)).browseEnabled).toBe(true);
+  });
+
+  describe("the House's weekly lists", () => {
+    const MONDAY = "2026-12-21";
+    const week = (over: Partial<HouseWeek> = {}): HouseWeek => ({
+      weekOf: MONDAY,
+      readAt: iso(START - 20 * MINUTE),
+      lastModified: "Sun, 20 Dec 2026 20:47:11 GMT",
+      showUntil: iso(START + DAY - 20 * MINUTE),
+      bills: [{ guid: "BILLS-119hr1", listedAt: "2026-12-18T18:51:07" }],
+      ...over,
+    });
+    const setHouseWeeks = (weeks: HouseWeek[]) => {
+      const lists: HouseWeeklyList = { lastGoodRunAt: iso(START), votes: {}, closedDays: {}, weeks };
+      mockStore.set(HOUSE_LISTS, { Body: JSON.stringify(lists), LastModified: new Date() });
+    };
+    const listedAt = "2026-12-18T18:51:07";
+
+    it("go in the index: the week, when it was read, until when it may be shown, and the bills that wait", async () => {
+      setList([
+        row("BILLS-119hr1"),
+        row("BILLS-119hr2", { stage: "passed_both_differ", passedHouseOn: "2026-03-02", passedSenateOn: "2026-12-10" }),
+        row("BILLS-119s3"),
+        row("BILLS-119s4", { passedHouseOn: MONDAY }),
+      ]);
+      const next = week({ weekOf: "2026-12-28", bills: [{ guid: "BILLS-119s3", listedAt }] });
+      setHouseWeeks([
+        week({
+          bills: [
+            { guid: "BILLS-119hr2", listedAt, senateChanges: true },
+            { guid: "BILLS-119hr1", listedAt },
+            { guid: "BILLS-119s3", listedAt, voted: true },
+            // congress.gov has its passage and the House's record did not: it was passed through a rule, say.
+            { guid: "BILLS-119s4", listedAt },
+            // Not in our list yet: nobody could open it.
+            { guid: "BILLS-119hr9999", listedAt },
+          ],
+        }),
+        next,
+      ]);
+
+      const index = await runAt(START);
+
+      expect(index.houseLists).toEqual([
+        {
+          weekOf: MONDAY,
+          readAt: iso(START - 20 * MINUTE),
+          showUntil: iso(START + DAY - 20 * MINUTE),
+          bills: [{ guid: "BILLS-119hr2", senateChanges: true }, { guid: "BILLS-119hr1" }],
+        },
+        { weekOf: "2026-12-28", readAt: next.readAt, showUntil: next.showUntil, bills: [{ guid: "BILLS-119s3" }] },
+      ]);
+      const [{ houseListsLeftOut }] = logLines(log).filter((line) => line.houseListsLeftOut);
+      expect(houseListsLeftOut).toEqual(["BILLS-119hr9999"]);
+    });
+
+    it("change no bill and write no file again but the index", async () => {
+      setList([row("BILLS-119hr1")]);
+      const before = await runAt(START);
+      setHouseWeeks([week()]);
+      const after = await runAt(START + 30 * MINUTE);
+      expect(writes()).toEqual(["v1/index.json"]);
+      expect(after.houseLists).toHaveLength(1);
+      expect({ ...after, houseLists: undefined, lastCheckedAt: before.lastCheckedAt }).toEqual(before);
+    });
+
+    it("are left out from the time they may be shown until, and when no bill waits", async () => {
+      setList([row("BILLS-119hr1")]);
+      setHouseWeeks([week({ showUntil: iso(START + HOUR) })]);
+      expect((await runAt(START + HOUR - 1)).houseLists).toHaveLength(1);
+      expect(await runAt(START + HOUR)).not.toHaveProperty("houseLists");
+
+      setHouseWeeks([week({ bills: [] }), week({ bills: [{ guid: "BILLS-119hr1", listedAt, voted: true }] })]);
+      expect(await runAt(START)).not.toHaveProperty("houseLists");
+    });
+
+    // H.R. 6500 came back from the Senate and was on the list of August 31, 2026 by its number alone.
+    it("say that a bill came back with changes when its own record does and the House's list does not", async () => {
+      const back = { stage: "passed_both_differ", passedHouseOn: "2026-01-12", passedSenateOn: "2026-08-08" } as const;
+      setList([
+        row("BILLS-119hr6500", back),
+        // Both chambers passed it, and the House votes on the veto and not on changes.
+        row("BILLS-119hr2", { ...back, stage: "vetoed", vetoed: true }),
+        row("BILLS-119hr3", { stage: "passed_house", passedHouseOn: "2026-01-12" }),
+        row("BILLS-119s4", { ...back, passedHouseOn: undefined }),
+      ]);
+      const guids = ["BILLS-119hr6500", "BILLS-119hr2", "BILLS-119hr3", "BILLS-119s4"];
+      setHouseWeeks([week({ bills: guids.map((guid) => ({ guid, listedAt })) })]);
+      expect((await runAt(START)).houseLists?.[0].bills).toEqual([
+        { guid: "BILLS-119hr6500", senateChanges: true },
+        ...guids.slice(1).map((guid) => ({ guid })),
+      ]);
+    });
+
+    it("are an extra: without their file, or with one that cannot be read, the bills go out as before", async () => {
+      setList([row("BILLS-119hr1")]);
+      expect(await runAt(START)).not.toHaveProperty("houseLists");
+      const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+      expect(warn).not.toHaveBeenCalled();
+      for (const body of ['{"weeks":', "{}"]) {
+        mockStore.set(HOUSE_LISTS, { Body: body, LastModified: new Date() });
+        expect(await runAt(START)).not.toHaveProperty("houseLists");
+      }
+      // Of another shape: the job that writes it is deployed apart from this one.
+      for (const damaged of [null, { ...week(), bills: undefined }, { ...week(), readAt: undefined }]) {
+        setHouseWeeks([week(), damaged as unknown as HouseWeek]);
+        expect(await runAt(START)).not.toHaveProperty("houseLists");
+      }
+      delete process.env.HOUSE_WEEKLY_LIST_KEY;
+      expect((await runAt(START)).congresses[0].count).toBe(1);
+      expect(warn).toHaveBeenCalledTimes(6);
+    });
   });
 
   describe("old files", () => {

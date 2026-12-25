@@ -587,6 +587,7 @@ describe("CongressIntegrationServiceStack", () => {
   test("keeps 90 days of logs for every ingestion function", () => {
     for (const functionName of [
       "BillsApiPoller",
+      "HouseWeeklyListPoller",
       "FetchRawBill",
       "EnrichOfficialVotes",
       "FetchCongressMembersList",
@@ -602,7 +603,7 @@ describe("CongressIntegrationServiceStack", () => {
   test("deploys every worker all at once", () => {
     templates.congressTemplate.resourceCountIs("AWS::CodeDeploy::DeploymentConfig", 0);
     const groups = templates.congressTemplate.findResources("AWS::CodeDeploy::DeploymentGroup");
-    expect(Object.keys(groups)).toHaveLength(5);
+    expect(Object.keys(groups)).toHaveLength(6);
     for (const [id, group] of Object.entries(groups)) {
       expect({ id, config: group.Properties.DeploymentConfigName }).toEqual({
         id,
@@ -611,19 +612,23 @@ describe("CongressIntegrationServiceStack", () => {
     }
   });
 
-  // C1.1: all three rules send what they cannot deliver to ScheduledJobFailures (under SharedInfraStack's queue
+  // C1.1: all four rules send what they cannot deliver to ScheduledJobFailures (under SharedInfraStack's queue
   // policy). FetchCongressMembersList is weekly (daily Jan 2-17, 2027), so its failed run is recorded there too, after Lambda's
-  // default 2 retries; the poller's next run (5 minutes) is its rerun.
-  test("all three schedules dead-letter to ScheduledJobFailures and the members job records failures", () => {
+  // default 2 retries; the two pollers' next runs (5 minutes, an hour) are their reruns.
+  test("all four schedules dead-letter to ScheduledJobFailures and the members job records failures", () => {
     const queueArn = Match.objectLike({ "Fn::Join": ["", Match.arrayWith([":ScheduledJobFailures"])] });
     const rules = Object.values(templates.congressTemplate.findResources("AWS::Events::Rule"));
-    expect(rules).toHaveLength(3);
+    expect(rules).toHaveLength(4);
     rules.forEach((rule) => {
       expect(rule.Properties.Targets).toHaveLength(1);
       expect(rule.Properties.Targets[0].RetryPolicy).toBeUndefined();
     });
     templates.congressTemplate.hasResourceProperties("AWS::Events::Rule", {
       ScheduleExpression: "rate(5 minutes)",
+      Targets: [Match.objectLike({ DeadLetterConfig: { Arn: queueArn } })],
+    });
+    templates.congressTemplate.hasResourceProperties("AWS::Events::Rule", {
+      ScheduleExpression: "rate(1 hour)",
       Targets: [Match.objectLike({ DeadLetterConfig: { Arn: queueArn } })],
     });
     templates.congressTemplate.hasResourceProperties("AWS::Events::Rule", {
@@ -649,7 +654,7 @@ describe("CongressIntegrationServiceStack", () => {
       .flatMap((statement) => [statement.Action].flat());
     expect(sqsActions).toEqual(["sqs:SendMessage", "sqs:GetQueueAttributes", "sqs:GetQueueUrl"]);
     // No other function here may send to it.
-    ["BillsApiPoller", "FetchRawBill", "EnrichOfficialVotes", "FetchRawCongressMembers"].forEach((functionName) =>
+    ["BillsApiPoller", "HouseWeeklyListPoller", "FetchRawBill", "EnrichOfficialVotes", "FetchRawCongressMembers"].forEach((functionName) =>
       expect(JSON.stringify(roleStatementsOf(templates.congressTemplate, functionName))).not.toContain("ScheduledJobFailures"),
     );
   });
@@ -692,5 +697,18 @@ describe("CongressIntegrationServiceStack", () => {
     expect(access("FetchCongressMembersList")["table/CongressMembersManifest"].filter(isDataWrite)).toEqual([]);
     expect(access("EnrichOfficialVotes")["table/CongressMembersManifest"].filter(isDataWrite)).toEqual([]);
     expect(access("BillsApiPoller")).toEqual({});
+  });
+
+  // It reads two public sites and keeps one file: no API key, no queue, no bill.
+  test("HouseWeeklyListPoller may read and write its own file in the bill store, and nothing else", () => {
+    const access = storeActions(roleStatementsOf(templates.congressTemplate, "HouseWeeklyListPoller"));
+    expect(Object.keys(access)).toEqual([`bucket/${BILL_STORE_BUCKET_NAME}`, `bucket/${BILL_STORE_BUCKET_NAME}/house-weekly-list.json`]);
+    expect(access[`bucket/${BILL_STORE_BUCKET_NAME}`].filter(isDataWrite)).toEqual([]);
+    expect(JSON.stringify(roleStatementsOf(templates.congressTemplate, "HouseWeeklyListPoller"))).not.toMatch(/secretsmanager|sqs:|dynamodb:|ssm:/);
+    templates.congressTemplate.hasResourceProperties("AWS::Lambda::Function", {
+      FunctionName: "HouseWeeklyListPoller",
+      Timeout: 120,
+      Environment: { Variables: { BUCKET_NAME: BILL_STORE_BUCKET_NAME, HOUSE_WEEKLY_LIST_KEY: "house-weekly-list.json" } },
+    });
   });
 });

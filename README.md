@@ -14,7 +14,7 @@ maintainers deploy it ([docs/DEPLOYING.md](docs/DEPLOYING.md)). The iOS app live
 | Directory | What it is | Details |
 |---|---|---|
 | `contracts/` | JSON schemas, the OpenAPI description of the user API, fixtures, and the TypeScript and Swift types generated from them | [contracts/README.md](contracts/README.md) |
-| `services/` | 52 Lambda handlers in TypeScript (esbuild, Jest), one per directory under `src/handlers/`, plus operator scripts | [services/README.md](services/README.md) |
+| `services/` | 53 Lambda handlers in TypeScript (esbuild, Jest), one per directory under `src/handlers/`, plus operator scripts | [services/README.md](services/README.md) |
 | `infra/` | The CDK app: 16 stacks in one AWS account and region | [infra/README.md](infra/README.md) |
 | `website/` | The static public site: landing page, Help, How Billboard works, privacy policy, roadmap, the page of every bill (`/bills`) and the `/b/<guid>` share page | [website/README.md](website/README.md) |
 | `scripts/ci/` | `build-release.sh` (deterministic Lambda zips and a release manifest), `publish-release.sh` (its upload), the layout guard `check-layout.sh`, the website checks (`check-website-chrome.mjs`, `check-security-txt.mjs`, `test-website-app.mjs` and `test-website-bills.mjs`), and the commit-safety check's two scripts | |
@@ -24,7 +24,8 @@ maintainers deploy it ([docs/DEPLOYING.md](docs/DEPLOYING.md)). The iOS app live
 How data flows: congress.gov → `BillsApiPoller` → raw bills in S3 → `BillSummarizer` (Amazon Bedrock) → processed
 bills in S3 → manifests in DynamoDB → the user API (API Gateway, Cognito) → the iOS app. Changes to processed bills
 also feed the notification pipeline (SNS → APNs), and the share site reads one public API route through CloudFront. For
-people without an account, `PublishPublicBills` copies the public part of the bill list to files anyone may read.
+people without an account, `PublishPublicBills` copies the public part of the bill list to files anyone may read, with
+the bills the House lists for a vote this week or soon (`HouseWeeklyListPoller`, from docs.house.gov).
 Self-service sign-ups pass a Cognito pre-sign-up trigger, and votes, address verifications and sign-ups are checked
 against account-integrity limits and Apple App Attest, each behind a switch.
 

@@ -15,6 +15,7 @@ import {
   PUBLIC_BILLS_LAST_CHECKED_MAX_AGE_MINUTES,
   PUBLIC_BILLS_METRIC_NAMESPACE,
 } from '../lib/config/public-bills-constants';
+import { BILL_STORE_BUCKET_NAME } from '../lib/config/congress-store-constants';
 import { BILL_PRIORITY_TABLE_PARTITION_KEY } from '../lib/config/priority-service-constants';
 import { ALARM_TOPIC_NAME } from '../lib/stacks/helpers/alarm-topic';
 import { PublicBillsStack } from '../lib/stacks/public-bills';
@@ -221,7 +222,7 @@ describe('PublicBillsStack', () => {
       expect(only('AWS::Lambda::EventInvokeConfig')[1].Properties.MaximumRetryAttempts).toBe(0);
     });
 
-    test('knows the private list, its last-run file and its own bucket, with browsing switched off', () => {
+    test('knows the private list, its last-run file, the House\'s lists and its own bucket, with browsing switched off', () => {
       const [bucketId] = only('AWS::S3::Bucket');
       expect(PUBLIC_BILLS_BROWSE_ENABLED).toBe('false');
       expect(fn.Properties.FunctionName).toBe('PublishPublicBills');
@@ -231,10 +232,12 @@ describe('PublicBillsStack', () => {
         MANIFEST_LAST_RUN_KEY: 'bills/manifest-v1.last-run.json',
         PUBLIC_BILLS_BUCKET: { Ref: bucketId },
         BROWSE_ENABLED: 'false',
+        BILL_STORE_BUCKET: BILL_STORE_BUCKET_NAME,
+        HOUSE_WEEKLY_LIST_KEY: 'house-weekly-list.json',
       });
     });
 
-    test('may read two private objects, and write only the public files', () => {
+    test('may read three private objects, and write only the public files', () => {
       const roleId = fn.Properties.Role['Fn::GetAtt'][0];
       const [bucketId] = only('AWS::S3::Bucket');
       const statements = ofType('AWS::IAM::Policy')
@@ -244,18 +247,23 @@ describe('PublicBillsStack', () => {
       const privateArn = { 'Fn::ImportValue': expect.stringMatching(/BillsManifestSnapshotBucket.*Arn/) };
       const inPrivate = (key: string) => ({ 'Fn::Join': ['', [privateArn, `/${key}`]] });
       const publicArn = { 'Fn::GetAtt': [bucketId, 'Arn'] };
+      const billStore = `arn:aws:s3:::${BILL_STORE_BUCKET_NAME}`;
       expect(statements).toEqual([
         {
           Action: 's3:GetObject',
           Effect: 'Allow',
-          Resource: [inPrivate('bills/manifest-v1.json'), inPrivate('bills/manifest-v1.last-run.json')],
+          Resource: [
+            `${billStore}/house-weekly-list.json`,
+            inPrivate('bills/manifest-v1.json'),
+            inPrivate('bills/manifest-v1.last-run.json'),
+          ],
         },
         {
           Action: ['s3:DeleteObject', 's3:GetObject', 's3:PutObject'],
           Effect: 'Allow',
           Resource: { 'Fn::Join': ['', [publicArn, '/v1/*']] },
         },
-        { Action: 's3:ListBucket', Effect: 'Allow', Resource: [publicArn, privateArn] },
+        { Action: 's3:ListBucket', Effect: 'Allow', Resource: [billStore, publicArn, privateArn] },
       ]);
       expect(functionId).toMatch(/^PublishPublicBills/);
     });

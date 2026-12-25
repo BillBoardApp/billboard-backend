@@ -9,7 +9,7 @@ import * as events from 'aws-cdk-lib/aws-events';
 import * as targets from 'aws-cdk-lib/aws-events-targets';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
-import { BILL_STORE_BUCKET_NAME, CONGRESS_MEMBER_STORE_BUCKET_NAME, CONGRESS_MEMBERS_MANIFEST_TABLE_NAME } from '../config/congress-store-constants';
+import { BILL_STORE_BUCKET_NAME, CONGRESS_MEMBER_STORE_BUCKET_NAME, CONGRESS_MEMBERS_MANIFEST_TABLE_NAME, HOUSE_WEEKLY_LIST_KEY } from '../config/congress-store-constants';
 import { BILLS_DIFFER_QUEUE_BATCH_SIZE,
   BILLS_DIFFER_QUEUE_MAX_RECEIVE_COUNT,
   BILLS_API_POLLER_LAMBDA_TIMEOUT_SECONDS,
@@ -44,6 +44,8 @@ import { BILLS_DIFFER_QUEUE_BATCH_SIZE,
   FETCH_RETRY_BACKOFF,
   FETCH_COALESCE_MODE,
   FETCH_COALESCE_SECONDS,
+  HOUSE_WEEKLY_LIST_POLLER_LAMBDA_MEMORY_MB,
+  HOUSE_WEEKLY_LIST_POLLER_LAMBDA_TIMEOUT_SECONDS,
   UPDATED_BILLS_QUEUE_BATCH_SIZE,
   UPDATED_BILLS_QUEUE_MAX_RECEIVE_COUNT,
   UPDATED_BILLS_QUEUE_TIMEOUT_SECONDS,
@@ -236,6 +238,31 @@ export class CongressIntegrationServiceStack extends cdk.Stack {
     new events.Rule(this, 'BillsApiPollerSchedule', {
       schedule: events.Schedule.rate(cdk.Duration.minutes(5)),
       targets: [new targets.LambdaFunction(billsApiPollerAlias, {
+        deadLetterQueue: scheduledJobFailuresQueue(this),
+      })],
+    });
+
+    // The House's weekly list of the bills it may vote on (docs.house.gov) and the Clerk's record of its votes, both
+    // public files that need no key. It keeps one small file in the bill store, which PublishPublicBills reads.
+    const houseWeeklyListPollerFn = createCongressIntegrationLambda('HouseWeeklyListPoller', 'houseWeeklyListPoller', {
+      environment: {
+        BUCKET_NAME: BILL_STORE_BUCKET_NAME,
+        HOUSE_WEEKLY_LIST_KEY,
+      },
+      timeout: cdk.Duration.seconds(HOUSE_WEEKLY_LIST_POLLER_LAMBDA_TIMEOUT_SECONDS),
+      memorySize: HOUSE_WEEKLY_LIST_POLLER_LAMBDA_MEMORY_MB,
+    });
+    billStoreBucket.grantRead(houseWeeklyListPollerFn, HOUSE_WEEKLY_LIST_KEY);
+    billStoreBucket.grantPut(houseWeeklyListPollerFn, HOUSE_WEEKLY_LIST_KEY);
+
+    const { alias: houseWeeklyListPollerAlias } = addProdAliasWithDeployment(
+      this, 'HouseWeeklyListPoller', houseWeeklyListPollerFn, codeDeployApp, deploymentConfig, [], workerDeployment,
+    );
+    // The next run is the rerun of a failed one, as for BillsApiPoller; Billboard-Freshness-HouseWeeklyList covers a run
+    // of failures.
+    new events.Rule(this, 'HouseWeeklyListPollerSchedule', {
+      schedule: events.Schedule.rate(cdk.Duration.hours(1)),
+      targets: [new targets.LambdaFunction(houseWeeklyListPollerAlias, {
         deadLetterQueue: scheduledJobFailuresQueue(this),
       })],
     });

@@ -71,7 +71,7 @@ deployment group in its stack.
 |---|---|
 | `SharedInfraStack` | The Lambda artifacts bucket; the notification-type and member-stats queues (with DLQs) shared across stacks; the scheduled-job failure queue |
 | `EmailStack` | The SES domain identity (Easy DKIM, custom MAIL FROM), its DNS records in the existing hosted zone, the domain's DMARC record and the configuration set for account email |
-| `CongressIntegrationServiceStack` | Ingestion from congress.gov: `BillsApiPoller`, `FetchRawBill`, `EnrichOfficialVotes`, `FetchCongressMembersList`, `FetchRawCongressMembers`, their queues and the poller cursor |
+| `CongressIntegrationServiceStack` | Ingestion from congress.gov: `BillsApiPoller`, `FetchRawBill`, `EnrichOfficialVotes`, `FetchCongressMembersList`, `FetchRawCongressMembers`, their queues and the poller cursor; and from the House's own sites: `HouseWeeklyListPoller` (every hour) |
 | `PriorityServiceStack` | `BillPriorityResolver` (Amazon Bedrock, hourly) and the `BillPriority` table |
 | `UserAPIServiceStack` | The Cognito user pool and app clients, the API Gateway REST API with its web ACL, the user-facing Lambdas (votes, preferences, district verification, App Attest, the pre-sign-up check, digests, account deletion and cleanup), and the canary |
 | `ShareSiteStack` | The private site bucket, the CloudFront distribution with WAF, the SPA rewrite function, a `/public/*` behaviour proxied to the user API, a `/.well-known/security.txt` behaviour that serves it as `text/plain; charset=utf-8`, the certificate, DNS records and the upload of `../website` |
@@ -82,7 +82,7 @@ deployment group in its stack.
 | `AnalyticsServiceStack` | `CongressMemberStats`, `BillStatsAggregator` and its `UserFeedback` stream mapping |
 | `CongressStoreStack` | The bill and member buckets, `BillsManifest` and `CongressMembersManifest` and the functions that build them |
 | `AggregateDataStoreStack` | The member stats and profile tables, and the members' roll-call record (`CongressMemberVoteRecord`, UX-39d) |
-| `MonitoringStack` | The alarm and page topics, the Slack channel configurations (AWS Chatbot), the `BillboardOps` dashboard, the operational alarms (150 metric alarms and 3 composites) and a monthly cost budget |
+| `MonitoringStack` | The alarm and page topics, the Slack channel configurations (AWS Chatbot), the `BillboardOps` dashboard, the operational alarms (152 metric alarms and 3 composites) and a monthly cost budget |
 | `GitHubOidcStack` | Two roles `.github/workflows/deploy.yml` assumes through the account's existing GitHub OIDC provider, trusted only from this repository's `main`: one that publishes Lambda releases to the artifacts bucket, one that deploys through the CDK bootstrap roles |
 | `SecurityBaselineStack` | A multi-region CloudTrail trail and its bucket, and cost-allocation tags on every stack |
 
@@ -124,7 +124,7 @@ CloudWatch composite-alarm notifications ("Event received is not supported"): th
 that a composite's notification reached `BillboardPageTopic` but never the channel, while metric-alarm
 notifications post.
 
-The alarms: 150 metric alarms and 3 composites in `MonitoringStack`, and 210 in the app with the 57 of the service
+The alarms: 152 metric alarms and 3 composites in `MonitoringStack`, and 213 in the app with the 58 of the service
 stacks (each Lambda alias's error alarm, which its CodeDeploy deployment group watches, the API deployment groups' own
 5XX and canary alarms, the WAF sign-up alarm, and the public bill files' two, `Billboard-PublicBills-LastCheckedStale`
 and `Billboard-PublicBills-DataSent`, which use the routine topic). `test/monitoring.test.ts` pins these totals: a pull request that

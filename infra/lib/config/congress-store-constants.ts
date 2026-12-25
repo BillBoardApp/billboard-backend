@@ -1,6 +1,10 @@
 // Store Buckets: fixed, globally unique names, so they live in deployment-identity.ts.
 export { BILL_STORE_BUCKET_NAME, CONGRESS_MEMBER_STORE_BUCKET_NAME } from './deployment-identity';
 
+/** The House's weekly lists as HouseWeeklyListPoller last read them, in the bill store: written every hour, and read by
+ * PublishPublicBills. To clear it, delete the object: the next run asks the House for everything again. */
+export const HOUSE_WEEKLY_LIST_KEY = 'house-weekly-list.json';
+
 // Bill Manifest
 export const BILLS_MANIFEST_TABLE_NAME = 'BillsManifest';
 export const BILLS_MANIFEST_TABLE_PRIMARY_KEY = 'pk';

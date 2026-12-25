@@ -2015,6 +2015,34 @@ exports[`data store grants (CQ-15) every role keeps the same normalized permissi
       "sqs:SendMessage",
     ],
   },
+  "fn:HouseWeeklyListPoller": {
+    "(managed policies)": [
+      ""arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"",
+    ],
+    "(trust policy)": [
+      "{"Statement":[{"Action":"sts:AssumeRole","Effect":"Allow","Principal":{"Service":"lambda.amazonaws.com"}}],"Version":"2012-10-17"}",
+    ],
+    "*": [
+      "xray:PutTelemetryRecords",
+      "xray:PutTraceSegments",
+    ],
+    "arn:aws:s3:::\${BillStoreBucket}": [
+      "s3:GetBucket*",
+      "s3:GetObject*",
+      "s3:List*",
+    ],
+    "arn:aws:s3:::\${BillStoreBucket}/house-weekly-list.json": [
+      "s3:Abort*",
+      "s3:GetBucket*",
+      "s3:GetObject*",
+      "s3:List*",
+      "s3:PutObject",
+      "s3:PutObjectLegalHold",
+      "s3:PutObjectRetention",
+      "s3:PutObjectTagging",
+      "s3:PutObjectVersionTagging",
+    ],
+  },
   "fn:NotificationDispatcher": {
     "(managed policies)": [
       ""arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"",
@@ -2226,6 +2254,12 @@ exports[`data store grants (CQ-15) every role keeps the same normalized permissi
       "s3:GetObject",
     ],
     "<UserAPIServiceStack/BillsManifestSnapshotBucketDD018F1A.Arn>/bills/manifest-v1.last-run.json": [
+      "s3:GetObject",
+    ],
+    "arn:aws:s3:::\${BillStoreBucket}": [
+      "s3:ListBucket",
+    ],
+    "arn:aws:s3:::\${BillStoreBucket}/house-weekly-list.json": [
       "s3:GetObject",
     ],
   },
@@ -2791,6 +2825,14 @@ exports[`data store grants (CQ-15) every role keeps the same normalized permissi
     ],
   },
   "role:CongressIntegrationServiceStack/FetchRawCongressMembersDeploymentGroupServiceRole5AA3B3BE": {
+    "(managed policies)": [
+      ""arn:aws:iam::aws:policy/service-role/AWSCodeDeployRoleForLambdaLimited"",
+    ],
+    "(trust policy)": [
+      "{"Statement":[{"Action":"sts:AssumeRole","Effect":"Allow","Principal":{"Service":"codedeploy.amazonaws.com"}}],"Version":"2012-10-17"}",
+    ],
+  },
+  "role:CongressIntegrationServiceStack/HouseWeeklyListPollerDeploymentGroupServiceRoleB9845C68": {
     "(managed policies)": [
       ""arn:aws:iam::aws:policy/service-role/AWSCodeDeployRoleForLambdaLimited"",
     ],

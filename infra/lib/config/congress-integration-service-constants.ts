@@ -162,6 +162,12 @@ export const BILL_POLLER_LAG_ALARM_THRESHOLD_SECONDS = 60 * 60; // Minutes x Sec
 // REL-46: Billboard-Ingestion-BillPollerLag119, the trailing 119th's lag (Congress=119) or no datapoint, for 3 hours.
 export const BILL_POLLER_TRAILING_LAG_ALARM_THRESHOLD_SECONDS = 3 * 60 * 60;
 
+// HouseWeeklyListPoller: at most 10 files a run, one after the other, each with 10 seconds to answer.
+export const HOUSE_WEEKLY_LIST_POLLER_LAMBDA_TIMEOUT_SECONDS = 120;
+export const HOUSE_WEEKLY_LIST_POLLER_LAMBDA_MEMORY_MB = 256;
+// Billboard-Freshness-HouseWeeklyList: no good run for this long. A list that cannot be read is shown for 24 hours.
+export const HOUSE_WEEKLY_LIST_AGE_ALARM_HOURS = 6;
+
 // Per-request timeout for congress.gov calls in BillsApiPoller, FetchRawBill and
 // EnrichOfficialVotes. The poller keeps SOFT_STOP_REMAINING_MS plus this in reserve,
 // so raising it well above 10 s shortens each poller run. The two members fetchers
