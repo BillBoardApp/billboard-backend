@@ -40,6 +40,15 @@
 
       <div class="double-rule" aria-hidden="true"></div>
 
+      <!-- Shown by bills.js while the House has a list to show: it is in the index, never in this page. -->
+      <section id="bills-house" class="bills-house hidden">
+        <h2 class="visually-hidden">The House's list</h2>
+        <ul id="bills-house-lists" class="bills-house-lists"></ul>
+        <p class="bills-house-note">
+          The House's majority leaders choose this list, and it can change. The Senate doesn't publish one.
+        </p>
+      </section>
+
       <!-- The groups and their words are the shared stage table's (contracts/tables/bill-stages.v1.json), word for word.
            bills.js turns this list into buttons with counts, in the words for the Congress that is picked. -->
       <h2 class="visually-hidden">Group</h2>
@@ -131,7 +140,7 @@
         </div>
 
         <div class="bills-bar">
-          <p id="bills-count" class="bills-count" role="status"></p>
+          <p id="bills-count" class="bills-count" role="status" tabindex="-1"></p>
           <button id="bills-copy" type="button" class="text-button hidden">Copy link to this view</button>
           <span id="bills-copied" class="visually-hidden" role="status"></span>
         </div>

@@ -36,6 +36,13 @@ const sampleFiles = () => {
   const index = readJson("contracts/fixtures/entities/public-bills-index.v1.valid.json");
   const file = readJson("contracts/fixtures/entities/public-bills-file.v1.valid.json");
   const { stages } = readJson("contracts/tables/bill-stages.v1.json");
+  // The House's lists are for this week and the next, or they would have run out.
+  index.houseLists.forEach((list, week) => {
+    const monday = new Date();
+    monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7) + 7 * week);
+    list.weekOf = monday.toISOString().slice(0, 10);
+    list.showUntil = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+  });
   const files = { "index.json": index, [index.recent.file]: file };
   for (const { congress, ended, file: name } of index.congresses) {
     const text = JSON.stringify(file).replaceAll("BILLS-120", `BILLS-${congress}`).replaceAll('"congress":"120"', `"congress":"${congress}"`);
