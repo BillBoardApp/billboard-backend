@@ -97,6 +97,11 @@ Rules the page keeps:
   `bills.html` for a reader without JavaScript and in `bills.js` for both lists. `test-website-bills.mjs` compares them.
 - **Never sorted by votes or party,** and never a vote, a result, a theme score or an In the news mark: the files hold
   none. The usual order is the newest step or floor action first, with ceremonial resolutions last, as in the app.
+- **The House's weekly lists are above the groups and not among them** (`houseLists` in the index): this week's and the
+  next two, only for the Congress in office, in the list's order, with the leaders' choice said under them. The page says
+  "this week" from the list's Monday on in Washington, shows nothing of a list from its `showUntil` on, also while the
+  page is open, and never says that the House will vote or on which day. The app's rules are the same
+  (`HouseLists.swift`).
 - **What a reader searches for stays in the browser.** The view is in the address after `#`, which browsers do not send.
   Never put it after a `?`: the site's access logs keep that. `viewAddress` in `bills.js` makes every such address, and a
   check holds it to that. Nothing is stored on the reader's computer.
@@ -180,7 +185,8 @@ load" error.
 `app.js` in Node and checks the ended note on faked dates (January 3 before and after noon Eastern, February 1,
 resolutions, Passed bills, a later Congress), the action list, the roll-call wording, Report a problem and the source
 link. `scripts/ci/test-website-bills.mjs` does the same for `bills.html` and `bills.js`: the words and order of the shared
-stage table, the counts, search, filters, sorting, links to a view, and a file that is missing or old. The infra tests
+stage table, the counts, search, filters, sorting, the House's weekly lists, links to a view, and a file that is missing or
+old. The infra tests
 package this directory.
 
 ## security.txt

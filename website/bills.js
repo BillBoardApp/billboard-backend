@@ -219,6 +219,8 @@ const topicsShown = ({ bill, topics }, picked) => {
 const EMPTY_VIEW = {
   congress: "",
   group: "",
+  // A House list, by the Monday of its week.
+  house: "",
   search: "",
   topic: "",
   started: "",
@@ -237,6 +239,7 @@ const isShort = (value) => value.length <= 200;
 const VIEW_RULES = {
   congress: (value) => /^\d{1,3}$/.test(value),
   group: (value) => [...GROUPS, ...ENDED_GROUPS].some(({ group }) => group === value),
+  house: isDay,
   search: isShort,
   topic: isShort,
   started: (value) => ["house", "senate"].includes(value),
@@ -287,7 +290,7 @@ const filtersText = (view) => {
 
 const isBetween = (day, from, to) => (!from && !to) || (Boolean(day) && (!from || day >= from) && (!to || day <= to));
 
-// The entries that match everything in the view but its group, whose counts the group buttons show.
+// The entries that match everything in the view but its group or House list, whose counts the buttons show.
 const matchingEntries = (entries, view) => {
   const isFound = searchTest(view.search);
   return entries.filter((entry) => {
@@ -304,6 +307,70 @@ const matchingEntries = (entries, view) => {
   });
 };
 
+// ---------- The House's weekly lists ----------
+
+// From the index: the bills the House's majority leaders listed for this week and the next two. The House may vote on
+// them. The page never says that it will, or on which day, because the list does not.
+
+const EASTERN_DAY = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/New_York",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+// The day it is in Washington, YYYY-MM-DD, whatever the reader's time zone.
+const easternDay = (time) => {
+  const { year, month, day } = Object.fromEntries(
+    EASTERN_DAY.formatToParts(time).map(({ type, value }) => [type, value]),
+  );
+  return `${year}-${month}-${day}`;
+};
+const MONTH_AND_DAY = new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
+
+// The first moment of a Monday in Washington: 04:00 UTC in summer, 05:00 in winter.
+const weekStart = (weekOf) =>
+  ["04", "05"].map((hour) => Date.parse(`${weekOf}T${hour}:00:00Z`)).find((time) => easternDay(time) >= weekOf);
+
+// The entries on a House list, in the list's order. A pair of identical bills is there once, by the first of the two.
+const onHouseList = (guids, entries) => {
+  const places = new Map(guids.map((guid, place) => [guid, place]));
+  const placeOf = ({ bills }) => Math.min(...bills.map(({ guid }) => places.get(guid) ?? Infinity));
+  return entries
+    .filter(({ bills }) => bills.some(({ guid }) => places.has(guid)))
+    .sort((left, right) => placeOf(left) - placeOf(right));
+};
+
+// The lists a reader may see at `now`, the earliest first: only for the Congress in office, and none from its
+// `showUntil` on, so ask again each time. `entries` are the Congress's bills once they are loaded. Each list then has
+// its own, and one without any is left out.
+const houseListsAt = (index, { ended }, now, entries) =>
+  (ended ? [] : (index.houseLists ?? []))
+    .filter((list) => isDay(list?.weekOf ?? "") && Array.isArray(list.bills) && now < Date.parse(list.showUntil))
+    .map(({ weekOf, bills }) => ({
+      weekOf,
+      title:
+        now >= weekStart(weekOf)
+          ? "The House's list this week"
+          : `The House's list for the week of ${MONTH_AND_DAY.format(new Date(`${weekOf}T00:00:00Z`))}`,
+      entries: entries && onHouseList(bills.map(({ guid }) => guid), entries),
+    }))
+    .filter((list) => !list.entries || list.entries.length > 0);
+
+// When what houseListsAt says next changes by itself: a week starts, or a list stops counting. Infinity for never.
+const nextHouseTurn = (index, now) =>
+  Math.min(
+    ...(index.houseLists ?? [])
+      .flatMap((list) => (isDay(list?.weekOf ?? "") ? [weekStart(list.weekOf), Date.parse(list.showUntil)] : []))
+      .filter((time) => time > now),
+  );
+
+// What is picked of the groups and the House's lists: one of them at most. A list that is not there (any more) is let
+// go, and a link that names a list and a group means the list.
+const settlePick = (view, houseLists) => {
+  const picked = houseLists.find(({ weekOf }) => weekOf === view.house);
+  return { picked, view: { ...view, ...(picked ? { group: "" } : { house: "" }) } };
+};
+
 const countByGroup = (entries) => {
   const counts = {};
   for (const { bill } of entries) if (bill.group) counts[bill.group] = (counts[bill.group] ?? 0) + 1;
@@ -317,8 +384,8 @@ const byDay = (dayOf, direction) => (left, right) => {
   return direction * compare(leftDay, rightDay);
 };
 
-// The order of the table. Without a sort the entries keep the usual one, except that a search for a bill's number puts
-// that bill first.
+// The order of the table. Without a sort the entries keep the one they have (the usual one, or a House list's), except
+// that a search for a bill's number puts that bill first.
 const sortEntries = (entries, view) => {
   if (!view.sort) {
     const key = numberKey(view.search);
@@ -398,6 +465,10 @@ const state = {
   rows: [],
   // Which of the two lists of groups the buttons are of.
   groupsEnded: null,
+  // The entries that match the search and the filters, for the counts of the House's lists.
+  matching: [],
+  // The wait for the next change of the House's lists.
+  houseTurn: undefined,
   // The wait before "Link copied" goes away.
   copied: undefined,
 };
@@ -407,37 +478,69 @@ const congressNow = () => {
   return congresses.find(({ congress }) => String(congress) === state.view.congress) ?? congresses[0];
 };
 
+// A button for a group, or for a House list. Only one of them all is picked at a time; the picked one lets go.
+const makeChoice = (name, value, title, ...more) => {
+  const button = make("button", "bills-group", make("span", "name", title), make("span", "bills-group-count"), ...more);
+  button.type = "button";
+  button.dataset.value = value;
+  button.addEventListener("click", () =>
+    changeView({ group: "", house: "", [name]: state.view[name] === value ? "" : value }),
+  );
+  return make("li", "", button);
+};
+
+// Whether it is picked, and its count: "840", or "31 of 840" with a search or a filter.
+const renderChoice = (button, picked, count, total) => {
+  button.setAttribute("aria-pressed", String(picked === button.dataset.value));
+  button.querySelector(".bills-group-count").textContent =
+    count === total ? formatCount(total) : `${formatCount(count)} of ${formatCount(total)}`;
+};
+
 // The groups as buttons, in place of the page's plain list. They are made once and then only changed, so the one with
 // the focus keeps it.
 const makeGroupButtons = (ended) => {
   byId("bills-groups").replaceChildren(
-    ...groupsOf(ended).map(({ group, title, meaning }) => {
-      const button = make(
-        "button",
-        "bills-group",
-        make("span", "name", title),
-        make("span", "bills-group-count"),
-        make("span", "bills-group-meaning", meaning),
-      );
-      button.type = "button";
-      button.dataset.group = group;
-      button.addEventListener("click", () => changeView({ group: state.view.group === group ? "" : group }));
-      return make("li", "", button);
-    }),
+    ...groupsOf(ended).map(({ group, title, meaning }) =>
+      makeChoice("group", group, title, make("span", "bills-group-meaning", meaning)),
+    ),
   );
 };
 
-// Each group's count: "840", or "31 of 840" with a search or a filter.
-const renderGroups = (counts, totals) => {
+const renderGroups = (picked, counts, totals) => {
   const { ended } = congressNow();
   if (state.groupsEnded !== ended) makeGroupButtons(ended);
   state.groupsEnded = ended;
   for (const button of document.querySelectorAll("#bills-groups button")) {
-    const { group } = button.dataset;
-    const [count, total] = [counts[group] ?? 0, totals[group] ?? 0].map(formatCount);
-    button.setAttribute("aria-pressed", String(state.view.group === group));
-    button.querySelector(".bills-group-count").textContent = count === total ? total : `${count} of ${total}`;
+    const { value: group } = button.dataset;
+    renderChoice(button, picked, counts[group] ?? 0, totals[group] ?? 0);
   }
+};
+
+// The House's lists above the groups: they are not groups, and a bill on one is in its group too. A list that is still
+// there keeps its button, and so the focus, when its title or its count changes. The counts wait for the bills.
+const renderHouseLists = (houseLists, picked) => {
+  const box = byId("bills-house-lists");
+  const buttons = new Map([...box.querySelectorAll("button")].map((button) => [button.dataset.value, button]));
+  const matching = new Set(state.matching);
+  for (const { weekOf, title, entries } of houseLists) {
+    if (!buttons.has(weekOf)) box.append(makeChoice("house", weekOf, title));
+    const button = buttons.get(weekOf) ?? box.lastElementChild.firstElementChild;
+    buttons.delete(weekOf);
+    button.querySelector(".name").textContent = title;
+    renderChoice(button, picked, entries?.filter((entry) => matching.has(entry)).length ?? 0, entries?.length ?? 0);
+    if (!entries) button.querySelector(".bills-group-count").textContent = "";
+  }
+  for (const button of buttons.values()) button.parentElement.remove();
+  setVisible("bills-house", houseLists.length > 0);
+  // A timer waits for 24 days at most, and a list is of this week or the next two.
+  clearTimeout(state.houseTurn);
+  const turn = nextHouseTurn(state.index, Date.now());
+  if (turn < Infinity) state.houseTurn = setTimeout(keepHouseListsCurrent, turn - Date.now());
+};
+
+const houseListsNow = () => {
+  const now = congressNow();
+  return houseListsAt(state.index, now, Date.now(), state.lists.get(now.congress)?.entries);
 };
 
 const cell = (tag, role, label, className, ...children) => {
@@ -456,7 +559,7 @@ const renderRow = (entry) => {
   number.scope = "row";
   if (others.length > 0) number.append(make("span", "bills-also", `Also ${others.map(billNumber).join(", ")}`));
   const headline = cell("td", "cell", "", "", link);
-  // With a group picked, every row is in it.
+  // With a group picked, every row is in it. On a House list it says how far the bill got.
   if (groupTitle && !state.view.group) headline.append(make("span", "bills-row-group", groupTitle));
   const latest = bill.latestAction ?? {};
   const row = make(
@@ -538,17 +641,24 @@ const renderFields = (entries) => {
 const render = () => {
   const now = congressNow();
   const list = state.lists.get(now.congress);
+  const houseLists = houseListsNow();
+  const { picked, view } = settlePick(state.view, houseLists);
+  // Only now is it known whether the page has bills of a list that a link names.
+  if (list) state.view = view;
   renderFields(list?.entries);
   byId("bills-checked").textContent = checkedText(state.index.lastCheckedAt, list?.isOld ? Infinity : Date.now());
   if (!list) {
     const counts = Object.fromEntries(now.groups.map(({ group, count }) => [group, count]));
-    renderGroups(counts, counts);
+    renderGroups(view.group, counts, counts);
+    renderHouseLists(houseLists, view.house);
     return;
   }
-  const matching = matchingEntries(list.entries, state.view);
-  renderGroups(countByGroup(matching), countByGroup(list.entries));
+  const matching = (state.matching = matchingEntries(list.entries, state.view));
+  renderGroups(view.group, countByGroup(matching), countByGroup(list.entries));
+  renderHouseLists(houseLists, view.house);
   const inGroup = state.view.group ? matching.filter(({ bill }) => bill.group === state.view.group) : matching;
-  state.rows = sortEntries(inGroup, state.view);
+  const shown = new Set(matching);
+  state.rows = sortEntries(picked ? picked.entries.filter((entry) => shown.has(entry)) : inGroup, state.view);
   byId("bills-count").textContent = countText(state.rows.length, list.entries.length);
   const leftOut = list.entries.filter(({ topics }) => topics.length === 0).length;
   byId("bills-left-out").textContent = leftOutText(leftOut);
@@ -588,6 +698,19 @@ const changeView = (change) => {
   if ("congress" in change) showList();
   else render();
   history.replaceState(null, "", viewAddress(`${location.pathname}${location.search}`, state.view));
+};
+
+// A House list begins its week, and stops counting, by itself while the page is open. The table is left as it is, unless
+// it shows a list that is gone.
+const keepHouseListsCurrent = () => {
+  if (!state.index) return;
+  const focused = document.activeElement;
+  const houseLists = houseListsNow();
+  const { house } = settlePick(state.view, houseLists).view;
+  if (house === state.view.house) renderHouseLists(houseLists, house);
+  else changeView({ house });
+  // The keyboard and a screen reader go on from the count when what they were on went away.
+  if (focused !== document.activeElement) byId("bills-count").focus();
 };
 
 const copyLink = async () => {
@@ -660,6 +783,8 @@ const start = () => {
     state.shown = PAGE_SIZE;
     showList();
   });
+  // A timer can be late after the computer slept.
+  document.addEventListener("visibilitychange", keepHouseListsCurrent);
   byId("bills-count").textContent = "Loading bills…";
   load().catch(showError);
 };

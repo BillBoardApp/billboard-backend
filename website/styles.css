@@ -1350,10 +1350,30 @@ button:focus-visible {
   list-style: none;
 }
 
-.bills-groups li {
+.bills-groups li,
+.bills-house-lists li {
   display: flex;
   flex-direction: column;
   gap: var(--space-xs);
+}
+
+/* The House's lists above the groups, which they are not part of: one to three, each a button like a group's. */
+.bills-house {
+  margin-bottom: var(--space-l);
+}
+
+.bills-house-lists {
+  display: grid;
+  gap: var(--space-s);
+  padding: 0;
+  list-style: none;
+}
+
+.bills-house-note {
+  margin-top: var(--space-s);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  color: var(--ink-2);
 }
 
 .bills-group {
@@ -1409,6 +1429,15 @@ button:focus-visible {
 
   .bills-group {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* As wide as a third, so a list on its own is not a bar across the page. */
+  .bills-house-lists {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .bills-house-lists .bills-group {
+    grid-template-columns: minmax(0, 1fr) auto;
   }
 }
 

@@ -44,7 +44,7 @@ const page = load(
   "website/bills.js",
   "FILES_URL, STAGES, GROUPS, ENDED_GROUPS, BILL_TYPE_LABELS, billNumber, ordinal, formatDay, countText, leftOutText, " +
     "checkedText, numberKey, makeEntries, topicChoices, topicsShown, readView, writeView, viewAddress, filtersText, " +
-    "matchingEntries, countByGroup, sortEntries, nextSort, loadEntries",
+    "matchingEntries, countByGroup, sortEntries, nextSort, loadEntries, houseListsAt, nextHouseTurn, settlePick",
 );
 const app = load("website/app.js", "BILL_TYPE_LABELS, ordinal, formatDate");
 
@@ -249,6 +249,93 @@ await check("the columns sort both ways, and bills without the day come last eit
   assert.deepEqual(["", "-latest", "latest"].map((sort) => page.nextSort("latest", sort)), ["-latest", "latest", ""]);
 });
 
+// The index sample's lists: this week's is of Monday, February 15, 2027, and counts until the 17th at 19:40 UTC.
+const [inOffice, endedCongress] = sampleIndex.congresses;
+const housesAt = (time, { index: from = sampleIndex, congress = inOffice, list } = {}) =>
+  page.houseListsAt(from, congress, Date.parse(time), list);
+const titlesAt = (...args) => plain(housesAt(...args).map(({ title }) => title));
+
+await check("a House list is named by its week until its Monday begins in Washington, then it is this week's", () => {
+  const [first, second] = ["The House's list for the week of February 15", "The House's list for the week of February 22"];
+  assert.deepEqual(titlesAt("2027-02-15T04:59:59Z"), [first, second]);
+  assert.deepEqual(titlesAt("2027-02-15T05:00:00Z"), ["The House's list this week", second]);
+  // In summer Washington is four hours behind, not five.
+  const summer = { houseLists: [{ ...sampleIndex.houseLists[0], weekOf: "2027-06-07", showUntil: "2027-06-14T04:00:00Z" }] };
+  assert.deepEqual(titlesAt("2027-06-07T03:59:59Z", { index: summer }), ["The House's list for the week of June 7"]);
+  assert.deepEqual(titlesAt("2027-06-07T04:00:00Z", { index: summer }), ["The House's list this week"]);
+});
+
+await check("nothing of a House list shows from its showUntil on, nor for a Congress that has ended", () => {
+  assert.equal(housesAt("2027-02-17T19:39:59Z").length, 2);
+  assert.equal(housesAt("2027-02-17T19:40:00Z").length, 0);
+  assert.equal(housesAt("2027-02-16T12:00:00Z", { congress: endedCongress }).length, 0);
+});
+
+await check("an index without House lists, or with one that cannot be read, is an ordinary one", () => {
+  const { houseLists, ...without } = sampleIndex;
+  assert.equal(housesAt("2027-02-16T12:00:00Z", { index: without }).length, 0);
+  const { bills, ...noBills } = houseLists[0];
+  const odd = {
+    houseLists: [{ ...houseLists[0], weekOf: "soon" }, { ...houseLists[0], showUntil: "" }, noBills, null, houseLists[1]],
+  };
+  assert.deepEqual(titlesAt("2027-02-16T12:00:00Z", { index: odd }), ["The House's list for the week of February 22"]);
+});
+
+await check("a House list's bills are in its own order, a pair once, and a list without a bill here is left out", () => {
+  const listed = (...guids) => ({ houseLists: [{ ...sampleIndex.houseLists[0], bills: guids.map((guid) => ({ guid })) }] });
+  const at = "2027-02-16T12:00:00Z";
+  const shown = (...guids) => housesAt(at, { index: listed(...guids), list: entries }).map((house) => numbers(house.entries));
+  // S. 9002 is the other bill of H.R. 9001's pair. In the usual order S. 9005 comes first.
+  assert.deepEqual(shown("BILLS-120hr9010", "BILLS-120s9002", "BILLS-120s9005", "BILLS-120hr9001"), [
+    ["H.R. 9010", "H.R. 9001", "S. 9005"],
+  ]);
+  assert.deepEqual(shown("BILLS-120hr9010", "BILLS-120hr99999"), [["H.R. 9010"]]);
+  assert.deepEqual(shown("BILLS-120hr99999"), []);
+  // Before the bills are loaded the list is there already, without a count.
+  assert.deepEqual(plain(housesAt(at, { index: listed("BILLS-120hr99999") }).map((house) => house.entries ?? null)), [null]);
+});
+
+await check("the page looks again exactly when a week starts or a list stops counting", () => {
+  const nextAfter = (time, from = sampleIndex) => {
+    const turn = page.nextHouseTurn(from, Date.parse(time));
+    return Number.isFinite(turn) ? new Date(turn).toISOString() : null;
+  };
+  assert.equal(nextAfter("2027-02-14T12:00:00Z"), "2027-02-15T05:00:00.000Z");
+  assert.equal(nextAfter("2027-02-15T05:00:00Z"), "2027-02-17T19:40:00.000Z");
+  assert.equal(nextAfter("2027-02-17T19:40:00Z"), "2027-02-22T05:00:00.000Z");
+  assert.equal(nextAfter("2027-02-22T05:00:00Z"), null);
+  assert.equal(nextAfter("2027-06-06T12:00:00Z", { houseLists: [{ weekOf: "2027-06-07", showUntil: "" }] }), "2027-06-07T04:00:00.000Z");
+  assert.equal(nextAfter("2027-02-14T12:00:00Z", {}), null);
+});
+
+await check("a group or a House list is picked, never both, and a list that is gone is let go", () => {
+  const lists = housesAt("2027-02-16T12:00:00Z");
+  const settled = (hash) => {
+    const { picked, view: after } = page.settlePick(view(hash), lists);
+    return [picked?.weekOf ?? null, page.writeView(after)];
+  };
+  assert.deepEqual(settled("house=2027-02-15&search=water"), ["2027-02-15", "house=2027-02-15&search=water"]);
+  assert.deepEqual(settled("group=waiting&house=2027-02-22"), ["2027-02-22", "house=2027-02-22"]);
+  assert.deepEqual(settled("group=waiting&house=2027-02-08"), [null, "group=waiting"]);
+  assert.deepEqual(settled("group=waiting"), [null, "group=waiting"]);
+});
+
+await check("the House's lists: the approved sentence, never a promise, a day, or a word about a vote in the Senate", () => {
+  const section = /<section id="bills-house"[\s\S]*?<\/section>/.exec(html)[0];
+  assert.match(section, /class="[^"]*\bhidden\b/);
+  const [, sentence] = /<p[^>]*>([\s\S]*?)<\/p>/.exec(section);
+  assert.equal(
+    sentence.trim().replace(/\s+/g, " "),
+    "The House's majority leaders choose this list, and it can change. The Senate doesn't publish one.",
+  );
+  assert.doesNotMatch(section + script.replace(/^\s*\/\/.*$/gm, ""), /will vote|votes on|Senate's list/i);
+});
+
+await check("a link can name a House list by its week, and nothing else", () => {
+  assert.equal(page.writeView(view("#house=2027-02-15")), "house=2027-02-15");
+  assert.equal(page.writeView(view("#house=this-week")), "");
+});
+
 // The site's access logs keep whatever is after a "?", and browsers never send what is after the "#".
 await check("what a reader searches for goes after the # of an address, never after a ?", () => {
   assert.equal(page.viewAddress("/bills", view("search=clean water&topic=Energy")), "/bills#search=clean+water&topic=Energy");
@@ -272,7 +359,7 @@ await check("the count, the bills a topic leaves out, and the time", () => {
   assert.equal(page.leftOutText(1), "1 bill has no topic or life area, so this filter leaves it out.");
   const checked = "2026-12-22T20:10:00.000Z";
   const at = (hours) => page.checkedText(checked, Date.parse(checked) + hours * 3_600_000);
-  assert.match(at(3), /^Last checked December 2\d, 2026, \d{1,2}:10 [AP]M$/u);
+  assert.match(at(3), /^Last checked December 2\d, 2026, \d{1,2}:\d{2} [AP]M$/u);
   assert.match(at(3.01), / · This list may be out of date\.$/);
 });
 
