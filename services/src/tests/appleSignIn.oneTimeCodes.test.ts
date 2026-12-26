@@ -38,6 +38,9 @@ describe("a code", () => {
     const made = new Set(Array.from({ length: 100 }, newCode));
     expect(made.size).toBe(100);
     for (const code of made) expect(code).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    // Each of the 32 bytes varies: 100 random ones have about 83 different values.
+    const bytes = [...made].map((code) => Buffer.from(code, "base64url"));
+    for (let at = 0; at < 32; at += 1) expect(new Set(bytes.map((each) => each[at])).size).toBeGreaterThan(40);
   });
 
   it("is stored as its hash only, with its purpose, its holder and when it ends", async () => {
@@ -61,6 +64,30 @@ describe("a code", () => {
     expect(ConditionExpression).toBe("attribute_not_exists(#pk)");
     expect(expiresAt).toEqual(later(300));
     expect(JSON.stringify(table.inputs)).not.toContain(code);
+  });
+
+  it("is made when the table's answer is late and the same write is sent again", async () => {
+    const answersLate = {
+      send: async (command: unknown) => {
+        await table.send(command);
+        return table.send(command);
+      },
+    };
+    const made = await new OneTimeCodes("AppleSignIn", answersLate).create({
+      purpose: "request",
+      boundTo: "ANYONE",
+      now: NOW,
+    });
+    const use = { code: made.code, purpose: "request", boundTo: "ANYONE", now: later(1) } as const;
+    expect(await codes.use({ ...use, usedBy: "attempt-1" })).toEqual({ ok: true });
+    // A copy of the first write that arrives only now must not make the code new again.
+    await expect(table.send({ input: table.inputs[0] })).rejects.toThrow();
+    expect(await codes.use({ ...use, usedBy: "attempt-2" })).toEqual({ ok: false, reason: "used" });
+  });
+
+  it("is not made when the table refuses the write for any other reason", async () => {
+    table.failWith = new Error("throttled");
+    await expect(codes.create({ purpose: "request", boundTo: "ANYONE", now: NOW })).rejects.toThrow("throttled");
   });
 
   it("lasts ten minutes to start a sign-in and five as a ticket", () => {

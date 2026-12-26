@@ -27,6 +27,17 @@ const saltedHash = (salt: string, value: string): string => {
 /** The form Apple's ID for a person is stored in. Same salt and form as the sign-up filter's email keys. */
 export const appleIdKeyFor = (appleId: string, salt: string): string => saltedHash(salt, `apple-id:v1:${appleId}`);
 
+/** A to Z in lower case, and nothing else changed. */
+const lowerLetters = (email: string): string => email.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+
+/**
+ * How to look for the account that has the address Apple gave: as Apple wrote it, and in lower case. The user pool
+ * tells capitals apart, so one lookup can miss the account. An account made with other capitals than these two is
+ * still missed. No harm comes of that, but the person is told they are new, so whoever opens this to everyone should
+ * also ask the sign-up filter's record of addresses.
+ */
+export const emailSpellings = (email: string): string[] => [...new Set([email, lowerLetters(email)])];
+
 /**
  * The holder of a sign-up ticket: the address Apple verified, with A to Z in lower case, so capitals make no
  * difference (App Attest's sign-up check and the one-account-per-address rule read addresses the same way). Nothing
@@ -34,12 +45,15 @@ export const appleIdKeyFor = (appleId: string, salt: string): string => saltedHa
  * as the Kelvin sign: Unicode lowering would let someone with one address confirm somebody else's.
  */
 export const emailHolder = (email: string, salt: string): CodeHolder =>
-  `EMAIL#${saltedHash(salt, `apple-email:v1:${email.replace(/[A-Z]/g, (letter) => letter.toLowerCase())}`)}`;
+  `EMAIL#${saltedHash(salt, `apple-email:v1:${lowerLetters(email)}`)}`;
 
 export interface AccountsFound {
   /** The account connected to this Apple ID (looked up by appleIdKeyFor), or null. */
   connected: string | null;
-  /** The confirmed account that already has this email address, or null. */
+  /**
+   * The account that already has this email address (look for each of emailSpellings), or null. Only a confirmed one
+   * that has shown the address is its own: anyone can type somebody else's address into an account.
+   */
   sameEmail: string | null;
 }
 

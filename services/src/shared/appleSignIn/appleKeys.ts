@@ -35,7 +35,10 @@ export type FetchAppleKeys = (signal: AbortSignal) => Promise<unknown>;
 
 export type AppleKeyLookup =
   | { status: "found"; key: KeyObject }
-  /** Apple publishes no key with this ID. */
+  /**
+   * No key with this ID in the set we have, which may be up to refetchIntervalMs old. Almost always a made-up token. But
+   * a key Apple added in that time looks the same, so a caller may let the person try again.
+   */
   | { status: "unknown" }
   /** Apple did not give its keys, so nothing can be said about this one. Worth another try. */
   | { status: "unavailable" };

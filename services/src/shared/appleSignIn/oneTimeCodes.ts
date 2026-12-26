@@ -95,22 +95,29 @@ export class OneTimeCodes {
   }): Promise<{ code: string; expiresAt: Date }> {
     const code = newCode();
     const expiresAt = epochSeconds(input.now) + CODE_LIFETIME_SECONDS[input.purpose];
-    await this.client.send(
-      new PutItemCommand({
-        TableName: this.tableName,
-        Item: {
-          pk: { S: `CODE#${codeHash(code)}` },
-          purpose: { S: input.purpose },
-          boundTo: { S: input.boundTo },
-          ...(input.appleIdKey ? { appleIdKey: { S: input.appleIdKey } } : {}),
-          createdAt: { S: input.now.toISOString() },
-          expiresAt: { N: String(expiresAt) },
-          ttl: { N: String(expiresAt) },
-        },
-        ConditionExpression: "attribute_not_exists(#pk)",
-        ExpressionAttributeNames: { "#pk": "pk" },
-      }),
-    );
+    try {
+      await this.client.send(
+        new PutItemCommand({
+          TableName: this.tableName,
+          Item: {
+            pk: { S: `CODE#${codeHash(code)}` },
+            purpose: { S: input.purpose },
+            boundTo: { S: input.boundTo },
+            ...(input.appleIdKey ? { appleIdKey: { S: input.appleIdKey } } : {}),
+            createdAt: { S: input.now.toISOString() },
+            expiresAt: { N: String(expiresAt) },
+            ttl: { N: String(expiresAt) },
+          },
+          // Without it, a copy of this write that arrives late could make a used code new again.
+          ConditionExpression: "attribute_not_exists(#pk)",
+          ExpressionAttributeNames: { "#pk": "pk" },
+        }),
+      );
+    } catch (error) {
+      // The SDK sends a write again when the answer is late. The row it then finds is this one: a code is 32 random
+      // bytes, so nobody else has made it.
+      if (!isConditionalCheckFailed(error)) throw error;
+    }
     return { code, expiresAt: new Date(expiresAt * 1000) };
   }
 

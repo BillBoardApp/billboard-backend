@@ -157,6 +157,30 @@ describe("shared/logger", () => {
     expect(JSON.stringify(logSpy.mock.calls)).not.toMatch(/someone@example\.com|abcdef|1 Main St|Bearer/);
   });
 
+  it("redacts what a sign-in with Apple carries", () => {
+    const identity = { appleId: "000001.ab.0001", email: "someone@example.com", emailIsHidden: false };
+    logger.info("Apple answer", {
+      identityToken: "v1",
+      authorizationCode: "v2",
+      requestCode: "v3",
+      nonce: "v4",
+      ticket: "v5",
+      result: { appleIdKey: "v6", identity },
+      reason: "unknown_key",
+    });
+
+    expect(logLines(logSpy)[0]).toMatchObject({
+      identityToken: REDACTED,
+      authorizationCode: REDACTED,
+      requestCode: REDACTED,
+      nonce: REDACTED,
+      ticket: REDACTED,
+      result: { appleIdKey: REDACTED, identity: { appleId: REDACTED, email: REDACTED, emailIsHidden: false } },
+      reason: "unknown_key",
+    });
+    expect(JSON.stringify(logSpy.mock.calls)).not.toMatch(/"v[1-6]"|000001/);
+  });
+
   it("keeps the fields it owns when data uses the same names", () => {
     logger.resetContext({ awsRequestId: "req-1" });
 

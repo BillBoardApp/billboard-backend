@@ -67,7 +67,10 @@ export const publishing = (...keys: TestKey[]): AppleKeySource =>
 
 type Row = Record<string, AttributeValue>;
 
-/** A table with partition key `pk` that answers PutItem and UpdateItem ("SET #a = :a, ...") as DynamoDB does. */
+/**
+ * A table with partition key `pk` that answers PutItem and UpdateItem ("SET #a = :a, ...") as DynamoDB does: a row comes
+ * back only when the call asks for it.
+ */
 export class FakeCodeTable {
   readonly rows = new Map<string, Row>();
   readonly inputs: (PutItemCommandInput | UpdateItemCommandInput)[] = [];
@@ -84,7 +87,9 @@ export class FakeCodeTable {
     }
     const pk = (input.Item ?? input.Key)!.pk.S!;
     const existing = this.rows.get(pk);
-    if (!evaluateCondition(existing, input)) throw conditionalCheckFailed(existing);
+    if (!evaluateCondition(existing, input)) {
+      throw conditionalCheckFailed(input.ReturnValuesOnConditionCheckFailure === "ALL_OLD" ? existing : undefined);
+    }
     if (input.Item) {
       this.rows.set(pk, input.Item);
       return {};
@@ -95,6 +100,6 @@ export class FakeCodeTable {
       updated[input.ExpressionAttributeNames![name]] = input.ExpressionAttributeValues![value];
     }
     this.rows.set(pk, updated);
-    return { Attributes: updated };
+    return input.ReturnValues === "ALL_NEW" ? { Attributes: updated } : {};
   }
 }

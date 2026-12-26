@@ -9,6 +9,7 @@ import {
   checkSignInTicket,
   checkSignUpTicket,
   emailHolder,
+  emailSpellings,
   type AccountsFound,
 } from "../shared/appleSignIn/tickets";
 import { FakeCodeTable, NOW, OTHER_PERSON, PERSON, SALT } from "./fixtures/appleSignIn";
@@ -88,6 +89,13 @@ describe("which ticket an Apple answer earns", () => {
       answer: "email_in_use",
       ticket: { purpose: "connect", boundTo: "ACCOUNT#account-2" },
     });
+  });
+
+  it("is looked up as Apple wrote the address and in small letters, and in no other way", () => {
+    expect(emailSpellings("Reader+1@Mail.example")).toEqual(["Reader+1@Mail.example", "reader+1@mail.example"]);
+    expect(emailSpellings("reader@mail.example")).toEqual(["reader@mail.example"]);
+    // The Kelvin sign again: it must not find the account of the ordinary k.
+    expect(emailSpellings("\u212Aate@mail.example")).toEqual(["\u212Aate@mail.example"]);
   });
 
   it("gives a new person no ticket without a verified address", () => {
