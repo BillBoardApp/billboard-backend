@@ -68,6 +68,14 @@ const REDACTED_KEYS = new Set([
   "homeaddress",
   "body",
   "requestbody",
+  // Sign in with Apple: what proves who someone is, and Apple's ID for them.
+  "identitytoken",
+  "authorizationcode",
+  "requestcode",
+  "nonce",
+  "ticket",
+  "appleid",
+  "appleidkey",
 ]);
 
 export const REDACTED = "[redacted]";

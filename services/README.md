@@ -511,8 +511,9 @@ src/
                              manifest builder, companion bills, pending notifications, dispatch shards, push
                              quiet hours, pace and audience rules, ceremonial resolutions, weekly
                              digest generation, account deletion, unprocessable-message counting, the vote daily
-                             cap, address claims, Bedrock calls, and appAttest/: App Attest verification, store
-                             and DeviceCheck)
+                             cap, address claims, Bedrock calls, appAttest/: App Attest verification, store and
+                             DeviceCheck, and appleSignIn/: the checks behind Sign in with Apple, which no handler
+                             uses yet)
   contracts/index.ts         re-export of ../contracts/generated/ts
   tests/                     Jest tests (*.test.ts)
 scripts/                     build, release packaging, backfills and one-off tools (see above)
