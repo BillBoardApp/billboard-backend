@@ -31,6 +31,7 @@ import {
   appleIdKeyFor,
   checkAppleAnswer,
   emailHolder,
+  emailSpellings,
   nonceFor,
   readSignedClaims,
   verifyIdentityToken,
@@ -72,11 +73,14 @@ const reply = (statusCode: number, body: Record<string, unknown>): Reply => ({
   body: JSON.stringify(body),
 });
 
-/** A fault in our own key is a 500, Apple being slow or down is a 503, and everything else is a refusal. */
+/**
+ * A fault in our own key is a 500 and everything the app may try again is a 503: Apple being slow or down, or a key
+ * Apple added a moment ago, which we may not have yet. Everything else is a refusal.
+ */
 const refuse = (what: string, reason: string): Reply => {
   logger.warn(`Trial ${what} refused`, { reason });
   if (reason === "our_key") return reply(500, { error: "TRY_AGAIN" });
-  return /(^|_)(keys_unavailable|apple_unavailable)$/.test(reason)
+  return /(^|_)(keys_unavailable|apple_unavailable|unknown_key)$/.test(reason)
     ? reply(503, { error: "APPLE_UNAVAILABLE" })
     : reply(401, { error: "APPLE_SIGN_IN_REFUSED" });
 };
@@ -156,10 +160,12 @@ const answer = async (request: TrialRequest): Promise<Reply> => {
 
   let sameEmail: string | null = null;
   if (!connected && identity.email !== null) {
-    const holder = await findAccount(identity.email);
-    // A half-finished sign-up is removed, never confirmed: somebody else may have chosen its password.
-    if (holder && !holder.confirmed) await deleteAccount(holder.signInName);
-    else sameEmail = holder?.signInName ?? null;
+    for (const spelling of emailSpellings(identity.email)) {
+      const holder = await findAccount(spelling);
+      // A half-finished sign-up is removed, never confirmed: somebody else may have chosen its password.
+      if (holder && !holder.confirmed) await deleteAccount(holder.signInName);
+      else if (holder?.emailVerified) sameEmail ??= holder.signInName;
+    }
   }
 
   const given = answerFor(identity, { connected: connected?.signInName ?? null, sameEmail }, salt);

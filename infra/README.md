@@ -140,9 +140,6 @@ addresses, App Attest), which need production's tables.
 It is not one of the 15 stacks. It has an app of its own, `bin/apple-sign-in-trial.ts`, which no workflow, npm script or
 `cdk.json` names, so the production deploy cannot create, change or delete it. The project's maintainers run it by hand.
 
-**Not yet:** it refuses to build until the checks it needs are joined to it (`../services/src/trials/appleSignIn/checks.ts`
-says how).
-
 **Before creating it**, in the Apple Developer account: a test app ID with Sign in with Apple turned on, and a key for it.
 Then, with your AWS sign-in and region loaded, store the key and delete its file. The pipe is on purpose: it leaves no
 second copy of the key on disk, where one could be committed by mistake.

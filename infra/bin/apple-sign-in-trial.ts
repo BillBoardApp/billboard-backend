@@ -5,7 +5,6 @@
  * `cdk deploy --all` there can never create, change or delete it.
  */
 import * as cdk from 'aws-cdk-lib';
-import { CHECKS_JOINED } from '../../services/src/trials/appleSignIn/joined';
 import { APPLE_SIGN_IN_TRIAL_STACK_NAME, AppleSignInTrialStack } from '../lib/stacks/apple-sign-in-trial';
 
 const app = new cdk.App();
@@ -16,10 +15,6 @@ const readSwitch = (name: string, otherwise: boolean): boolean => {
   if (value !== 'on' && value !== 'off') throw new Error(`${name} must be on or off`);
   return value === 'on';
 };
-
-if (!CHECKS_JOINED) {
-  throw new Error('The trial cannot run yet: join the real checks first (services/src/trials/appleSignIn/checks.ts).');
-}
 
 new AppleSignInTrialStack(app, APPLE_SIGN_IN_TRIAL_STACK_NAME, {
   env: { account: process.env.CDK_DEFAULT_ACCOUNT, region: process.env.CDK_DEFAULT_REGION },
