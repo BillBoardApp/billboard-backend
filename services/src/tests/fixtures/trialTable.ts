@@ -2,7 +2,14 @@ import type { AttributeValue } from "@aws-sdk/client-dynamodb";
 import { conditionalCheckFailed, evaluateCondition, type ConditionInput } from "./dynamoCondition";
 
 type Row = Record<string, AttributeValue>;
-type Write = ConditionInput & { Item?: Row; Key?: Row; UpdateExpression?: string; ConsistentRead?: boolean };
+type Write = ConditionInput & {
+  Item?: Row;
+  Key?: Row;
+  UpdateExpression?: string;
+  ConsistentRead?: boolean;
+  ReturnValues?: string;
+  ReturnValuesOnConditionCheckFailure?: string;
+};
 
 /** The Sign in with Apple trial's table in memory: partition key `pk`, and the commands and expressions it uses. */
 export class FakeTrialTable {
@@ -16,7 +23,9 @@ export class FakeTrialTable {
 
   private check(write: Write): void {
     const existing = this.rows.get((write.Item ?? write.Key)!.pk.S!);
-    if (!evaluateCondition(existing, write)) throw conditionalCheckFailed(existing);
+    if (!evaluateCondition(existing, write)) {
+      throw conditionalCheckFailed(write.ReturnValuesOnConditionCheckFailure === "ALL_OLD" ? existing : undefined);
+    }
   }
 
   async send(command: unknown): Promise<unknown> {
@@ -39,10 +48,16 @@ export class FakeTrialTable {
         return {};
       case "UpdateItemCommand": {
         this.check(input);
-        const { stoppedAt: _stoppedAt, ...row } = this.rows.get(pk) ?? {};
-        const stoppedAt = input.ExpressionAttributeValues?.[":stoppedAt"];
-        this.rows.set(pk, { ...row, ...(stoppedAt ? { stoppedAt } : {}) });
-        return {};
+        const row: Row = { ...input.Key, ...this.rows.get(pk) };
+        const [, verb, rest] = /^(SET|REMOVE) (.+)$/.exec(input.UpdateExpression!)!;
+        for (const part of rest.split(", ")) {
+          const [name, value] = part.split(" = ");
+          const attribute = input.ExpressionAttributeNames?.[name] ?? name;
+          if (verb === "SET") row[attribute] = input.ExpressionAttributeValues![value];
+          else delete row[attribute];
+        }
+        this.rows.set(pk, row);
+        return input.ReturnValues === "ALL_NEW" ? { Attributes: row } : {};
       }
       case "TransactWriteItemsCommand": {
         const puts = input.TransactItems!.map(({ Put }) => Put);

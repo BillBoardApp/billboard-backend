@@ -31,6 +31,7 @@ jest.mock("../trials/appleSignIn/checks", () => ({
   nonceFor: (code: unknown) => `nonce-of-${String(code)}`,
   appleIdKeyFor: (appleId: string) => (appleId === PERSON ? "person" : "somebody"),
   emailHolder: (email: string) => `EMAIL#hash-of-${email}`,
+  emailSpellings: (email: string) => [email],
   checkAppleAnswer: (...input: unknown[]) => checks.checkAppleAnswer(...input),
   verifyIdentityToken: (...input: unknown[]) => checks.verifyIdentityToken(...input),
   readSignedClaims: (...input: unknown[]) => checks.readSignedClaims(...input),
@@ -356,6 +357,9 @@ describe("Apple's answer", () => {
     const down = { status: 503, body: { error: "APPLE_UNAVAILABLE" } };
     expect(await call("POST /apple/answer", ANSWER)).toEqual(down);
     checks.checkAppleAnswer.mockResolvedValue({ ok: false, reason: "keys_unavailable" });
+    expect(await call("POST /apple/answer", ANSWER)).toEqual(down);
+    // A key Apple added a moment ago looks like a made-up one until we ask for its keys again.
+    checks.checkAppleAnswer.mockResolvedValue({ ok: false, reason: "unknown_key" });
     expect(await call("POST /apple/answer", ANSWER)).toEqual(down);
   });
 

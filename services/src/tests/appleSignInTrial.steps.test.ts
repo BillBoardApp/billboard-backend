@@ -213,19 +213,3 @@ describe("asking and checking", () => {
     expect(await verify()).toBe(false);
   });
 });
-
-describe("before the real checks are joined", () => {
-  it("refuses every ticket, and the CDK app is told so", async () => {
-    const real = jest.requireActual<typeof import("../trials/appleSignIn/checks")>("../trials/appleSignIn/checks");
-    const { CHECKS_JOINED } = require("../trials/appleSignIn/joined") as typeof import("../trials/appleSignIn/joined");
-    const codes = new real.OneTimeCodes("AppleSignInTrial", table);
-    const now = new Date();
-    expect(CHECKS_JOINED).toBe(false);
-    await expect(
-      real.checkSignInTicket({ ticket: "the-ticket", accountId: ACCOUNT, attemptId: "a", now }, codes),
-    ).rejects.toThrow("not joined");
-    await expect(
-      real.checkSignUpTicket({ clientMetadata: {}, email: EMAIL, accountId: ACCOUNT, salt: "s", now }, codes),
-    ).rejects.toThrow("not joined");
-  });
-});

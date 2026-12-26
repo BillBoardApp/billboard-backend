@@ -93,8 +93,8 @@ describe('the normal deploy cannot create the trial', () => {
     expect(readdirSync(join(infraRoot, '../services/src/handlers')).filter((name) => /apple|trial/i.test(name))).toEqual([]);
   });
 
-  test('its own app builds nothing until the real checks are joined', () => {
-    expect(() => jest.isolateModules(() => require('../bin/apple-sign-in-trial'))).toThrow('join the real checks first');
+  test('its own app builds nothing without the test app ID', () => {
+    expect(() => jest.isolateModules(() => require('../bin/apple-sign-in-trial'))).toThrow('testAppId must be a bundle ID');
   });
 });
 
