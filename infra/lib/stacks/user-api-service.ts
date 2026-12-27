@@ -1238,7 +1238,7 @@ export class UserAPIServiceStack extends cdk.Stack {
     });
     // Exactly what it does: scan UserPII (deletion and adult status, the state for the quiet hours), read each
     // user's snapshot and claim its push (pushClaimedAt), query the user's devices and drop a gone endpoint's ARN,
-    // and publish to the APNs platform endpoints. Its metrics are EMF log lines, so it needs no PutMetricData.
+    // and publish to the APNs application's endpoints. Its metrics are EMF log lines, so it needs no PutMetricData.
     // Each read and write is held to the attributes it names (AWS's fine-grained access pattern: dynamodb:Attributes,
     // with Select, when given, SPECIFIC_ATTRIBUTES and ReturnValues, when given, NONE), so the UserPII scan reads no
     // other PII and an UpdateItem can set nothing but the claim or drop nothing but the endpoint.
@@ -1276,9 +1276,11 @@ export class UserAPIServiceStack extends cdk.Stack {
       resources: [devicesTable.tableArn],
       conditions: onlyAttributes([USER_PARTITION_KEY, USER_DEVICES_SORT_KEY], WEEKLY_BRIEF_PUSH_DEVICE_WRITE_ATTRIBUTES),
     }));
+    // The platform application as well as its endpoints, as UserNotifier has: with the endpoints alone, SNS refused the
+    // push to an endpoint of this application (AuthorizationError, 2026-12-27).
     weeklyBriefPush.fn.addToRolePolicy(new iam.PolicyStatement({
       actions: ['sns:Publish'],
-      resources: [apnsPlatformEndpointArn],
+      resources: [apnsPlatformApplicationArn, apnsPlatformEndpointArn],
     }));
 
     const accountData = addProdFunction('AccountData', 'accountData', {
