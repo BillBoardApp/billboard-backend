@@ -248,6 +248,9 @@ be compared with a roll call's own day as text.
   source was read, or when the seat's term ends. Any other day is unknown, such as one after January 3 while the source
   has no successor, or a day after `asOf` for a holder whom `members` does not list in that same seat (for the Senate, in
   that state): someone who moved to the Senate is still in `members`, but no longer in their House seat.
+- After `asOf`, `members` can be older than the roll call: the copy a client keeps, or the server's own weekly list. The
+  member it names may have left by the day of the vote. So after `asOf` a client may tag a listed member who is on the
+  roll call, but must not say that the holder of a seat is not on it. The same goes for a seat that is not listed.
 - `houseMapChanges`: the states with new House maps and the first day of each. A client holds a person's district on
   today's map only, so once that day has come, it cannot say who held the person's House seat before it.
 - DC and the territories are included, as they are in `members`: their delegates hold district `00`.
