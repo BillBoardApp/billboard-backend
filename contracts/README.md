@@ -98,8 +98,8 @@ How the schemas map to code:
   consecutive Sundays ending with the week of its last day, with `weeksVotedRecent` the weeks voted in, its
   `civicScore` is `voteScore + streakBonus + honorBonus`, and its `streakBonus` (frozen, approved 2026-11-23) is a multiple of 5
   no greater than 5 x `longestStreak`; the `VoteExport` sample's reasons are sorted and distinct; the
-  federal-spending sample's areas add up to its total and are sorted, its laws are exactly the ones its areas name, and
-  its three shares add up to their own total.
+  federal-spending sample's areas add up to its total and are sorted, its laws are exactly the ones its areas name,
+  its three shares add up to their own total, and `areasSetBy` is there exactly when an area has `setBy`.
 - `openapi/user-api.v1.json` validates as OpenAPI 3.1 with its `$ref`s into `schemas/`, and documents exactly the
   routes (method, path and auth) declared in `infra/lib/stacks/user-api-service.ts`. `stackRoutes()` parses that file:
   one `const` per resource from `parent.addResource('segment')`, then `addCognitoMethod`, `addPublicMethod` or
@@ -496,9 +496,20 @@ public, the same for every caller, and ship with the code as one reviewed file, 
   links are sent. An empty list means there is none, or none was confirmed.
 - `whoDecides` has its own source and its own fiscal year. Never combine its amounts with the areas. It is absent when
   there are no checked figures: leave the block out then.
+- `areas[].setBy` (optional) says what sets most of the area's money: `yearlyBills` (the spending bills Congress passes
+  each year), `lastingLaws` (laws that stay in place until Congress changes them) or `both`. The server works it out, so
+  a client never does: the area's outlays set in yearly bills (`areasSetBy.source`, the Office of Management and Budget)
+  as a share of all its outlays (U.S. Treasury), both for the same fiscal year. 60% or more is `yearlyBills`, 40% or
+  less is `lastingLaws`, anything between is `both`. It is absent for interest on the debt, for money that comes back,
+  and for an area whose total that year is not above zero. A client shows nothing when `setBy` is absent, and nothing
+  for a value it does not know.
+- `areasSetBy` has the fiscal year and the source of every `setBy`, and is there exactly when at least one area has one.
+  Its year can be earlier than the answer's `fiscalYear` (2025 against 2026), as with `whoDecides`: name it beside the
+  sentence.
 - `id` is the stable key; `name` and `parts` are for display. Keep an area whose `id` you do not know.
 - The `FEDERAL_SPENDING_*` cases reject a fraction of a cent, an amount sent as text, a suffixed guid, a law without
-  its part, an undeclared field, and figures without a source or the day they were read.
+  its part, an undeclared field, figures without a source or the day they were read, a `setBy` other than the three, and
+  an `areasSetBy` without its year or its source.
 
 ## Versioning
 

@@ -32,6 +32,10 @@
       "$ref": "#/$defs/federalSpendingWhoDecides",
       "description": "Who sets the money. Its own source and its own fiscal year, which can be an earlier one: never combine its amounts with totalCents or the areas. Absent when no checked figures are available; leave the block out then."
     },
+    "areasSetBy": {
+      "$ref": "#/$defs/federalSpendingAreasSetBy",
+      "description": "The fiscal year and the source of the areas' setBy. There exactly when at least one area has setBy."
+    },
     "source": {
       "$ref": "#/$defs/federalSpendingSource",
       "description": "Where totalCents and every area's amountCents come from."
@@ -67,6 +71,11 @@
           "type": "array",
           "items": { "$ref": "#/$defs/federalSpendingAreaLaw" },
           "description": "The yearly spending laws confirmed to cover the area. Empty when there is none, as for interest on the debt. Laws are listed only when checked, so do not read a missing law as proof that it spends nothing here."
+        },
+        "setBy": {
+          "type": "string",
+          "enum": ["yearlyBills", "lastingLaws", "both"],
+          "description": "What sets most of the area's money, in the fiscal year areasSetBy gives: yearlyBills (the spending bills Congress passes each year), lastingLaws (laws that stay in place until Congress changes them) or both (a large part each). Absent when nothing is known or it does not apply. Show nothing then, and for a value you do not know."
         }
       }
     },
@@ -149,6 +158,23 @@
           "description": "Net interest on money the government borrowed, in US cents."
         },
         "source": { "$ref": "#/$defs/federalSpendingSource" }
+      }
+    },
+    "federalSpendingAreasSetBy": {
+      "title": "FederalSpendingAreasSetByV1",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fiscalYear", "source"],
+      "properties": {
+        "fiscalYear": {
+          "type": "integer",
+          "minimum": 2000,
+          "description": "The fiscal year every area's setBy is for. Name it beside what you show: it can be earlier than the answer's fiscalYear."
+        },
+        "source": {
+          "$ref": "#/$defs/federalSpendingSource",
+          "description": "Where the amounts set in yearly bills come from."
+        }
       }
     },
     "federalSpendingSource": {

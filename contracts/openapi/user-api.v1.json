@@ -797,7 +797,7 @@
       "get": {
         "operationId": "getFederalSpending",
         "summary": "Read where federal money went in the last finished fiscal year",
-        "description": "SPEND-1. What the federal government spent in one finished fiscal year, by area (U.S. Treasury), with the yearly spending laws confirmed to cover each area, and who decides the money (Congressional Budget Office, for its own year). The figures ship with the code as one reviewed file and are the same for every caller; nothing about the caller is read. They change about once a year.",
+        "description": "SPEND-1. What the federal government spent in one finished fiscal year, by area (U.S. Treasury), with the yearly spending laws confirmed to cover each area, who decides the money (Congressional Budget Office, for its own year), and what sets most of each area's money (Office of Management and Budget, for its own year). The figures ship with the code as one reviewed file and are the same for every caller; nothing about the caller is read. They change about once a year.",
         "tags": ["Federal spending"],
         "responses": {
           "200": {

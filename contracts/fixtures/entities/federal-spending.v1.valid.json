@@ -7,7 +7,8 @@
       "name": "Social Security",
       "sourceName": "Social Security",
       "amountCents": 400000000000050,
-      "laws": [{ "billGuid": "BILLS-119hr7148", "parts": ["Labor, Health and Human Services, and Education"] }]
+      "laws": [{ "billGuid": "BILLS-119hr7148", "parts": ["Labor, Health and Human Services, and Education"] }],
+      "setBy": "lastingLaws"
     },
     {
       "id": "nationalDefense",
@@ -17,7 +18,8 @@
       "laws": [
         { "billGuid": "BILLS-119hr6938", "parts": ["Commerce, Justice, Science", "Energy and Water Development"] },
         { "billGuid": "BILLS-119hr7148", "parts": ["Defense"] }
-      ]
+      ],
+      "setBy": "yearlyBills"
     },
     {
       "id": "netInterest",
@@ -59,6 +61,15 @@
       "title": "Historical Budget Data, February 2026",
       "url": "https://github.com/US-CBO/cbo-data",
       "readOn": "2026-12-23"
+    }
+  },
+  "areasSetBy": {
+    "fiscalYear": 2025,
+    "source": {
+      "publisher": "Office of Management and Budget",
+      "title": "Historical Tables, Table 8.7",
+      "url": "https://www.whitehouse.gov/omb/information-resources/budget/historical-tables/",
+      "readOn": "2026-12-27"
     }
   },
   "source": {

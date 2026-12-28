@@ -292,12 +292,23 @@ const RECENT_ACTIONS_MUST_REJECT = [
 
 // ── Federal spending (SPEND-1) ──
 // Money is whole cents, so a client can check that the areas add up. An area can be below zero (more came in than went
-// out) and can have no law, and the "who decides" block can be missing. A law is named by its bill's plain guid.
+// out) and can have no law, and the "who decides" block can be missing. A law is named by its bill's plain guid. What sets
+// most of an area's money is one of three values, or absent; the block with its year and source comes with it.
 const FEDERAL_SPENDING = "schemas/entities/federal-spending.v1.schema.json";
 const withSpendingAreas = (edit) => (spending) => ({ ...spending, areas: spending.areas.map(edit) });
 const FEDERAL_SPENDING_MUST_ACCEPT = [
   [FEDERAL_SPENDING, "a year without whoDecides", ({ whoDecides, ...spending }) => spending],
   [FEDERAL_SPENDING, "areas without a law", withSpendingAreas((area) => ({ ...area, laws: [] }))],
+  [
+    FEDERAL_SPENDING,
+    "a year without setBy or areasSetBy",
+    ({ areasSetBy, ...spending }) => ({ ...spending, areas: spending.areas.map(({ setBy, ...area }) => area) }),
+  ],
+  ...["yearlyBills", "lastingLaws", "both"].map((setBy) => [
+    FEDERAL_SPENDING,
+    `setBy ${setBy}`,
+    withSpendingAreas((area) => ({ ...area, setBy })),
+  ]),
 ];
 const FEDERAL_SPENDING_MUST_REJECT = [
   [FEDERAL_SPENDING, "a fraction of a cent", withSpendingAreas((area) => ({ ...area, amountCents: 0.5 }))],
@@ -320,6 +331,16 @@ const FEDERAL_SPENDING_MUST_REJECT = [
     "a source without the day it was read",
     ({ source: { readOn, ...source }, ...spending }) => ({ ...spending, source }),
   ],
+  ...["president", "YearlyBills", "", null].map((setBy) => [
+    FEDERAL_SPENDING,
+    `setBy ${JSON.stringify(setBy)}`,
+    withSpendingAreas((area) => ({ ...area, setBy })),
+  ]),
+  ...["fiscalYear", "source"].map((field) => [
+    FEDERAL_SPENDING,
+    `areasSetBy without ${field}`,
+    ({ areasSetBy: { [field]: left, ...areasSetBy }, ...spending }) => ({ ...spending, areasSetBy }),
+  ]),
 ];
 
 // ── Manifest row facts (UX-29, UX-38) ──
@@ -1245,7 +1266,7 @@ function checkCrossFieldRules(fixtures) {
   const spending = fixtures.get(FEDERAL_SPENDING);
   if (spending) {
     const where = `${FEDERAL_SPENDING} fixture`;
-    const { totalCents, areas, laws, whoDecides } = spending;
+    const { totalCents, areas, laws, whoDecides, areasSetBy } = spending;
     if (areas.reduce((sum, area) => sum + area.amountCents, 0) !== totalCents)
       addError(`${where}: the areas must add up to totalCents`);
     if (areas.some((area, index) => index > 0 && areas[index - 1].amountCents < area.amountCents))
@@ -1258,6 +1279,8 @@ function checkCrossFieldRules(fixtures) {
       whoDecides.yearlyBillsCents + whoDecides.lastingLawsCents + whoDecides.interestCents !== whoDecides.totalCents
     )
       addError(`${where}: the three shares must add up to whoDecides.totalCents`);
+    if (areas.some((area) => area.setBy !== undefined) !== (areasSetBy !== undefined))
+      addError(`${where}: areasSetBy must be there exactly when an area has setBy`);
   }
 
   const release = fixtures.get("schemas/release/lambda-release-manifest.v1.schema.json");

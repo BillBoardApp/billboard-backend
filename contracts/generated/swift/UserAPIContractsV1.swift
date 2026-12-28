@@ -771,6 +771,8 @@ nonisolated enum UserAPIContractsV1 {
         /// amounts with totalCents or the areas. Absent when no checked figures are available; leave the block out
         /// then.
         let whoDecides: FederalSpendingWhoDecides?
+        /// The fiscal year and the source of the areas' setBy. There exactly when at least one area has setBy.
+        let areasSetBy: FederalSpendingAreasSetBy?
         /// Where totalCents and every area's amountCents come from.
         let source: FederalSpendingSource
     }
@@ -787,6 +789,11 @@ nonisolated enum UserAPIContractsV1 {
         /// The yearly spending laws confirmed to cover the area. Empty when there is none, as for interest on the debt.
         /// Laws are listed only when checked, so do not read a missing law as proof that it spends nothing here.
         let laws: [FederalSpendingAreaLaw]
+        /// What sets most of the area's money, in the fiscal year areasSetBy gives: yearlyBills (the spending bills
+        /// Congress passes each year), lastingLaws (laws that stay in place until Congress changes them) or both (a
+        /// large part each). Absent when nothing is known or it does not apply. Show nothing then, and for a value you
+        /// do not know.
+        let setBy: String?
     }
 
     nonisolated struct FederalSpendingAreaLaw: Decodable {
@@ -833,6 +840,14 @@ nonisolated enum UserAPIContractsV1 {
         let url: String
         /// The day the figures were read from it.
         let readOn: String
+    }
+
+    nonisolated struct FederalSpendingAreasSetBy: Decodable {
+        /// The fiscal year every area's setBy is for. Name it beside what you show: it can be earlier than the answer's
+        /// fiscalYear.
+        let fiscalYear: Int
+        /// Where the amounts set in yearly bills come from.
+        let source: FederalSpendingSource
     }
 }
 

@@ -850,6 +850,12 @@ export interface FederalSpendingAreaV1 {
    * are listed only when checked, so do not read a missing law as proof that it spends nothing here.
    */
   laws: FederalSpendingAreaLawV1[];
+  /**
+   * What sets most of the area's money, in the fiscal year areasSetBy gives: yearlyBills (the spending bills Congress
+   * passes each year), lastingLaws (laws that stay in place until Congress changes them) or both (a large part each).
+   * Absent when nothing is known or it does not apply. Show nothing then, and for a value you do not know.
+   */
+  setBy?: "yearlyBills" | "lastingLaws" | "both";
 }
 
 export interface FederalSpendingLawV1 {
@@ -891,6 +897,16 @@ export interface FederalSpendingWhoDecidesV1 {
   source: FederalSpendingSourceV1;
 }
 
+export interface FederalSpendingAreasSetByV1 {
+  /**
+   * The fiscal year every area's setBy is for. Name it beside what you show: it can be earlier than the answer's
+   * fiscalYear.
+   */
+  fiscalYear: number;
+  /** Where the amounts set in yearly bills come from. */
+  source: FederalSpendingSourceV1;
+}
+
 /**
  * GET /federal-spending (SPEND-1): what the federal government spent in one finished fiscal year, by area, with the
  * yearly spending laws that cover each area and who decides the money. Public figures from one reviewed file, the same
@@ -913,6 +929,8 @@ export interface FederalSpendingV1 {
    * with totalCents or the areas. Absent when no checked figures are available; leave the block out then.
    */
   whoDecides?: FederalSpendingWhoDecidesV1;
+  /** The fiscal year and the source of the areas' setBy. There exactly when at least one area has setBy. */
+  areasSetBy?: FederalSpendingAreasSetByV1;
   /** Where totalCents and every area's amountCents come from. */
   source: FederalSpendingSourceV1;
 }
