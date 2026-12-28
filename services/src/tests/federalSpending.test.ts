@@ -5,6 +5,8 @@ import { handler } from "../handlers/fetchCongressMembersManifest";
 import {
   buildFederalSpending,
   FEDERAL_SPENDING_RESOURCE,
+  type SetByFigures,
+  setByOf,
 } from "../handlers/fetchCongressMembersManifest/federalSpending";
 import { FEDERAL_SPENDING_2026 as FILE } from "../handlers/fetchCongressMembersManifest/federalSpending2026";
 
@@ -45,11 +47,34 @@ describe("the reviewed file for fiscal year 2026 (SPEND-1)", () => {
     expect(source.publisher).not.toBe(FILE.source.publisher);
   });
 
+  test("both figures for what sets each area's money add up to their publisher's own total, for their own year", () => {
+    const { areas, fiscalYear } = FILE.areasSetBy;
+    expect(fiscalYear).toBe(2025);
+    expect(areas.map((figures) => figures.area)).toEqual(FILE.areas.map((area) => area.id));
+    // Treasury's total outlays, September 2025.
+    expect(sum(areas.map((figures) => exact(figures.totalDollars, 2)))).toBe(exact("7009973667049.30", 2));
+    // Table 8.7's "Total outlays for discretionary programs". It has no line for the two areas without a figure.
+    expect(sum(areas.map((figures) => BigInt(figures.yearlyMillions ?? "0")))).toBe(1_875_093n);
+    expect(areas.filter((figures) => figures.yearlyMillions === null).map((figures) => figures.area)).toEqual([
+      "netInterest",
+      "offsettingReceipts",
+    ]);
+  });
+
   test("every number and every law names its https source and the day it was read", () => {
-    const sources = [FILE.source, FILE.whoDecides.source, FILE.accountTable, ...FILE.laws.map((law) => law.text)];
+    const { areasSetBy } = FILE;
+    const sources = [
+      FILE.source,
+      FILE.whoDecides.source,
+      areasSetBy.source,
+      areasSetBy.table,
+      areasSetBy.totals,
+      FILE.accountTable,
+      ...FILE.laws.map((law) => law.text),
+    ];
     for (const { url, readOn } of [...sources, ...FILE.bills.map((bill) => bill.page)]) {
       expect(url).toMatch(
-        /^https:\/\/([a-z]+\.)*(treasury|house|govinfo|senate|cbo)\.gov\/|^https:\/\/github\.com\/US-CBO\//,
+        /^https:\/\/([a-z]+\.)*(treasury|whitehouse|house|govinfo|senate|cbo)\.gov\/|^https:\/\/github\.com\/US-CBO\//,
       );
       expect(readOn).toMatch(CALENDAR_DAY);
     }
@@ -132,6 +157,87 @@ describe("GET /federal-spending", () => {
     expect(answer().source.publisher).toBe("U.S. Treasury");
   });
 
+  const setByArea = (spending: FederalSpendingV1) =>
+    Object.fromEntries(spending.areas.map((area) => [area.id, area.setBy]));
+
+  test("every area's setBy is what its two figures in the file give", () => {
+    const recomputed = FILE.areasSetBy.areas.map(({ area, yearlyMillions, totalDollars }) => {
+      const total = exact(totalDollars, 2);
+      if (yearlyMillions === null || total <= 0n) return [area, undefined];
+      const yearly = BigInt(yearlyMillions) * 100_000_000n;
+      if (yearly * 100n >= total * 60n) return [area, "yearlyBills"];
+      return [area, yearly * 100n <= total * 40n ? "lastingLaws" : "both"];
+    });
+    expect(setByArea(answer())).toStrictEqual(Object.fromEntries(recomputed));
+  });
+
+  // Pinned, so that a changed figure in the file cannot change what people read unnoticed.
+  test("says what set most of each area's money in fiscal 2025", () => {
+    expect(setByArea(answer())).toStrictEqual({
+      socialSecurity: "lastingLaws",
+      medicare: "lastingLaws",
+      netInterest: undefined,
+      health: "lastingLaws",
+      nationalDefense: "yearlyBills",
+      incomeSecurity: "lastingLaws",
+      veterans: "lastingLaws",
+      transportation: "yearlyBills",
+      justice: "yearlyBills",
+      education: "yearlyBills",
+      communityDevelopment: "yearlyBills",
+      naturalResources: "yearlyBills",
+      agriculture: "both",
+      internationalAffairs: "yearlyBills",
+      science: "yearlyBills",
+      generalGovernment: "both",
+      energy: "both",
+      commerceAndHousing: undefined,
+      offsettingReceipts: undefined,
+    });
+  });
+
+  test("60% or more is yearlyBills and 40% or less is lastingLaws, to the cent", () => {
+    const setBy = (yearlyMillions: string, totalDollars: string) =>
+      setByOf({ area: "energy", yearlyMillions, totalDollars });
+    expect(setBy("60", "100000000.00")).toBe("yearlyBills");
+    expect(setBy("60", "100000000.01")).toBe("both");
+    expect(setBy("40", "99999999.99")).toBe("both");
+    expect(setBy("40", "100000000.00")).toBe("lastingLaws");
+    // Lasting laws took in more than they paid out, or yearly bills did.
+    expect(setBy("180", "100000000.00")).toBe("yearlyBills");
+    expect(setBy("-5", "100000000.00")).toBe("lastingLaws");
+  });
+
+  test.each<[string, SetByFigures]>([
+    ["interest on the debt", { area: "netInterest", yearlyMillions: "0", totalDollars: "100000000.00" }],
+    ["money that comes back", { area: "offsettingReceipts", yearlyMillions: "0", totalDollars: "100000000.00" }],
+    ["an area whose total is zero", { area: "energy", yearlyMillions: "60", totalDollars: "0.00" }],
+    ["an area whose total is below zero", { area: "energy", yearlyMillions: "60", totalDollars: "-100000000.00" }],
+    ["an area without a yearly figure", { area: "energy", yearlyMillions: null, totalDollars: "100000000.00" }],
+  ])("does not say what sets %s", (_reason, figures) => {
+    expect(setByOf(figures)).toBeUndefined();
+  });
+
+  test("areasSetBy gives the year and the source, and is there only when an area has setBy", () => {
+    expect(answer().areasSetBy).toStrictEqual({
+      fiscalYear: 2025,
+      source: {
+        publisher: "Office of Management and Budget",
+        title: "Historical Tables, Table 8.7",
+        url: "https://www.whitehouse.gov/omb/information-resources/budget/historical-tables/",
+        readOn: "2026-12-27",
+      },
+    });
+    const withFigures = (areas: SetByFigures[]) =>
+      buildFederalSpending({ ...FILE, areasSetBy: { ...FILE.areasSetBy, areas } });
+    const oneArea = withFigures(FILE.areasSetBy.areas.filter((figures) => figures.area === "energy"));
+    expect(oneArea.areasSetBy).toBeDefined();
+    expect(oneArea.areas.filter((area) => "setBy" in area).map((area) => area.id)).toEqual(["energy"]);
+    const none = withFigures(FILE.areasSetBy.areas.filter((figures) => figures.area === "commerceAndHousing"));
+    expect(none).not.toHaveProperty("areasSetBy");
+    expect(none.areas.some((area) => "setBy" in area)).toBe(false);
+  });
+
   test("names, for each area, only the laws that were checked", () => {
     const lawsByArea = Object.fromEntries(
       answer().areas.map((area) => [area.id, area.laws.map((law) => law.billGuid.replace("BILLS-119", ""))]),
@@ -184,7 +290,7 @@ describe("GET /federal-spending", () => {
     for (const law of answer().laws) {
       expect(Object.keys(law).sort()).toEqual(["becameLawOn", "billGuid", "publicLaw", "title"]);
     }
-    expect(JSON.stringify(answer())).not.toMatch(/checked|tooSmall|cboMillions|account/);
+    expect(JSON.stringify(answer())).not.toMatch(/checked|tooSmall|cboMillions|account|yearlyMillions|totalDollars/);
   });
 
   test("is answered by its API resource, without a read of any table", async () => {

@@ -18,9 +18,22 @@ import type { FederalSpendingFile, SpendingLink } from "./federalSpending";
  * and also counts money from earlier laws. A new guarantee limit, or money an account takes in, counts by its size.
  * `tooSmall` links were read too and are under $1 billion in at least one of the two. `notConfirmed` links could not be
  * read. Neither is served: a missing law is better than a wrong one.
+ *
+ * What sets most of an area's money (project decision, 2026-12-27). `areasSetBy` holds two published figures for each
+ * area, both for fiscal 2025, the latest finished year in the first table: its outlays set in yearly bills (White House
+ * Office of Management and Budget, Historical Table 8.7) and all its outlays (U.S. Treasury, Monthly Treasury Statement,
+ * Table 9). No result is written here. federalSpending.ts divides the first by the second: 60% or more is `yearlyBills`,
+ * 40% or less is `lastingLaws`, anything between is `both`. It leaves out interest on the debt, money that comes back,
+ * and an area whose total is not above zero.
+ *
+ * A share can be above 100%: lasting laws then took in more than they paid out that year, as when new estimates of
+ * student loans lower what they are expected to cost. The cross-check was Table 8.5, outlays set by lasting laws: for
+ * every area it lists on its own, its figure plus Table 8.7's gives the same result as Treasury's total. It groups four
+ * areas as "All other" (science, natural resources, transportation and justice), so the total comes from Treasury.
  */
 
 const READ_ON = "2026-12-23";
+const SET_BY_READ_ON = "2026-12-27";
 
 const lawText = (publicLaw: string) => ({
   url: `https://www.govinfo.gov/content/pkg/PLAW-${publicLaw}/html/PLAW-${publicLaw}.htm`,
@@ -139,6 +152,48 @@ export const FEDERAL_SPENDING_2026: FederalSpendingFile = {
       readOn: READ_ON,
     },
     billions: { total: "7009.986", yearlyBills: "1872.425", lastingLaws: "4167.623", interest: "969.938" },
+  },
+
+  // Yearly bills: the table's 2025 column, in millions, on the line for the whole area ("Total national defense"). It has
+  // no line for interest or for money that comes back. Totals: Table 9, "Fiscal Year to Date" net outlays in dollars:
+  // https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v1/accounting/mts/mts_table_9?filter=record_date:eq:2025-09-30
+  areasSetBy: {
+    fiscalYear: 2025,
+    source: {
+      publisher: "Office of Management and Budget",
+      title: "Historical Tables, Table 8.7",
+      url: "https://www.whitehouse.gov/omb/information-resources/budget/historical-tables/",
+      readOn: SET_BY_READ_ON,
+    },
+    table: {
+      url: "https://www.whitehouse.gov/wp-content/uploads/2026/04/hist08z7_fy2027.xlsx",
+      readOn: SET_BY_READ_ON,
+    },
+    totals: {
+      url: "https://fiscaldata.treasury.gov/datasets/monthly-treasury-statement/",
+      readOn: SET_BY_READ_ON,
+    },
+    areas: [
+      { area: "socialSecurity", yearlyMillions: "5569", totalDollars: "1580685783033.83" },
+      { area: "medicare", yearlyMillions: "9062", totalDollars: "996719243004.76" },
+      { area: "netInterest", yearlyMillions: null, totalDollars: "970358886994.32" },
+      { area: "health", yearlyMillions: "94584", totalDollars: "978877168639.95" },
+      { area: "nationalDefense", yearlyMillions: "893581", totalDollars: "916648676662.05" },
+      { area: "incomeSecurity", yearlyMillions: "113117", totalDollars: "701583598129.63" },
+      { area: "veterans", yearlyMillions: "126041", totalDollars: "377161882980.59" },
+      { area: "transportation", yearlyMillions: "145230", totalDollars: "145804369616.67" },
+      { area: "justice", yearlyMillions: "79201", totalDollars: "85180458290.00" },
+      { area: "education", yearlyMillions: "124637", totalDollars: "69194134949.41" },
+      { area: "communityDevelopment", yearlyMillions: "64706", totalDollars: "84529870131.32" },
+      { area: "naturalResources", yearlyMillions: "63349", totalDollars: "88312257165.92" },
+      { area: "agriculture", yearlyMillions: "25587", totalDollars: "49337681356.37" },
+      { area: "internationalAffairs", yearlyMillions: "60717", totalDollars: "45169891179.70" },
+      { area: "science", yearlyMillions: "41452", totalDollars: "42084437535.94" },
+      { area: "generalGovernment", yearlyMillions: "20952", totalDollars: "36278602219.52" },
+      { area: "energy", yearlyMillions: "9888", totalDollars: "20892010637.80" },
+      { area: "commerceAndHousing", yearlyMillions: "-2580", totalDollars: "-28620513919.81" },
+      { area: "offsettingReceipts", yearlyMillions: null, totalDollars: "-150224771558.67" },
+    ],
   },
 
   // Titles, public law numbers and dates: the laws' own text and their govinfo bill status records.
