@@ -235,6 +235,7 @@ describe("UserAPIServiceStack", () => {
       "account-data",
       "status",
       "recent-actions",
+      "federal-spending",
       "public",
       "processed-bill",
       "feedback",
@@ -2687,6 +2688,31 @@ describe("CleanupOrphanedUsers: sign-ups left unconfirmed (REL-53)", () => {
       "signUpFilterCheckAddress(",
     ].forEach((reference) => expect(step).toContain(reference));
     expect(step).toContain('export const UNCONFIRMED_CLEANUP_MODES = ["off", "dry_run", "delete"] as const;');
+  });
+});
+
+// SPEND-1: the figures ship with the code, so the route needs no function, table or permission of its own.
+describe("SPEND-1: GET /federal-spending", () => {
+  test("is a Cognito GET on the FetchCongressMembersManifest prod alias", () => {
+    const [resourceId, ...others] = Object.keys(
+      templates.userApiTemplate.findResources("AWS::ApiGateway::Resource", { Properties: { PathPart: "federal-spending" } }),
+    );
+    expect(others).toEqual([]);
+    const methods = Object.values(templates.userApiTemplate.findResources("AWS::ApiGateway::Method"))
+      .map((method) => method.Properties)
+      .filter((method) => method.ResourceId?.Ref === resourceId);
+    expect(methods).toHaveLength(1);
+    expect(methods[0]).toMatchObject({ HttpMethod: "GET", AuthorizationType: "COGNITO_USER_POOLS" });
+    expect(methods[0].Integration.Type).toBe("AWS_PROXY");
+    expect(JSON.stringify(methods[0].Integration.Uri)).toMatch(/"Ref":"FetchCongressMembersManifestProdAlias[0-9A-F]{8}"/);
+  });
+
+  test("the OpenAPI document has the route on the Cognito scheme and the same handler", () => {
+    const openApi = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "..", "contracts", "openapi", "user-api.v1.json"), "utf8"));
+    const operation = openApi.paths["/federal-spending"]?.get;
+    expect(operation?.["x-billboard-handler"]).toBe("services/src/handlers/fetchCongressMembersManifest");
+    expect(operation?.security).toBeUndefined();
+    expect(Object.keys(openApi.paths["/federal-spending"])).toEqual(["get"]);
   });
 });
 
