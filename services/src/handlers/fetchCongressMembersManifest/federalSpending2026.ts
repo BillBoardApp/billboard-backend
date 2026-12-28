@@ -26,10 +26,10 @@ import type { FederalSpendingFile, SpendingLink } from "./federalSpending";
  * 40% or less is `lastingLaws`, anything between is `both`. It leaves out interest on the debt, money that comes back,
  * and an area whose total is not above zero.
  *
- * A share can be above 100%: lasting laws then took in more than they paid out that year, as when new estimates of
- * student loans lower what they are expected to cost. The cross-check was Table 8.5, outlays set by lasting laws: for
- * every area it lists on its own, its figure plus Table 8.7's gives the same result as Treasury's total. It groups four
- * areas as "All other" (science, natural resources, transportation and justice), so the total comes from Treasury.
+ * A share can be above 100%: lasting laws then took in more than they paid out that year. Table 8.5, outlays set by
+ * lasting laws, shows this for education and for foreign affairs in 2025. That table was also the cross-check: for
+ * every area it lists on its own, its figure plus Table 8.7's gives the same result as Treasury's total. It groups
+ * four areas as "All other" (science, natural resources, transportation and justice), so the total comes from Treasury.
  */
 
 const READ_ON = "2026-12-23";
