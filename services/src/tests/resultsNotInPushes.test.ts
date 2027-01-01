@@ -482,6 +482,9 @@ const shownByDevice = (sent: Push[]): Record<string, string | string[]> => {
 };
 
 beforeEach(() => {
+  // A few hours after the newest stored version. Pushes add the year to an action from another year, so on the real
+  // clock the expected "Oct 15" becomes "Oct 15, 2026" from January 1, 2027.
+  jest.spyOn(Date, "now").mockReturnValue(Date.parse("2026-10-20T16:00:00.000Z"));
   jest.spyOn(console, "log").mockImplementation();
   jest.spyOn(console, "info").mockImplementation();
   jest.spyOn(console, "warn").mockImplementation();
