@@ -444,7 +444,7 @@ describe("UserAPIServiceStack", () => {
     });
   });
 
-  test("logs API Gateway execution at ERROR and keeps access logs, with X-Ray tracing off", () => {
+  test("logs API Gateway execution at ERROR and keeps access logs, with X-Ray tracing and per-route metrics off", () => {
     // WEB-07 G12: a traced stage records each caller's IP address for 30 days, which the privacy policy rules out.
     // False, not absent, so CloudFormation turns it off on the live stage.
     templates.userApiTemplate.hasResourceProperties("AWS::ApiGateway::Stage", {
@@ -452,9 +452,13 @@ describe("UserAPIServiceStack", () => {
       TracingEnabled: false,
       AccessLogSetting: Match.objectLike({ DestinationArn: Match.anyValue() }),
       MethodSettings: Match.arrayWith([
-        Match.objectLike({ LoggingLevel: "ERROR", MetricsEnabled: true }),
+        Match.objectLike({ LoggingLevel: "ERROR", MetricsEnabled: false }),
       ]),
     });
+    // One method with the setting on is enough to be billed for that route's metrics.
+    const [stage] = Object.values(templates.userApiTemplate.findResources("AWS::ApiGateway::Stage"));
+    const settings: { MetricsEnabled?: boolean }[] = stage.Properties.MethodSettings;
+    expect(settings.filter((setting) => setting.MetricsEnabled !== false)).toEqual([]);
   });
 
   test("deploys lib/canaries/user-api-canary.js as the canary script, and the file parses", () => {
@@ -2303,7 +2307,7 @@ describe("UserAPIServiceStack, account integrity", () => {
         // UX-40 L7's vote export, after them (its own test is below).
         { ResourcePath: "/~1account-data~1votes", HttpMethod: "GET", ...inherited, ...throttled(ACCOUNT_DATA_VOTES_THROTTLE) },
       ]);
-      expect(inherited).toEqual({ LoggingLevel: "ERROR", MetricsEnabled: true, DataTraceEnabled: false });
+      expect(inherited).toEqual({ LoggingLevel: "ERROR", MetricsEnabled: false, DataTraceEnabled: false });
       // The bursts fit the reserved concurrency, and the rates do for calls of up to 400 ms.
       const throttles = [APP_ATTEST_CHALLENGE_THROTTLE, APP_ATTEST_ATTEST_THROTTLE];
       expect(throttles.reduce((sum, throttle) => sum + throttle.burstLimit, 0)).toBeLessThanOrEqual(APP_ATTEST_RESERVED_CONCURRENCY);
