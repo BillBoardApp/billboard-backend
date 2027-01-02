@@ -26,6 +26,9 @@ export const RETIRED_PROFILE_ATTRIBUTES_MODE: 'count' | 'clear' = 'clear';
 // CAP-01: PublishBillsManifest writes the full bills manifest to this key as one gzip JSON object, and
 // FetchBillsManifest hands clients a presigned URL for it. Both handlers default to the same key.
 export const BILLS_MANIFEST_SNAPSHOT_KEY = 'bills/manifest-v1.json';
+// PublishBillsManifest writes the time of each run that ended well to this key, beside the snapshot, whose own time does
+// not move when the bills did not change. The handler defaults to the same key.
+export const BILLS_MANIFEST_LAST_RUN_KEY = 'bills/manifest-v1.last-run.json';
 export const BILLS_MANIFEST_SNAPSHOT_SCHEDULE_EXPRESSION = 'rate(10 minutes)';
 // Delivery retries for the schedule stop before the next run is due.
 export const BILLS_MANIFEST_SNAPSHOT_SCHEDULE_MAX_EVENT_AGE_SECONDS = 9 * 60;

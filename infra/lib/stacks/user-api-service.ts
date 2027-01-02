@@ -89,6 +89,7 @@ import {
 import {
   ACCOUNT_INTEGRITY_METRIC_NAMESPACE,
   BILLS_MANIFEST_METRIC_NAMESPACE,
+  BILLS_MANIFEST_LAST_RUN_KEY,
   BILLS_MANIFEST_SNAPSHOT_KEY,
   BILLS_MANIFEST_SNAPSHOT_SCHEDULE_EXPRESSION,
   BILLS_MANIFEST_SNAPSHOT_SCHEDULE_MAX_EVENT_AGE_SECONDS,
@@ -1660,7 +1661,7 @@ export class UserAPIServiceStack extends cdk.Stack {
       billsManifestSnapshotBucket.arnForObjects(BILLS_MANIFEST_SNAPSHOT_KEY);
     // HeadObject on a missing key answers 403 instead of 404 without s3:ListBucket, so neither
     // handler could tell "no snapshot yet" from "access denied" (the publisher would never write the
-    // first one). The bucket holds only the snapshot.
+    // first one). The bucket holds only the snapshot and the publisher's last-run file.
     const listSnapshotBucket = (): iam.PolicyStatement => new iam.PolicyStatement({
       actions: ['s3:ListBucket'],
       resources: [billsManifestSnapshotBucket.bucketArn],
@@ -1715,6 +1716,7 @@ export class UserAPIServiceStack extends cdk.Stack {
         // The kill switch (see user-api-service-constants.ts). Only the publisher reads it; readers
         // follow the groups row it writes.
         COMPANION_GROUPS_ENABLED,
+        MANIFEST_LAST_RUN_KEY: BILLS_MANIFEST_LAST_RUN_KEY,
       },
       memorySize: PUBLISH_BILLS_MANIFEST_MEMORY_MB,
       timeout: cdk.Duration.seconds(PUBLISH_BILLS_MANIFEST_TIMEOUT_SECONDS),
@@ -1725,6 +1727,13 @@ export class UserAPIServiceStack extends cdk.Stack {
       new iam.PolicyStatement({
         actions: ['s3:GetObject', 's3:PutObject'],
         resources: [billsManifestSnapshotObjectArn],
+      })
+    );
+    // The time of the last run that ended well. Write only: nothing in this stack reads it.
+    publishBillsManifest.fn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ['s3:PutObject'],
+        resources: [billsManifestSnapshotBucket.arnForObjects(BILLS_MANIFEST_LAST_RUN_KEY)],
       })
     );
     publishBillsManifest.fn.addToRolePolicy(listSnapshotBucket());
