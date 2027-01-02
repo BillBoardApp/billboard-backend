@@ -383,7 +383,8 @@ const proposesConstitutionalAmendment = (bill) =>
   /\bamendment to the constitution\b/i.test(`${text(bill?.officialTitle)} ${text(bill?.title)}`);
 
 // Action codes 8000 and 17000 are a passage in the House and the Senate (RUNBOOK 4.11).
-const PASSAGE_CODES = new Set(["8000", "17000"]);
+const CHAMBER_PASSAGE_CODES = { House: "8000", Senate: "17000" };
+const PASSAGE_CODES = new Set(Object.values(CHAMBER_PASSAGE_CODES));
 
 // Actions that say the bill became law, even when its status does not yet.
 const actionsShowLaw = (actions) =>
@@ -404,6 +405,33 @@ const actionsShowPassage = (actions) =>
     const type = text(action?.type).toLowerCase();
     return PASSAGE_CODES.has(text(action?.actionCode)) || type === "president" || type === "veto";
   });
+
+// A passage counts from its day, as the server reads it for the app (billOutcomes.ts, chamberPassageDates): an
+// action without a real calendar day is not one.
+const hasCalendarDay = (action) => {
+  const day = actionDate(action).slice(0, 10);
+  if (!DATE_ONLY_PATTERN.test(day)) return false;
+  const parsed = new Date(`${day}T00:00:00Z`);
+  // "2026-02-30" is not a date, or reads as March 2.
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().startsWith(day);
+};
+
+// The types both chambers vote on. A simple resolution is one chamber's own: agreed to there, it is finished.
+const TWO_CHAMBER_TYPES = new Set(["hr", "s", "hjres", "sjres", "hconres", "sconres"]);
+
+// oneChamberPassage (Domain/Models/Bill+ManifestFacts.swift, UX-38): "House" or "Senate", the chamber that passed the
+// bill when only one has, else "". A bill reaches the second chamber only once the chamber it began in passed it, so
+// a House bill with the Senate's passage alone passed both: the House's is older than the 250 actions stored.
+const oneChamberPassage = (bill) => {
+  const billType = normalizeBillType(bill?.identifier?.billType);
+  if (!TWO_CHAMBER_TYPES.has(billType)) return "";
+  const passed = (chamber) =>
+    safeArray(bill?.actions).some(
+      (action) => text(action?.actionCode) === CHAMBER_PASSAGE_CODES[chamber] && hasCalendarDay(action),
+    );
+  const [first, second] = chamberOfBillType(billType) === "House" ? ["House", "Senate"] : ["Senate", "House"];
+  return passed(first) && !passed(second) ? first : "";
+};
 
 // The note for a bill whose Congress has ended without it becoming law, or "" for none:
 // "The 119th Congress ended on January 3, 2027. This bill did not become law. To move forward it would
@@ -434,6 +462,21 @@ const endedNote = (bill, now = Date.now()) => {
   const kind = JOINT_RESOLUTION_TYPES.has(billType) ? "joint resolution" : "bill";
   return `${ended} This ${kind} did not become law. ${again}`;
 };
+
+// oneChamberLine (Domain/Utils/EndedCongress.swift): "Passed the House only." or "Passed the Senate only.", how far a
+// bill with the note got, whatever its status. Only from February 1 of the end year, when the note shows for a passed
+// bill, and never for a bill sent to the President. "" for none.
+const oneChamberLine = (bill, now = Date.now()) => {
+  const chamber = oneChamberPassage(bill);
+  if (!chamber || now < passedHoldTime(congressNumber(bill?.identifier)) || !endedNote(bill, now)) return "";
+  const reachedPresident = safeArray(bill?.actions).some(
+    (action) => ["president", "veto"].includes(text(action?.type).toLowerCase()) || isVetoAction(action),
+  );
+  return reachedPresident ? "" : `Passed the ${chamber} only.`;
+};
+
+// The ended note's lines, the one-chamber line first; [] when the bill has no note (BillFrontMatter.Content.endedLines).
+const endedLines = (bill, now = Date.now()) => [oneChamberLine(bill, now), endedNote(bill, now)].filter(Boolean);
 
 // The 1.3 app's stamp for a past Congress's bill: "Ended with the 119th Congress".
 const endedStampWord = (bill) => `Ended with the ${ordinal(congressNumber(bill?.identifier))} Congress`;
@@ -485,12 +528,15 @@ const STATUS_STAMP_CLASSES = {
 const VETOED_STAMP = { word: "Vetoed", className: "stamp-vetoed" };
 
 // outcomeStamp: the bill's outcome stamp, { word, className }, or null for none. VETOED replaces the status
-// word of a vetoed bill that is not law, and so, like any outcome, stands over the ended stamp.
+// word of a vetoed bill that is not law, and so, like any outcome, stands over the ended stamp. A Passed bill that
+// has passed one chamber only says which, "Passed House" (StatusStamp.Kind.passedChamber): "Passed" alone would read
+// as finished.
 const outcomeStamp = (bill) => {
   const status = text(bill?.billStatus);
   if (bill?.vetoed === true && status !== "Finalized") return VETOED_STAMP;
   if (!Object.prototype.hasOwnProperty.call(STATUS_STAMP_CLASSES, status)) return null;
-  return { word: statusLabel(status), className: STATUS_STAMP_CLASSES[status] };
+  const chamber = status === "Passed" ? oneChamberPassage(bill) : "";
+  return { word: chamber ? `Passed ${chamber}` : statusLabel(status), className: STATUS_STAMP_CLASSES[status] };
 };
 
 // Shows a stamp at the docket line's trailing edge. `spokenPrefix` is read by screen readers only
@@ -577,10 +623,11 @@ const renderLastUpdated = (bill) => {
   setVisible("bill-updated", true);
 };
 
-const renderEndedNote = (note) => {
+// Each of endedLines on its own line, in one paragraph.
+const renderEndedNote = (lines) => {
   const target = byId("bill-ended");
-  if (!target || !note) return;
-  target.textContent = note;
+  if (!target || !lines.length) return;
+  target.replaceChildren(...lines.flatMap((line, index) => (index ? [document.createElement("br"), line] : [line])));
   setVisible("bill-ended", true);
 };
 
@@ -942,12 +989,12 @@ const renderCompanions = (bill, guid) => {
 };
 
 const renderBill = (bill, guid, now = Date.now()) => {
-  const note = endedNote(bill, now);
+  const ended = endedLines(bill, now);
   const { numberIsHeading, heading } = renderHeading(bill);
-  renderDocket(bill, { numberIsHeading, ended: Boolean(note) });
+  renderDocket(bill, { numberIsHeading, ended: ended.length > 0 });
   setVisible("bill-subtitle", false);
   renderCompanions(bill, guid);
-  renderEndedNote(note);
+  renderEndedNote(ended);
   renderLastUpdated(bill);
 
   renderAiBlock(bill);
