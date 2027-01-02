@@ -960,7 +960,7 @@ const priorityLine = (now: string, guids = ["BILLS-119hr1", "BILLS-119hr2"]) => 
   now,
   maxResults: 8,
   payload: buildPriorityPayload({
-    headlines: [{ source: "AP", title: "Congress weighs broadband bill", publishedAt: now }],
+    headlines: [{ source: "Example News", title: "Congress weighs broadband bill", publishedAt: now }],
     candidates: guids.map((guid) => ({ guid, billType: "hr", title: `Bill ${guid}` })),
     maxResults: 8,
   }),
