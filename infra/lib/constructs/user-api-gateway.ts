@@ -91,7 +91,10 @@ export class UserApiGateway extends Construct {
           user: false,
         }),
         loggingLevel: apigateway.MethodLoggingLevel.ERROR,
-        metricsEnabled: true,
+        // No per-route metrics: they are billed as custom metrics, and nothing reads them. API Gateway sends the
+        // whole-API numbers (ApiName, and ApiName with Stage) without this setting, and the 5XX and latency alarms and
+        // the dashboard use those. Each route's own Lambda metrics and the access logs show which route is failing.
+        metricsEnabled: false,
         // No X-Ray tracing on the stage (WEB-07 privacy draft, gap G12; project decision of 2026-11-12): each stage
         // segment recorded the caller's IP address, user agent, URL and X-Forwarded-For, kept 30 days, which the
         // privacy policy's "We do not store the IP address itself" rules out. The Lambda functions keep their own
