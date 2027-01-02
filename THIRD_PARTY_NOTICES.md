@@ -2,8 +2,10 @@
 
 This repository is licensed under the Apache License 2.0 (see `LICENSE` and `NOTICE`). It depends on, and in places
 vendors, the third-party material listed here, which remains under its own licence. npm packages are not vendored:
-`npm ci` downloads them, and each carries its own licence file and notices in `node_modules/`. Generated from the
-lockfiles when the repository was published; update this list when a runtime dependency is added or removed.
+`npm ci` downloads them, and each carries its own licence file and notices in `node_modules/`. The Lambda zips of a
+release do hold copies of the packages the functions use, so the build puts those packages' licences into every zip as
+`THIRD_PARTY_NOTICES.txt` (`services/scripts/licenceNotices.cjs`). The list below was generated from the lockfiles when
+the repository was published; update it when a runtime dependency is added or removed.
 
 ## Vendored data
 

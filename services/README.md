@@ -417,8 +417,8 @@ Run `npm run setup` once at the repository root (it runs `npm ci` here), then, f
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run lint` | ESLint with typescript-eslint (`eslint.config.mjs`); fails on any error or warning |
 | `npm run format:check` | Prettier over `src/` and `scripts/`; `npm run format` rewrites |
-| `npm run build` | `scripts/buildAll.cjs`: esbuild bundle of each handler into `src/handlers/<name>/dist/index.js` |
-| `npm run release:package-lambdas` | `scripts/packageLambdas.cjs`: deterministic zips of the built handlers |
+| `npm run build` | `scripts/buildAll.cjs`: esbuild bundle of each handler into `src/handlers/<name>/dist/index.js`, with `THIRD_PARTY_NOTICES.txt` beside it: the licences of every npm package bundled into any handler (`scripts/licenceNotices.cjs`), the same file for all |
+| `npm run release:package-lambdas` | `scripts/packageLambdas.cjs`: deterministic zips of the built handlers; refuses one without its `THIRD_PARTY_NOTICES.txt` |
 | `npm run release:manifest` | `scripts/generateReleaseManifest.cjs`: the release manifest for those zips |
 
 None of these touch AWS. The two `release:` scripts are what `../scripts/ci/build-release.sh` (root
