@@ -16,6 +16,7 @@ import {
   type CongressMemberRecordVoteV1,
 } from "../../contracts";
 import { getAuthenticatedUserId, jsonResponse } from "../../shared/apiGateway";
+import { calendarDay } from "../../shared/calendarDay";
 import { counterAttributesFor, countedCongressesAt } from "../../shared/memberCounters";
 import {
   VOTE_RECORD_POSITIONS,
@@ -95,7 +96,14 @@ const billParts = (guid: string): { congress: string; billType: string; billNumb
 };
 
 /** A bill's row in the bills manifest, as this record serves it. */
-type ManifestFacts = { title?: string; billStatus?: string; vetoed?: true; updatedAt?: string };
+type ManifestFacts = {
+  title?: string;
+  billStatus?: string;
+  vetoed?: true;
+  passedHouseOn?: string;
+  passedSenateOn?: string;
+  updatedAt?: string;
+};
 
 /** BatchGetItem of every key, retrying unprocessed keys; the items found, and whether every key was read. */
 const batchGetAll = async (
@@ -164,7 +172,7 @@ const readManifestFacts = async (
         [MANIFEST_PRIMARY_KEY]: { S: MANIFEST_PK_VALUE },
         [MANIFEST_SORT_KEY]: { S: manifestSk },
       })),
-      "#sk, #title, billStatus, vetoed, updatedAt",
+      "#sk, #title, billStatus, vetoed, passedHouseOn, passedSenateOn, updatedAt",
       { "#sk": MANIFEST_SORT_KEY, "#title": "title" },
     );
     for (const row of rows.items) {
@@ -172,11 +180,15 @@ const readManifestFacts = async (
       if (!guid) continue;
       const title = row.title?.S?.trim();
       const billStatus = row.billStatus?.S;
+      const passedHouseOn = calendarDay(row.passedHouseOn?.S);
+      const passedSenateOn = calendarDay(row.passedSenateOn?.S);
       const updatedAt = row.updatedAt?.S;
       facts.set(guid, {
         ...(title ? { title } : {}),
         ...(billStatus && BILL_STATUSES.has(billStatus) ? { billStatus } : {}),
         ...(row.vetoed?.BOOL === true ? { vetoed: true as const } : {}),
+        ...(passedHouseOn ? { passedHouseOn } : {}),
+        ...(passedSenateOn ? { passedSenateOn } : {}),
         ...(updatedAt && !Number.isNaN(Date.parse(updatedAt)) ? { updatedAt } : {}),
       });
     }
@@ -307,6 +319,8 @@ const toSponsoredBill = (guid: string, facts: Map<string, ManifestFacts>): Congr
     ...(fact.title ? { title: fact.title } : {}),
     ...(fact.billStatus ? { billStatus: fact.billStatus as CongressMemberRecordBillV1["billStatus"] } : {}),
     ...(fact.vetoed ? { vetoed: true as const } : {}),
+    ...(fact.passedHouseOn ? { passedHouseOn: fact.passedHouseOn } : {}),
+    ...(fact.passedSenateOn ? { passedSenateOn: fact.passedSenateOn } : {}),
     ...(fact.updatedAt ? { updatedAt: fact.updatedAt } : {}),
   };
 };

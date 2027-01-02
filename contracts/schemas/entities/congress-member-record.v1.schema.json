@@ -117,6 +117,16 @@
           "const": true,
           "description": "Only as true, when the bill's veto stands, as the bills manifest has it; absent otherwise."
         },
+        "passedHouseOn": {
+          "type": "string",
+          "format": "date",
+          "description": "YYYY-MM-DD: the day the bill passed the House, as the bills manifest has it (passedHouseOn there says how it is read, and what one chamber's day alone means). Absent when no stored action records it, without a manifest row, and from a server that predates it. Clients that predate it ignore it (UX-38)."
+        },
+        "passedSenateOn": {
+          "type": "string",
+          "format": "date",
+          "description": "YYYY-MM-DD: the day the bill passed the Senate, as the bills manifest has it (passedSenateOn there). Absent as passedHouseOn is."
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time",

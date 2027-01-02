@@ -27,7 +27,7 @@ interface Command {
     ExclusiveStartKey?: Item;
     ExpressionAttributeNames?: Record<string, string>;
     ExpressionAttributeValues?: Record<string, AttributeValue>;
-    RequestItems?: Record<string, { Keys: Item[] }>;
+    RequestItems?: Record<string, { Keys: Item[]; ProjectionExpression?: string }>;
   };
 }
 
@@ -302,6 +302,42 @@ describe("fetchCongressMemberRecord (UX-39d)", () => {
     const [bill] = body(await request({ bioguideId: "A000001" })).sponsoredBills;
 
     expect(bill).toMatchObject({ billGuid: "BILLS-119hr77", billStatus: "Passed", vetoed: true });
+  });
+
+  it("serves the days a sponsored bill passed each chamber, as its manifest row has them (UX-38)", async () => {
+    const row = (days: Item): Item => ({ title: { S: "A bill" }, billStatus: { S: "Passed" }, ...days });
+    fakeTables({
+      votes: [voteRow("2026-03-04", "BILLS-119hr1", "Yea")],
+      stats: {
+        bioguideId: { S: "A000001" },
+        sponsoredBillGuids: { SS: ["BILLS-119hr1", "BILLS-119hr2", "BILLS-119hr3"] },
+      },
+      manifest: {
+        "BILLS-119hr1": row({ passedHouseOn: { S: "2026-03-04" } }),
+        "BILLS-119hr2": row({ passedHouseOn: { S: "2026-03-04" }, passedSenateOn: { S: "2026-05-01" } }),
+        // Not days a client could read: left out, as the bills manifest leaves them out.
+        "BILLS-119hr3": row({ passedHouseOn: { S: "March 4, 2026" }, passedSenateOn: { BOOL: true } }),
+      },
+    });
+
+    const record = body(await request({ bioguideId: "A000001" }));
+
+    const days = (record.sponsoredBills as Record<string, unknown>[]).map((bill) => [
+      bill.billGuid,
+      bill.passedHouseOn,
+      bill.passedSenateOn,
+    ]);
+    expect(days).toEqual([
+      ["BILLS-119hr3", undefined, undefined],
+      ["BILLS-119hr2", "2026-03-04", "2026-05-01"],
+      ["BILLS-119hr1", "2026-03-04", undefined],
+    ]);
+    // A vote row shows no bill status, so it carries no passage day.
+    expect(record.votes[0]).not.toHaveProperty("passedHouseOn");
+    const [, rowsRead] = commands("BatchGetItem");
+    expect(rowsRead.input.RequestItems!.BillsManifest.ProjectionExpression!.split(", ")).toEqual(
+      expect.arrayContaining(["passedHouseOn", "passedSenateOn"]),
+    );
   });
 
   it("pages with a cursor that continues after the last vote served, and sends sponsoredBills on the first page only", async () => {

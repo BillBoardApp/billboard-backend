@@ -214,16 +214,18 @@ and `cursor`) it serves only the member's votes on those bills. New and additive
   (`CongressMemberRecordCongressCountV1`: `congress` as each bill writes it, and `count`), on the first page only: the
   bills the member sponsored (not cosponsored) that the bills manifest lists, each Congress counted apart (REL-46),
   newest Congress first, then by `updatedAt`; at most 250. Each has the guid parts, and `title`, `billStatus`, `vetoed`
-  (only as `true`) and `updatedAt` from the manifest. A bill still waiting for its text is left out of all three, except
-  when the manifest could not be read, when every counted bill is sent and some lack a title. From 2027-01-03 they span
-  more than one Congress: label them by each bill's `congress` or by `sponsoredBillCounts` (approved 2026-11-23), not as the 119th.
+  (only as `true`), `passedHouseOn`, `passedSenateOn` and `updatedAt` from the manifest. A bill still waiting for its
+  text is left out of all three, except when the manifest could not be read, when every counted bill is sent and some
+  lack a title. From 2027-01-03 they span more than one Congress: label them by each bill's `congress` or by
+  `sponsoredBillCounts` (approved 2026-11-23), not as the 119th.
 - Public facts only: no score, no ranking and no BillBoard user's vote. Clients add "You voted ..." from the caller's own
   votes. An unknown member gets empty lists; 400s are `ApiError` with `INVALID_BIOGUIDE_ID`, `INVALID_LIMIT`,
   `INVALID_CURSOR` and `INVALID_BILL_GUIDS`.
 - `check-contracts.mjs` accepts a last page, a later page or `billGuids` answer, a member with no record and a Senate
   vote, and rejects a judging word or `Abstain` as a position, a lower-case chamber, a suffixed guid, an extra key on a
-  vote, a vote without `votedOn` or dated with a time, `vetoed: false`, a negative `sponsoredBillCount`, a Congress count
-  of zero or with a numeric `congress`, and a record without `votes`.
+  vote, a vote without `votedOn` or dated with a time, `vetoed: false`, a passage day that is not a calendar day
+  (`PASSAGE_DAYS_MUST_REJECT`, on a recent-actions item too), a negative `sponsoredBillCount`, a Congress count of zero
+  or with a numeric `congress`, and a record without `votes`.
 - Generated: the five types above in TypeScript; `UserAPIContractsV1.CongressMemberRecord`,
   `CongressMemberRecordVote`, `CongressMemberRecordBill` and `CongressMemberRecordCongressCount` in Swift (`position` and
   `chamber` are `String`).
@@ -256,7 +258,9 @@ document (unless written from it) is skipped and gets none.
 - `passedHouseOn`, `passedSenateOn` (`format: date`): the earliest action coded 8000 or 17000
   (`services/src/shared/billOutcomes.ts` `chamberPassageDates`), whatever the status says. A bill reaches the second
   chamber only once the chamber it began in passed it, so the second chamber's day alone (the first passage older than
-  the stored actions) still means both passed.
+  the stored actions) still means both passed. The rows of `GET /recent-actions` and the sponsored bills of
+  `GET /congress-member-record` carry both under the same names, always (no `facts=1`: the lists are short), so an app
+  can say which chamber passed a bill older than the rows it holds.
 - `latestAction` (title `BillsManifestLatestActionV1`): `actionDate` (`format: date`, required) and `text` (congress.gov's,
   trimmed, at least one character, absent when that action has none) of the action the app's bill page and the website
   show as Latest action (UX-43; `billManifestFacts.ts` `latestManifestAction`, the rule of `timelineActions` in both):
@@ -465,8 +469,8 @@ gets `UserAPIContractsV1.RecentActions` with `./scripts/syncContracts.sh`):
   row does not show: a row for H.R. 77 (Passed) can carry S. 50's "Failed in the Senate". The app names that member
   beside the action when it differs from the row's `billGuid`, as a push names the bill whose action it is.
 - `id` is the bill's key (a group's primary guid, as the app keys the group's card), the day and the wording, so only a
-  newer action gives a new id, never a change in which member the row shows. `billStatus` and `vetoed` are the bill's
-  as everywhere else (for a group, the member the row shows).
+  newer action gives a new id, never a change in which member the row shows. `billStatus`, `vetoed`, `passedHouseOn` and
+  `passedSenateOn` are the bill's as everywhere else (for a group, the member the row shows).
 - `watched` comes from the caller's Watch rows. The Bill row a vote saves has the same key as the bill's Watch row.
   Since UX-47 `PUT /preferences` no longer lets it replace a Watch row, but a watch a vote replaced before then reads
   as `false` until the watch is saved again, so the app still shows its own watch state when it has one (the schema's
