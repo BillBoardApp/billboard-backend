@@ -521,6 +521,54 @@ const RECORD_MUST_REJECT = [
   [MEMBER_RECORD, "a record without votes", ({ votes, ...record }) => record],
 ];
 
+// ── Seat history ──
+// seatHistory says who held each House and Senate seat on a past day, for the seats today's member list cannot tell:
+// absent on an answer to updatedAfter and when the server has none. Every stretch has a first day, and an empty one
+// always has a last day too, so a client can never read a seat as empty with no end. A district is written as the
+// member's is, and an id is all it says about a person.
+const withSeatHistory = (edit) => (manifest) => ({ ...manifest, seatHistory: edit(manifest.seatHistory) });
+const withHouseSeat = (edit) =>
+  withSeatHistory((history) => ({ ...history, house: [edit(history.house[0]), ...history.house.slice(1)] }));
+const withSenateSeat = (edit) =>
+  withSeatHistory((history) => ({ ...history, senate: [edit(history.senate[0]), ...history.senate.slice(1)] }));
+const withFirstHolder = (edit) =>
+  withHouseSeat((seat) => ({ ...seat, holders: [edit(seat.holders[0]), ...seat.holders.slice(1)] }));
+const SEAT_HISTORY_MUST_ACCEPT = [
+  [MEMBERS_MANIFEST, "a manifest without seatHistory", ({ seatHistory, ...manifest }) => manifest],
+  [
+    MEMBERS_MANIFEST,
+    "a seatHistory with no seat and no map change",
+    withSeatHistory((history) => ({ ...history, house: [], senate: [], houseMapChanges: [] })),
+  ],
+  [MEMBERS_MANIFEST, "an at-large seat", withHouseSeat((seat) => ({ ...seat, state: "WY", district: "00" }))],
+];
+const SEAT_HISTORY_MUST_REJECT = [
+  [MEMBERS_MANIFEST, "a null seatHistory", withSeatHistory(() => null)],
+  [MEMBERS_MANIFEST, "a seatHistory without asOf", withSeatHistory(({ asOf, ...history }) => history)],
+  [
+    MEMBERS_MANIFEST,
+    "a seatHistory day with a time",
+    withSeatHistory((history) => ({ ...history, asOf: "2026-12-22T00:00:00Z" })),
+  ],
+  [MEMBERS_MANIFEST, "a House seat's district as a number", withHouseSeat((seat) => ({ ...seat, district: 7 }))],
+  [MEMBERS_MANIFEST, "a House seat's district in one digit", withHouseSeat((seat) => ({ ...seat, district: "7" }))],
+  [MEMBERS_MANIFEST, "a House seat with no holder", withHouseSeat((seat) => ({ ...seat, holders: [] }))],
+  [MEMBERS_MANIFEST, "a holder with a name", withFirstHolder((holder) => ({ ...holder, name: "Jane Doe" }))],
+  [MEMBERS_MANIFEST, "a holder without from", withFirstHolder(({ from, ...holder }) => holder)],
+  [
+    MEMBERS_MANIFEST,
+    "an empty stretch without through",
+    withHouseSeat((seat) => ({ ...seat, empty: seat.empty.map(({ through, ...stretch }) => stretch) })),
+  ],
+  [MEMBERS_MANIFEST, "a Senate class of 4", withSenateSeat((seat) => ({ ...seat, senateClass: 4 }))],
+  [MEMBERS_MANIFEST, "a Senate seat with a district", withSenateSeat((seat) => ({ ...seat, district: "00" }))],
+  [
+    MEMBERS_MANIFEST,
+    "a map change with a state's name",
+    withSeatHistory((history) => ({ ...history, houseMapChanges: [{ from: "2027-01-03", states: ["Texas"] }] })),
+  ],
+];
+
 // ── Stats, verification limit, label and App Attest cases (C2 4.2 and C3 4.4) ──
 // Sub-category label rename (LLM-10; the approach and the names approved 2026-10-07): each legacy name and its new name. Both
 // spellings must validate in processed bills and manifest items until the legacy-name cleanup, which removes the legacy
@@ -1018,6 +1066,7 @@ const MUST_REJECT = [
   ...RECENT_ACTIONS_MUST_REJECT,
   ...ROW_FACTS_MUST_REJECT,
   ...LABEL_MUST_REJECT,
+  ...SEAT_HISTORY_MUST_REJECT,
   ...STATS_MUST_REJECT,
   ...VERIFICATION_MUST_REJECT,
   ...CIVIC_PROFILE_MUST_REJECT,
@@ -1121,6 +1170,7 @@ const MUST_ACCEPT = [
   ...SPONSOR_MUST_ACCEPT,
   ...RECORD_MUST_ACCEPT,
   ...LABEL_MUST_ACCEPT,
+  ...SEAT_HISTORY_MUST_ACCEPT,
   ...STATS_MUST_ACCEPT,
   ...VERIFICATION_MUST_ACCEPT,
   ...CIVIC_PROFILE_MUST_ACCEPT,

@@ -445,10 +445,84 @@ export interface CongressMemberManifestItemV1 {
   currentCongressCounts?: CongressMemberCongressCountsV1;
 }
 
+/**
+ * One member's time in a seat. The first and last days both count as theirs, so a day the seat changed hands has two
+ * holders. A holder missing from a roll call on their last day may have left before the vote.
+ */
+export interface CongressSeatHolderV1 {
+  bioguideId: string;
+  /** The day they took the seat, or the history's `from` for a member already in it. */
+  from: string;
+  /** Their last day in the seat. Absent while they held it on asOf. */
+  through?: string;
+}
+
+/**
+ * Whole days with no one in the seat, the first and last included. A seat still empty on asOf has a stretch that ends
+ * that day: what came after is unknown.
+ */
+export interface CongressSeatEmptyStretchV1 {
+  from: string;
+  through: string;
+}
+
+export interface CongressHouseSeatHistoryV1 {
+  state: string;
+  /** Two digits, as a member's district is written; 00 for an at-large seat, DC and the territories. */
+  district: string;
+  /** Everyone who has held the seat since the history's `from`, oldest first. */
+  holders: CongressSeatHolderV1[];
+  /** The days no one held the seat, oldest first; an empty list when there were none. */
+  empty: CongressSeatEmptyStretchV1[];
+}
+
+export interface CongressSenateSeatHistoryV1 {
+  state: string;
+  /** Which of the state's two seats: the class of its term. Members carry no class. */
+  senateClass: number;
+  /** Everyone who has held the seat since the history's `from`, oldest first. */
+  holders: CongressSeatHolderV1[];
+  /** The days no one held the seat, oldest first; an empty list when there were none. */
+  empty: CongressSeatEmptyStretchV1[];
+}
+
+/** States whose House districts were redrawn, and the first day of the new map. */
+export interface CongressHouseMapChangeV1 {
+  from: string;
+  states: string[];
+}
+
+/**
+ * Who held a House or Senate seat on a past day, for the seats this answer's members cannot tell. It goes with the
+ * members of the same answer only. A House seat that is not listed has been held since `from` by the member listed for
+ * it in this answer, and a state with no Senate seat listed by its two senators in this answer (a state's two Senate
+ * seats are listed together or not at all). In a listed seat a day belongs to each holder whose stretch covers it, is
+ * empty only inside one of the seat's `empty` stretches, and is otherwise unknown: never read a missing holder as an
+ * empty seat. Absent on an answer to updatedAfter and when the server has none: once such an answer has changed the
+ * members, ask for the full list again before using this. Clients that predate it ignore it.
+ */
+export interface CongressSeatHistoryV1 {
+  /** The first day covered: 2025-01-03, from the moment the 119th Congress began. Any earlier day is unknown. */
+  from: string;
+  /**
+   * The day the source was read. A holder without `through` still held the seat that day; after it, only a holder whom
+   * members lists in that same seat (for the Senate, in that state) is known to hold it.
+   */
+  asOf: string;
+  house: CongressHouseSeatHistoryV1[];
+  senate: CongressSenateSeatHistoryV1[];
+  /**
+   * New House maps. A person's district is known on today's map only, so once a change's `from` day has come, a House
+   * vote before it cannot be tied to a district in those states.
+   */
+  houseMapChanges: CongressHouseMapChangeV1[];
+}
+
 export interface CongressMembersManifestV1 {
   generatedAt: string;
   count: number;
   members: CongressMemberManifestItemV1[];
+  seatHistory?: CongressSeatHistoryV1;
 }
 
 export interface CongressMemberTermV1 {

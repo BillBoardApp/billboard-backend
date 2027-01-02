@@ -16,6 +16,18 @@ jest.mock("@aws-sdk/client-dynamodb", () => {
   };
 });
 
+// A small file in place of the checked-in one, which changes with Congress (updateSeatHistory.test.ts checks it).
+jest.mock("../handlers/fetchCongressMembersManifest/seatHolders.json", () => ({
+  source: "https://example.com/members/",
+  from: "2025-01-03",
+  readOn: "2026-12-22",
+  house: [
+    { state: "CA", district: 1, holders: [{ bioguideId: "A000001", start: "2025-01-03" }] },
+    { state: "TX", district: 23, holders: [{ bioguideId: "T000001", start: "2025-01-03", end: "2026-04-14" }] },
+  ],
+  senate: [{ state: "NY", senateClass: 1, holders: [{ bioguideId: "S000001", start: "2025-01-03" }] }],
+}));
+
 const COUNT_FIELDS = ["currentCongressBillsSupportedCount", "trackedSponsoredCount", "trackedSupportedCount"] as const;
 
 interface ManifestMember {
@@ -324,6 +336,59 @@ describe("fetchCongressMembersManifest handler", () => {
     expect(a1).not.toHaveProperty("trackedSponsoredCount");
     expect(a1).not.toHaveProperty("trackedSupportedCount");
     warn.mockRestore();
+  });
+
+  describe("the seat history", () => {
+    const seatHoldersFile = jest.requireMock("../handlers/fetchCongressMembersManifest/seatHolders.json");
+    const { readOn, house } = seatHoldersFile;
+    const list = { Items: [{ ...manifestItem("A1"), bioguideId: { S: "A000001" } }] };
+    const get = async (event?: Parameters<typeof handler>[0]) => {
+      mockSend.mockReset();
+      mockSend.mockResolvedValueOnce(list).mockResolvedValueOnce({ Responses: {} });
+      const res = await handler(event);
+      const { generatedAt, ...body } = JSON.parse(res.body);
+      expect(typeof generatedAt).toBe("string");
+      return { statusCode: res.statusCode, body };
+    };
+
+    afterEach(() => {
+      Object.assign(seatHoldersFile, { readOn, house });
+      jest.restoreAllMocks();
+    });
+
+    it("comes with the full list, for the seats the list cannot tell", async () => {
+      const { body } = await get();
+      expect(Object.keys(body)).toEqual(["count", "members", "seatHistory"]);
+      expect(body.seatHistory).toMatchObject({ from: "2025-01-03", asOf: "2026-12-22" });
+      expect(body.seatHistory.house).toEqual([
+        {
+          state: "TX",
+          district: "23",
+          holders: [{ bioguideId: "T000001", from: "2025-01-03", through: "2026-04-14" }],
+          empty: [{ from: "2026-04-15", through: "2026-12-22" }],
+        },
+      ]);
+      expect(body.seatHistory.houseMapChanges[0].states).toContain("TX");
+    });
+
+    it("stays out of an answer to updatedAfter, which lists only the members that changed", async () => {
+      const { body } = await get({ queryStringParameters: { updatedAfter: "2025-12-01T00:00:00.000Z" } });
+      expect(Object.keys(body)).toEqual(["count", "members"]);
+      expect(body.count).toBe(1);
+    });
+
+    it.each<[string, object]>([
+      ["is invalid", { readOn: "not a day" }],
+      ["has lost its seats", { house: undefined }],
+    ])("leaves the rest of the answer as it was when the file %s", async (_label, broken) => {
+      const error = jest.spyOn(console, "error").mockImplementation(() => undefined);
+      const { seatHistory, ...rest } = (await get()).body;
+      expect(seatHistory).toBeDefined();
+
+      Object.assign(seatHoldersFile, broken);
+      expect(await get()).toEqual({ statusCode: 200, body: rest });
+      expect(error).toHaveBeenCalledWith("Seat history left out of the members manifest", expect.anything());
+    });
   });
 });
 

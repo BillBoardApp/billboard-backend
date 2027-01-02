@@ -15,6 +15,11 @@ export const GEOCODER_VINTAGE_CURRENT = "Current_Current";
 /** Noon Eastern on 2027-01-03, when the 120th Congress is sworn in. */
 export const SWITCH_TO_120TH_AT_MS = Date.parse("2027-01-03T17:00:00Z");
 
+/** The states with new House maps from the 120th Congress (the Census Bureau's list, checked 2026-11-05). */
+export const NEW_MAP_STATES: readonly string[] = ["AL", "CA", "FL", "LA", "NC", "OH", "TN", "TX", "UT"];
+/** The first day of those maps. */
+export const NEW_MAPS_FROM = "2027-01-03";
+
 /** States that stay on GEOCODER_VINTAGE_119TH after the switch. */
 export const GEOCODER_PINNED_STATES: ReadonlySet<string> = new Set(["MO"]);
 

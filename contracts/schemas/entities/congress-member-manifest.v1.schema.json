@@ -17,7 +17,8 @@
     "members": {
       "type": "array",
       "items": { "$ref": "#/$defs/member" }
-    }
+    },
+    "seatHistory": { "$ref": "#/$defs/seatHistory" }
   },
   "$defs": {
     "member": {
@@ -97,6 +98,144 @@
           "description": "Bills of that Congress that BillBoard tracks and this member cosponsored."
         }
       }
+    },
+    "seatHistory": {
+      "title": "CongressSeatHistoryV1",
+      "description": "Who held a House or Senate seat on a past day, for the seats this answer's members cannot tell. It goes with the members of the same answer only. A House seat that is not listed has been held since `from` by the member listed for it in this answer, and a state with no Senate seat listed by its two senators in this answer (a state's two Senate seats are listed together or not at all). In a listed seat a day belongs to each holder whose stretch covers it, is empty only inside one of the seat's `empty` stretches, and is otherwise unknown: never read a missing holder as an empty seat. Absent on an answer to updatedAfter and when the server has none: once such an answer has changed the members, ask for the full list again before using this. Clients that predate it ignore it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "asOf", "house", "senate", "houseMapChanges"],
+      "properties": {
+        "from": {
+          "type": "string",
+          "format": "date",
+          "description": "The first day covered: 2025-01-03, from the moment the 119th Congress began. Any earlier day is unknown."
+        },
+        "asOf": {
+          "type": "string",
+          "format": "date",
+          "description": "The day the source was read. A holder without `through` still held the seat that day; after it, only a holder whom members lists in that same seat (for the Senate, in that state) is known to hold it."
+        },
+        "house": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/houseSeatHistory" }
+        },
+        "senate": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/senateSeatHistory" }
+        },
+        "houseMapChanges": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/houseMapChange" },
+          "description": "New House maps. A person's district is known on today's map only, so once a change's `from` day has come, a House vote before it cannot be tied to a district in those states."
+        }
+      }
+    },
+    "houseSeatHistory": {
+      "title": "CongressHouseSeatHistoryV1",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "district", "holders", "empty"],
+      "properties": {
+        "state": { "$ref": "#/$defs/stateCode" },
+        "district": {
+          "type": "string",
+          "pattern": "^\\d{2}$",
+          "description": "Two digits, as a member's district is written; 00 for an at-large seat, DC and the territories."
+        },
+        "holders": { "$ref": "#/$defs/seatHolders" },
+        "empty": { "$ref": "#/$defs/seatEmptyStretches" }
+      }
+    },
+    "senateSeatHistory": {
+      "title": "CongressSenateSeatHistoryV1",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "senateClass", "holders", "empty"],
+      "properties": {
+        "state": { "$ref": "#/$defs/stateCode" },
+        "senateClass": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3,
+          "description": "Which of the state's two seats: the class of its term. Members carry no class."
+        },
+        "holders": { "$ref": "#/$defs/seatHolders" },
+        "empty": { "$ref": "#/$defs/seatEmptyStretches" }
+      }
+    },
+    "seatHolders": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/seatHolder" },
+      "description": "Everyone who has held the seat since the history's `from`, oldest first."
+    },
+    "seatHolder": {
+      "title": "CongressSeatHolderV1",
+      "description": "One member's time in a seat. The first and last days both count as theirs, so a day the seat changed hands has two holders. A holder missing from a roll call on their last day may have left before the vote.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bioguideId", "from"],
+      "properties": {
+        "bioguideId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "from": {
+          "type": "string",
+          "format": "date",
+          "description": "The day they took the seat, or the history's `from` for a member already in it."
+        },
+        "through": {
+          "type": "string",
+          "format": "date",
+          "description": "Their last day in the seat. Absent while they held it on asOf."
+        }
+      }
+    },
+    "seatEmptyStretches": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/seatEmptyStretch" },
+      "description": "The days no one held the seat, oldest first; an empty list when there were none."
+    },
+    "seatEmptyStretch": {
+      "title": "CongressSeatEmptyStretchV1",
+      "description": "Whole days with no one in the seat, the first and last included. A seat still empty on asOf has a stretch that ends that day: what came after is unknown.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "through"],
+      "properties": {
+        "from": {
+          "type": "string",
+          "format": "date"
+        },
+        "through": {
+          "type": "string",
+          "format": "date"
+        }
+      }
+    },
+    "houseMapChange": {
+      "title": "CongressHouseMapChangeV1",
+      "description": "States whose House districts were redrawn, and the first day of the new map.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "states"],
+      "properties": {
+        "from": {
+          "type": "string",
+          "format": "date"
+        },
+        "states": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/stateCode" }
+        }
+      }
+    },
+    "stateCode": {
+      "type": "string",
+      "pattern": "^[A-Z]{2}$"
     }
   }
 }

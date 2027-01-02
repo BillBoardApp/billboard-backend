@@ -59,10 +59,9 @@ import { PublishCommand, SNSClient } from "@aws-sdk/client-sns";
 import { UserDeviceDao, type UserDeviceRecord } from "../src/adapters/userDeviceDao";
 import { normalizeDeletionStatus } from "../src/shared/adultEligibility";
 import { mapWithConcurrency } from "../src/shared/concurrency";
+import { NEW_MAP_STATES } from "../src/shared/districtLines";
 import { isInQuietHours, timeZoneForState } from "../src/shared/quietHours";
 
-/** The states with new House maps from the 120th Congress (the Census Bureau's list, checked 2026-11-05). */
-export const NEW_MAP_STATES: readonly string[] = Object.freeze(["AL", "CA", "FL", "LA", "NC", "OH", "TN", "TX", "UT"]);
 export const MISSOURI = "MO";
 /** The plan's recommended cutoff: DistrictVerification's logs (kept one month) cannot date the geocoder's switch. */
 export const DEFAULT_MISSOURI_SINCE = "2026-04-01";
