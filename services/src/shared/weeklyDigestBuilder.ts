@@ -36,6 +36,9 @@ import {
  *   stays within the three lines app 1.1's Updates card shows (see `weeklyDigestHeadline`). App 1.3 and later get a
  *   brief with Your bills under a headline that counts what their page shows (`yourBillsHeadlineCounts`).
  * - A decided bill the user already voted on has nothing left to ask, so it leaves "Needs attention".
+ * - A bill counts as watched for the user's Watch row and for the Bill row the apps save with each vote: either one
+ *   puts it in the brief and ranks it. Only a Watch row makes it say "You're watching this". With a Bill row alone it
+ *   says the user voted, or, when that vote does not count (a 1.0 or 1.1 dismissal), what else makes it the user's.
  * - A ceremonial resolution (shared/commemorativeResolutions.ts) never counts as a topic or life-area match,
  *   never shows in "Worth a quick look" and ranks last, unless the user watches it or voted on it. The official
  *   title decides once the bill is loaded; before that, a headline that reads as ceremonial only ranks it last.
@@ -88,7 +91,10 @@ export interface WeeklyDigestPreferencesSummary {
   trackedTopics: string[];
   trackedLifeAreas: string[];
   followedMembers: string[];
+  /** The bills with a Watch row or the Bill row a vote saves: both choose and rank a bill. */
   watchedBillGuids: string[];
+  /** Those of them with a Watch row, the only ones that say "You're watching this". */
+  watchRowBillGuids: string[];
   selectedBillContentTypes: BillContentTypePreference[];
 }
 
@@ -134,7 +140,9 @@ interface Candidate {
   manifest: BillManifestEntry;
   status: BillStatusValue;
   updatedAt: Date;
+  /** A Watch row or a vote's Bill row; `hasWatchRow` is the Watch row alone, for the reason line. */
   watched: boolean;
+  hasWatchRow: boolean;
   userPreviouslyVoted: boolean;
   /** The bill's topics and life areas the user follows, whether or not they count (see `ceremonial`). */
   followedAreas: { topics: string[]; lifeAreas: string[] };
@@ -616,7 +624,7 @@ function makeBillItem(
   const { summary, detail } = billItemText(bill, title, status, window, veto);
 
   const reason = (() => {
-    if (candidate.watched) {
+    if (candidate.hasWatchRow) {
       return "You're watching this";
     }
 
@@ -624,7 +632,8 @@ function makeBillItem(
       return "You voted on this before";
     }
 
-    if (candidate.userPreviouslyVoted && hasOutcome(status)) {
+    // `watched` here is the vote's Bill row, which is why a New bill is in the brief.
+    if (candidate.userPreviouslyVoted && (hasOutcome(status) || candidate.watched)) {
       return "You voted on this";
     }
 
@@ -922,6 +931,7 @@ function companionGroupCandidate(representative: Candidate, members: Candidate[]
   return {
     ...representative,
     watched: classified.some((member) => member.watched),
+    hasWatchRow: classified.some((member) => member.hasWatchRow),
     userPreviouslyVoted: classified.some((member) => member.userPreviouslyVoted),
     followedAreas: {
       topics: union(classified.map((member) => member.followedAreas.topics)),
@@ -1074,6 +1084,7 @@ export async function buildWeeklyDigest(input: WeeklyDigestBuildInput): Promise<
     return group ? `group|${normalizeBillGuid(group.primaryGuid)}` : normalizeBillGuid(plainBillGuid(guid) ?? guid);
   };
   const watchedBillGuids = new Set(input.preferences.watchedBillGuids.map(billKey));
+  const watchRowBillGuids = new Set(input.preferences.watchRowBillGuids.map(billKey));
   const votedBillKeys = new Set(Array.from(input.voteStatesByBillId.values()).map((vote) => billKey(vote.billId)));
   const trackedTopics = new Set(input.preferences.trackedTopics.map(normalizeTopic));
   const trackedLifeAreas = new Set(input.preferences.trackedLifeAreas.map(normalize));
@@ -1111,6 +1122,7 @@ export async function buildWeeklyDigest(input: WeeklyDigestBuildInput): Promise<
       status: normalizeBillStatus(item.billStatus),
       updatedAt,
       watched: watchedBillGuids.has(billKey(item.guid)),
+      hasWatchRow: watchRowBillGuids.has(billKey(item.guid)),
       userPreviouslyVoted: votedBillKeys.has(billKey(item.guid)),
       followedAreas: {
         topics: currentTopicNames(item.subCategories ?? []).filter((value) => trackedTopics.has(normalizeTopic(value))),

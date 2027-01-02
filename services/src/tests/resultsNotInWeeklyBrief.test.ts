@@ -458,6 +458,7 @@ describe("INT-11 Q6: the Weekly Brief builder writes no results, even when its i
         trackedLifeAreas: ["Utility Bills"],
         followedMembers: ["A000360", "B000111"],
         watchedBillGuids: [BILLS.law.guid],
+        watchRowBillGuids: [BILLS.law.guid],
         selectedBillContentTypes: [],
       },
       voteStatesByBillId: new Map(votedOn.map((billId) => [billId.toLowerCase(), { billId, feedback: "Yea" }])),

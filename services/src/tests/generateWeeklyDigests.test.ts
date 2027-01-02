@@ -340,11 +340,14 @@ describe("generateWeeklyDigests handler", () => {
         (item) => item.type.S !== "Watch" && item.type.S !== "Congress Member",
       );
 
-      async function digestWithFeedbackRows(rows: Record<string, unknown>[]) {
+      async function digestWithFeedbackRows(
+        rows: Record<string, unknown>[],
+        preferences: Record<string, unknown>[] = trackedOnlyPreferences,
+      ) {
         routeDynamo((command) => {
           if (command.__type !== "QueryCommand") return undefined;
           if (command.input?.TableName === "preferences-table") {
-            return Promise.resolve({ Items: trackedOnlyPreferences });
+            return Promise.resolve({ Items: preferences });
           }
           if (command.input?.TableName === "feedback-table") {
             return Promise.resolve({ Items: rows });
@@ -404,6 +407,23 @@ describe("generateWeeklyDigests handler", () => {
         );
         expect(feedbackQueries).toHaveLength(1);
         expect(feedbackQueries[0].input.ProjectionExpression.split(/,\s*/)).toContain("legacyDismiss");
+      });
+
+      test.each([
+        ["Bill", "You voted on this before"],
+        ["Watch", "You're watching this"],
+      ])("a %s row on a bill the user voted on reads %j", async (type, reason) => {
+        const { items, item } = await digestWithFeedbackRows(
+          [row("Yea")],
+          [...trackedOnlyPreferences, { preference: { S: "BILLS-119hr21" }, type: { S: type } }],
+        );
+
+        expect(item("BILLS-119hr21ih")).toEqual({
+          section: "needs_attention",
+          billGuid: "BILLS-119hr21ih",
+          reason,
+        });
+        expect(items).toHaveLength(3);
       });
     });
 
@@ -818,6 +838,7 @@ describe("weekly digest companion groups (APPF-23)", () => {
         trackedLifeAreas: [],
         followedMembers: options.followed ?? [],
         watchedBillGuids: options.watched ?? [],
+        watchRowBillGuids: options.watched ?? [],
         selectedBillContentTypes: [],
       },
       voteStatesByBillId: new Map(
@@ -980,6 +1001,7 @@ describe("weekly digest renamed labels (LLM-10)", () => {
         trackedLifeAreas: [],
         followedMembers: [],
         watchedBillGuids: [],
+        watchRowBillGuids: [],
         selectedBillContentTypes: [],
       },
       voteStatesByBillId: new Map(),
