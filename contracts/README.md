@@ -168,6 +168,17 @@ covers. All of it is optional and additive; builds 1.1 and 1.2 keep decoding bot
 - Generated: `CongressMemberCongressCountsV1` and `currentCongressCounts?` on both member types in TypeScript;
   `UserAPIContractsV1.CongressMemberCongressCounts` and `currentCongressCounts` in Swift.
 
+## The photo's credit on a processed member
+
+- `ProcessedCongressMember.photoAttribution` (optional, additive; clients that predate it ignore it): the credit
+  congress.gov gives with the photo at `depictionImageUrl` (`depiction.attribution`), in its words. It can be
+  HTML there; CongressMemberSummarizer stores plain text with no angle bracket, at most 200 characters, a longer one
+  cut at a word with "…" (`services/src/handlers/congressMemberSummarizer/photoAttribution.ts`). Absent when
+  congress.gov gives none and for a member with no photo. The weekly members refresh adds it to each member. The members
+  manifest does not carry it.
+- `check-contracts.mjs` accepts a member without it and rejects an empty or `null` one, one with a tag and one over 200
+  characters (`PHOTO_CREDIT_*`).
+
 ## Sponsor names on processed bills (REL-46 5.3)
 
 A bill keeps naming its sponsor after the sponsor leaves the members manifest (the 119th's departing members, from

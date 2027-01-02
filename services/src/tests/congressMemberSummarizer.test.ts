@@ -63,6 +63,64 @@ describe("congressMemberSummarizer", () => {
     expect(summarized?.member.cosponsoredLegislationCount).toBe(0);
   });
 
+  describe("the photo's credit", () => {
+    const LONG_WORDS = Array.from({ length: 60 }, () => "credit").join(" ");
+    const memberWith = (depiction: unknown) =>
+      summarizeCongressMemberPayload({ member: { ...rawCongressMemberPayload.member, depiction } })!.member;
+    const creditOf = (attribution: unknown) =>
+      memberWith({ imageUrl: "https://example.com/photo.jpg", attribution }).photoAttribution;
+
+    it.each([
+      ["Image courtesy of the Member", "Image courtesy of the Member"],
+      [
+        '<a href="http://www.example.com/photos.htm">Courtesy U.S. Senate Historical Office</a>',
+        "Courtesy U.S. Senate Historical Office",
+      ],
+      [
+        "Photo by <b>Jane Doe</b>, House\n  Creative Services<br/>2025",
+        "Photo by Jane Doe, House Creative Services 2025",
+      ],
+      ["&copy; Doe &amp; Sons&nbsp;&#8211; the Member&#x27;s office", "© Doe & Sons – the Member's office"],
+      ["Doe &unknown; Sons &#x110000;", "Doe &unknown; Sons &#x110000;"],
+      ['Photo (<a href="https://example.com">Senate Office</a>)', "Photo (Senate Office)"],
+      ["<i>Doe</i>'s office", "Doe's office"],
+      ["<p>Jane Doe</p><p>Senate Office</p>", "Jane Doe Senate Office"],
+    ])("reads %j as plain text", (attribution, credit) => {
+      expect(creditOf(attribution)).toBe(credit);
+    });
+
+    it.each([
+      ["a tag spelled with entities", "Doe &lt;img src=x onerror=alert(1)&gt; Studio", "Doe Studio"],
+      ["a tag inside a tag", "Doe <scr<b>ipt>Studio", "Doe ipt Studio"],
+      ["a tag that a removed tag would leave", "Doe <<b><<b>script>Studio", "Doe Studio"],
+      ["a tag that never closes", 'Doe Studio <a href="https://example.com', "Doe Studio"],
+      ["a comment", "Doe <!-- <b>note</b> --> Studio", "Doe Studio"],
+      ["stray angle brackets", "Doe &lt;&lt; 3 > Studio", "Doe 3 Studio"],
+      ["control and text-direction characters", "Doe\u202e Stu\u0000dio&#x202e;", "Doe Studio"],
+    ])("leaves no markup from %s", (_label, attribution, credit) => {
+      expect(creditOf(attribution)).toBe(credit);
+    });
+
+    it("cuts a long credit at a word, at 200 characters or fewer", () => {
+      const credit = creditOf(LONG_WORDS)!;
+      expect(credit).toMatch(/^(credit )+credit…$/);
+      expect(credit.length).toBeLessThanOrEqual(200);
+      expect(credit.length).toBeGreaterThan(190);
+      // One long word has no place to cut, and a character outside the BMP is never cut in half.
+      expect([...creditOf("😀".repeat(300))!]).toEqual([...Array.from({ length: 199 }, () => "😀"), "…"]);
+    });
+
+    it("is left out when congress.gov gives none, or no photo to credit", () => {
+      for (const attribution of [undefined, null, 7, "", "  ", "<br>", "<a href='https://example.com'></a>"]) {
+        expect(memberWith({ imageUrl: "https://example.com/photo.jpg", attribution })).not.toHaveProperty(
+          "photoAttribution",
+        );
+      }
+      expect(memberWith({ attribution: "Image courtesy of the Member" })).not.toHaveProperty("photoAttribution");
+      expect(memberWith(undefined)).not.toHaveProperty("photoAttribution");
+    });
+  });
+
   // REL-52: congress.gov lists Senate service per Congress; the processed member has one entry per real term.
   describe("Senate terms (REL-52)", () => {
     const yearOf = (congress: number) => 2 * congress + 1787;

@@ -69,6 +69,7 @@ export const processedCongressMemberPayload = {
     cosponsoredLegislationCount: 2,
     sponsoredLegislationCount: 0,
     depictionImageUrl: "https://www.congress.gov/img/member/6931b7d5f478c0f1228e9abe_200.jpg",
+    photoAttribution: "Image courtesy of the Member",
     directOrderName: "Matt Van Epps",
     firstName: "Matt",
     lastName: "Van Epps",
