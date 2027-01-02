@@ -2,7 +2,6 @@ import {
   BatchGetItemCommand,
   DynamoDBClient,
   QueryCommand,
-  ScanCommand,
   UpdateItemCommand,
   type AttributeValue,
   type WriteRequest,
@@ -32,12 +31,12 @@ import {
 import { emitEmbeddedMetric } from "../../shared/metrics";
 import { sleep } from "../../shared/retry";
 import { extractS3ObjectRefsFromSQSEvent } from "../../shared/s3EventExtract";
+import { canonicalSenateMemberId } from "../../shared/senateMemberIds";
 import { processSqsRecords } from "../../shared/sqsBatch";
 
 const BUCKET_NAME = process.env.BUCKET_NAME!;
 const TABLE_NAME = process.env.TABLE_NAME!;
 const PRIMARY_KEY = process.env.PRIMARY_KEY!;
-const CONGRESS_MEMBERS_MANIFEST_TABLE_NAME = process.env.CONGRESS_MEMBERS_MANIFEST_TABLE_NAME || "";
 const VOTE_PROFILE_TABLE_NAME = process.env.VOTE_PROFILE_TABLE_NAME;
 const VOTE_PROFILE_PRIMARY_KEY = process.env.VOTE_PROFILE_PRIMARY_KEY ?? "bioguideId";
 const VOTE_PROFILE_SORT_KEY = process.env.VOTE_PROFILE_SORT_KEY ?? "billGuid";
@@ -119,12 +118,6 @@ const UNSEEDED_LOG_SAMPLE_SIZE = 10;
 type CounterOutcome = "counted" | "alreadyCounted" | "unseeded";
 
 const toTrimmedString = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
-const normalizeLettersOnly = (value: string): string =>
-  value
-    .normalize("NFD")
-    .replace(/\p{Diacritic}/gu, "")
-    .toLowerCase()
-    .replace(/[^a-z]/g, "");
 const toFiniteNumberOrNull = (value: unknown): number | null => {
   if (typeof value === "number" && Number.isFinite(value)) return value;
   if (typeof value === "string" && value.trim().length > 0) {
@@ -132,114 +125,6 @@ const toFiniteNumberOrNull = (value: unknown): number | null => {
     return Number.isFinite(parsed) ? parsed : null;
   }
   return null;
-};
-const stripTrailingPartyState = (value: string): string => value.replace(/\s*\([^)]+\)\s*$/, "").trim();
-const looksLikeCanonicalBioguideId = (value: string): boolean => /^[A-Z]\d{6}$/i.test(value);
-const SENATE_NAME_SUFFIXES = new Set(["jr", "sr", "ii", "iii", "iv", "v"]);
-// The Senate lookup is rebuilt hourly, so a senator sworn in mid-session resolves soon after
-// the manifest has them (REL-46).
-const SENATE_LOOKUP_TTL_MS = 60 * 60 * 1000;
-let cachedSenateBioguideLookupPromise: Promise<Map<string, string>> | null = null;
-let cachedSenateBioguideLookupAt = 0;
-
-const buildSenateNameKeys = (value: string): string[] => {
-  const cleaned = stripTrailingPartyState(toTrimmedString(value));
-  if (!cleaned) return [];
-
-  const tokens = cleaned
-    .split(/\s+/)
-    .map((token) => normalizeLettersOnly(token))
-    .filter((token) => token.length > 0);
-
-  if (tokens.length === 0) return [];
-
-  const keys = new Set<string>();
-  keys.add(tokens.join(""));
-  if (tokens.length > 1) {
-    for (let index = 1; index < tokens.length; index += 1) {
-      keys.add(tokens.slice(index).join(""));
-    }
-  }
-  keys.add(tokens[tokens.length - 1]);
-  const nonSuffixTokens = tokens.filter((token) => !SENATE_NAME_SUFFIXES.has(token));
-  if (nonSuffixTokens.length > 0) {
-    keys.add(nonSuffixTokens[nonSuffixTokens.length - 1]);
-  }
-  return [...keys].filter((key) => key.length > 0);
-};
-
-const loadSenateBioguideLookup = async (): Promise<Map<string, string>> => {
-  if (!CONGRESS_MEMBERS_MANIFEST_TABLE_NAME) return new Map<string, string>();
-  if (cachedSenateBioguideLookupPromise && Date.now() - cachedSenateBioguideLookupAt < SENATE_LOOKUP_TTL_MS) {
-    return cachedSenateBioguideLookupPromise;
-  }
-
-  cachedSenateBioguideLookupAt = Date.now();
-  const lookupPromise = (async () => {
-    const candidateIdsByKey = new Map<string, Set<string>>();
-    let startKey: Record<string, AttributeValue> | undefined;
-
-    do {
-      const response = await ddb.send(
-        new ScanCommand({
-          TableName: CONGRESS_MEMBERS_MANIFEST_TABLE_NAME,
-          ProjectionExpression: "bioguideId, #name, chamber, #state",
-          ExpressionAttributeNames: {
-            "#name": "name",
-            "#state": "state",
-          },
-          ExclusiveStartKey: startKey,
-        }),
-      );
-
-      for (const item of response.Items ?? []) {
-        const chamber = toTrimmedString(item?.chamber?.S);
-        if (chamber !== "Senate") continue;
-
-        const bioguideId = toTrimmedString(item?.bioguideId?.S).toUpperCase();
-        const state = toTrimmedString(item?.state?.S).toUpperCase();
-        const name = toTrimmedString(item?.name?.S);
-        if (!bioguideId || !state || !name) continue;
-
-        for (const key of buildSenateNameKeys(name)) {
-          const compositeKey = `${state}|${key}`;
-          const existing = candidateIdsByKey.get(compositeKey) ?? new Set<string>();
-          existing.add(bioguideId);
-          candidateIdsByKey.set(compositeKey, existing);
-        }
-      }
-
-      startKey = response.LastEvaluatedKey;
-    } while (startKey);
-
-    const resolved = new Map<string, string>();
-    for (const [key, ids] of candidateIdsByKey.entries()) {
-      if (ids.size === 1) resolved.set(key, [...ids][0]);
-    }
-    return resolved;
-  })();
-  cachedSenateBioguideLookupPromise = lookupPromise;
-  // Do not keep a failed scan cached; the next call retries it.
-  lookupPromise.catch(() => {
-    if (cachedSenateBioguideLookupPromise === lookupPromise) cachedSenateBioguideLookupPromise = null;
-  });
-
-  return lookupPromise;
-};
-
-const resolveSenateBioguideId = async (rawId: string, displayName: string, state?: string): Promise<string> => {
-  const normalizedRawId = toTrimmedString(rawId).toUpperCase();
-  const normalizedState = toTrimmedString(state).toUpperCase();
-  if (normalizedState) {
-    const lookup = await loadSenateBioguideLookup();
-    for (const key of buildSenateNameKeys(displayName)) {
-      const resolved = lookup.get(`${normalizedState}|${key}`);
-      if (resolved) return resolved;
-    }
-  }
-
-  if (looksLikeCanonicalBioguideId(normalizedRawId)) return normalizedRawId;
-  return normalizedRawId;
 };
 
 /** A raw bill's sponsor or cosponsor; the Congress API has spelled the id three ways. */
@@ -483,13 +368,13 @@ const toCivicProfileMap = (value: unknown): Record<string, { N: string }> | null
   return Object.fromEntries(entries);
 };
 
-const extractVoteRows = async (
+const extractVoteRows = (
   payload: unknown,
-): Promise<{
+): {
   billGuid: string | null;
   civicProfileMap: Record<string, { N: string }> | null;
   rows: VoteProfileRow[];
-}> => {
+} => {
   const nowIso = new Date().toISOString();
   if (!payload || typeof payload !== "object") {
     return { billGuid: null, civicProfileMap: null, rows: [] };
@@ -507,7 +392,7 @@ const extractVoteRows = async (
   const rows: VoteProfileRow[] = [];
   const seen = new Set<string>();
 
-  const addRowsForChamber = async (
+  const addRowsForChamber = (
     chamberVote: Record<string, unknown> | undefined,
     options?: { canonicalizeSenateIds?: boolean },
   ) => {
@@ -521,13 +406,7 @@ const extractVoteRows = async (
       if (!member || typeof member !== "object") continue;
       const memberRecord = member as Record<string, unknown>;
       const rawBioguideId = toTrimmedString(memberRecord.bioguideId ?? memberRecord.memberId ?? memberRecord.id);
-      const bioguideId = options?.canonicalizeSenateIds
-        ? await resolveSenateBioguideId(
-            rawBioguideId,
-            toTrimmedString(memberRecord.displayName ?? memberRecord.name),
-            toTrimmedString(memberRecord.state),
-          )
-        : rawBioguideId;
+      const bioguideId = options?.canonicalizeSenateIds ? canonicalSenateMemberId(rawBioguideId) : rawBioguideId;
       const votePosition = normalizeVotePosition(
         memberRecord.votePosition ?? memberRecord.vote ?? memberRecord.position,
       );
@@ -539,8 +418,8 @@ const extractVoteRows = async (
     }
   };
 
-  await addRowsForChamber(house);
-  await addRowsForChamber(senate, { canonicalizeSenateIds: true });
+  addRowsForChamber(house);
+  addRowsForChamber(senate, { canonicalizeSenateIds: true });
 
   return { billGuid, civicProfileMap, rows };
 };
@@ -802,13 +681,13 @@ const toKey = (id: string): Record<string, AttributeValue> => {
 };
 
 /** The record rows of a processed bill's official votes, keyed by the key's plain guid. */
-const extractVoteRecordRows = async (payload: unknown, billGuid: string): Promise<VoteRecordRow[]> => {
+const extractVoteRecordRows = (payload: unknown, billGuid: string): VoteRecordRow[] => {
   if (!payload || typeof payload !== "object") return [];
   const officialVotes = (payload as Record<string, unknown>).officialVotes as Record<string, unknown> | undefined;
   const rows: VoteRecordRow[] = [];
   const seen = new Set<string>();
 
-  const addChamber = async (chamber: VoteRecordChamber, value: unknown) => {
+  const addChamber = (chamber: VoteRecordChamber, value: unknown) => {
     if (!value || typeof value !== "object") return;
     const chamberVote = value as Record<string, unknown>;
     // The roll call's own day, never the time Billboard synced it: a vote without one is left out.
@@ -822,14 +701,7 @@ const extractVoteRecordRows = async (payload: unknown, billGuid: string): Promis
       if (!member || typeof member !== "object") continue;
       const memberRecord = member as Record<string, unknown>;
       const rawId = toTrimmedString(memberRecord.bioguideId ?? memberRecord.memberId ?? memberRecord.id);
-      const bioguideId =
-        chamber === "Senate"
-          ? await resolveSenateBioguideId(
-              rawId,
-              toTrimmedString(memberRecord.displayName ?? memberRecord.name),
-              toTrimmedString(memberRecord.state),
-            )
-          : rawId;
+      const bioguideId = chamber === "Senate" ? canonicalSenateMemberId(rawId) : rawId;
       const position = voteRecordPositionOf(memberRecord.votePosition ?? memberRecord.vote ?? memberRecord.position);
       if (!bioguideId || !position) continue;
       const id = voteRecordRowId(bioguideId, billKey);
@@ -847,8 +719,8 @@ const extractVoteRecordRows = async (payload: unknown, billGuid: string): Promis
     }
   };
 
-  await addChamber("House", officialVotes?.house);
-  await addChamber("Senate", officialVotes?.senate);
+  addChamber("House", officialVotes?.house);
+  addChamber("Senate", officialVotes?.senate);
   return rows;
 };
 
@@ -952,7 +824,7 @@ const writeVoteRecord = async (
   passes: VoteRecordPassState,
 ): Promise<number> => {
   if (!VOTE_RECORD_TABLE_NAME) return 0;
-  const rows = await extractVoteRecordRows(current, billGuid);
+  const rows = extractVoteRecordRows(current, billGuid);
   const stored = await queryStoredVoteRecordRows(billGuid);
   for (const [id, row] of passes) {
     if (row) stored.set(id, row);
@@ -1182,7 +1054,7 @@ const applyProcessedBill = async (
     return writes;
   }
 
-  const voteExtracted = await extractVoteRows(current);
+  const voteExtracted = extractVoteRows(current);
   const legislativeExtracted = extractLegislativeRows(current);
   if (!billGuid) {
     console.warn("Skipping processed bill profile ingest; missing bill guid", { key });

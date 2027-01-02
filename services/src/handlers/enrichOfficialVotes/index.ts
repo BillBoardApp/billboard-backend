@@ -28,8 +28,10 @@ import {
 import { correlationIdFromRecord, correlationIdMessageAttributes, mintCorrelationId } from "../../shared/correlation";
 import { applySocketTimeout } from "../../shared/http";
 import { logger, type LambdaContextLike } from "../../shared/logger";
+import { voteRecordDayOf } from "../../shared/memberVoteRecord";
 import { emitEmbeddedMetric, putMetric } from "../../shared/metrics";
 import { isRetryableStatus, retryDelayMs, sleep } from "../../shared/retry";
+import { isListedSenator, SENATE_MEMBER_IDS_AS_OF, senateBioguideIdOf } from "../../shared/senateMemberIds";
 import { reportUnprocessableMessage } from "../../shared/unprocessableMessages";
 
 const BUCKET_NAME = process.env.BUCKET_NAME!;
@@ -81,11 +83,11 @@ const SENATE_MEMBER_PARSE_CONCURRENCY = 5;
 // Conditional raw writes (REL-36): a write refused this many times fails the record.
 const ENRICHMENT_WRITE_MAX_ATTEMPTS = 3;
 
-// The Senate lookup is rebuilt hourly, so a senator sworn in mid-session resolves soon after
+// The Senate roster is read again hourly, so a senator sworn in mid-session resolves soon after
 // the manifest has them (REL-46).
-const SENATE_LOOKUP_TTL_MS = 60 * 60 * 1000;
-let cachedSenateBioguideLookupPromise: Promise<Map<string, string>> | null = null;
-let cachedSenateBioguideLookupAt = 0;
+const SENATE_ROSTER_TTL_MS = 60 * 60 * 1000;
+let cachedSenateRosterPromise: Promise<RosterSenator[]> | null = null;
+let cachedSenateRosterAt = 0;
 
 class EnqueueError extends Error {
   constructor(message: string) {
@@ -128,46 +130,43 @@ const normalizeLettersOnly = (value: string): string =>
     .replace(/\p{Diacritic}/gu, "")
     .toLowerCase()
     .replace(/[^a-z]/g, "");
-const stripTrailingPartyState = (value: string): string => value.replace(/\s*\([^)]+\)\s*$/, "").trim();
 const SENATE_NAME_SUFFIXES = new Set(["jr", "sr", "ii", "iii", "iv", "v"]);
 
-const buildSenateNameKeys = (value: string): string[] => {
-  const cleaned = stripTrailingPartyState(toTrimmedString(value));
-  if (!cleaned) return [];
-
-  const tokens = cleaned
+const nameWords = (value: string): string[] =>
+  value
     .split(/\s+/)
-    .map((token) => normalizeLettersOnly(token))
-    .filter((token) => token.length > 0);
+    .map((word) => normalizeLettersOnly(word))
+    .filter((word) => word.length > 0 && !SENATE_NAME_SUFFIXES.has(word));
 
-  if (tokens.length === 0) return [];
-
-  const keys = new Set<string>();
-  keys.add(tokens.join(""));
-  if (tokens.length > 1) {
-    for (let index = 1; index < tokens.length; index += 1) {
-      keys.add(tokens.slice(index).join(""));
-    }
-  }
-  keys.add(tokens[tokens.length - 1]);
-  const nonSuffixTokens = tokens.filter((token) => !SENATE_NAME_SUFFIXES.has(token));
-  if (nonSuffixTokens.length > 0) {
-    keys.add(nonSuffixTokens[nonSuffixTokens.length - 1]);
-  }
-  return [...keys].filter((key) => key.length > 0);
+/** Whether a roster name ("Robin Q. Example Jr.") starts with this first name and ends with this last name. */
+const isNamed = (rosterName: string, firstName: string, lastName: string): boolean => {
+  const words = nameWords(rosterName);
+  const first = nameWords(firstName).join("");
+  const last = nameWords(lastName).join("");
+  return (
+    first.length > 0 &&
+    last.length > 0 &&
+    words.some((_word, index) => words.slice(0, index + 1).join("") === first) &&
+    words.some((_word, index) => words.slice(index).join("") === last)
+  );
 };
 
-const looksLikeCanonicalBioguideId = (value: string): boolean => /^[A-Z]\d{6}$/i.test(value);
+interface RosterSenator {
+  bioguideId: string;
+  name: string;
+  state: string;
+}
 
-const loadSenateBioguideLookup = async (): Promise<Map<string, string>> => {
-  if (!CONGRESS_MEMBERS_MANIFEST_TABLE_NAME) return new Map<string, string>();
-  if (cachedSenateBioguideLookupPromise && Date.now() - cachedSenateBioguideLookupAt < SENATE_LOOKUP_TTL_MS) {
-    return cachedSenateBioguideLookupPromise;
+/** The senators of the members list. It says nothing about when they served. */
+const loadSenateRoster = async (): Promise<RosterSenator[]> => {
+  if (!CONGRESS_MEMBERS_MANIFEST_TABLE_NAME) return [];
+  if (cachedSenateRosterPromise && Date.now() - cachedSenateRosterAt < SENATE_ROSTER_TTL_MS) {
+    return cachedSenateRosterPromise;
   }
 
-  cachedSenateBioguideLookupAt = Date.now();
-  const lookupPromise = (async () => {
-    const candidateIdsByKey = new Map<string, Set<string>>();
+  cachedSenateRosterAt = Date.now();
+  const rosterPromise = (async () => {
+    const roster: RosterSenator[] = [];
     let startKey: Record<string, AttributeValue> | undefined;
 
     do {
@@ -191,48 +190,57 @@ const loadSenateBioguideLookup = async (): Promise<Map<string, string>> => {
         const state = toTrimmedString(item?.state?.S).toUpperCase();
         const name = toTrimmedString(item?.name?.S);
         if (!bioguideId || !state || !name) continue;
-
-        for (const key of buildSenateNameKeys(name)) {
-          const compositeKey = `${state}|${key}`;
-          const existing = candidateIdsByKey.get(compositeKey) ?? new Set<string>();
-          existing.add(bioguideId);
-          candidateIdsByKey.set(compositeKey, existing);
-        }
+        roster.push({ bioguideId, name, state });
       }
 
       startKey = response.LastEvaluatedKey;
     } while (startKey);
 
-    const resolved = new Map<string, string>();
-    for (const [key, ids] of candidateIdsByKey.entries()) {
-      if (ids.size === 1) {
-        resolved.set(key, [...ids][0]);
-      }
-    }
-    return resolved;
+    return roster;
   })();
-  cachedSenateBioguideLookupPromise = lookupPromise;
+  cachedSenateRosterPromise = rosterPromise;
   // Do not keep a failed scan cached; the next call retries it.
-  lookupPromise.catch(() => {
-    if (cachedSenateBioguideLookupPromise === lookupPromise) cachedSenateBioguideLookupPromise = null;
+  rosterPromise.catch(() => {
+    if (cachedSenateRosterPromise === rosterPromise) cachedSenateRosterPromise = null;
   });
 
-  return lookupPromise;
+  return rosterPromise;
 };
 
-const resolveSenateBioguideId = async (rawId: string, displayName: string, state?: string): Promise<string> => {
-  const normalizedRawId = toTrimmedString(rawId).toUpperCase();
-  const normalizedState = toTrimmedString(state).toUpperCase();
-  if (normalizedState) {
-    const lookup = await loadSenateBioguideLookup();
-    for (const key of buildSenateNameKeys(displayName)) {
-      const resolved = lookup.get(`${normalizedState}|${key}`);
-      if (resolved) return resolved;
-    }
-  }
+/** A <member> of a Senate roll call, as far as it says who voted. */
+interface SenateVoter {
+  firstName: string;
+  lastName: string;
+  state: string;
+}
 
-  if (looksLikeCanonicalBioguideId(normalizedRawId)) return normalizedRawId;
-  return normalizedRawId;
+/**
+ * The senator behind a member ID the checked-in table does not know, by name, or null when that is not certain. The
+ * table is updated by hand, so without this every senator sworn in since would have no votes until then. It can only be
+ * that senator, because:
+ * - the vote is from after the table's date. The table knows everybody who served up to it, so an unknown ID belongs to
+ *   somebody who first took a seat after it. (An unknown ID on an earlier vote is a gap in the table: nothing is known.)
+ * - the roster's senator is not in the table either, so they too first took their seat after that date. This rules out a
+ *   predecessor and a successor of the same name: at least one of them is in the table. The roster has no dates of
+ *   service, so the table's date stands in for them.
+ * - state, first name and last name agree, for one senator only. Two newcomers since the table who share a surname and a
+ *   state (a relative appointed to the seat) still differ in the first name.
+ * A nickname on one side only ("Bob", "Robert") finds nobody, and the vote keeps the raw ID until the table has it.
+ */
+const newSenatorByName = async (voter: SenateVoter, voteDay: string | null): Promise<string | null> => {
+  if (!voteDay || voteDay <= SENATE_MEMBER_IDS_AS_OF) return null;
+  let roster: RosterSenator[];
+  try {
+    roster = await loadSenateRoster();
+  } catch (error) {
+    // One unknown ID must not cost the roll call its other votes.
+    logger.warn("could not read the members list for an unknown Senate member id", { error });
+    return null;
+  }
+  const namesakes = roster.filter(
+    (senator) => senator.state === voter.state.toUpperCase() && isNamed(senator.name, voter.firstName, voter.lastName),
+  );
+  return namesakes.length === 1 && !isListedSenator(namesakes[0].bioguideId) ? namesakes[0].bioguideId : null;
 };
 
 interface HttpsTextResponse {
@@ -416,9 +424,14 @@ const normalizeVoteDate = (value: string | null, fallback?: string): string | un
   return parsed.toISOString();
 };
 
-const parseSenateMembers = async (xml: string): Promise<OfficialVoteMember[]> =>
-  (
-    await mapWithConcurrency(extractXmlBlocks(xml, "member"), SENATE_MEMBER_PARSE_CONCURRENCY, async (block) => {
+/** The roll call's members. `voteDay` is the vote's own day (YYYY-MM-DD), or null when it is not known. */
+const parseSenateMembers = async (xml: string, voteDay: string | null): Promise<OfficialVoteMember[]> => {
+  const unknownIds: string[] = [];
+  let matchedByName = 0;
+  const members = await mapWithConcurrency(
+    extractXmlBlocks(xml, "member"),
+    SENATE_MEMBER_PARSE_CONCURRENCY,
+    async (block) => {
       const id =
         extractXmlTagValue(block, [
           "bioguide_id",
@@ -429,29 +442,51 @@ const parseSenateMembers = async (xml: string): Promise<OfficialVoteMember[]> =>
           "lisMemberId",
         ]) ?? "";
       const state = extractXmlTagValue(block, ["state", "state_code", "stateCode"]) ?? undefined;
-      const displayName =
-        extractXmlTagValue(block, ["member_full", "memberFull", "name", "full_name"]) ??
-        extractXmlTagValue(block, ["last_name", "lastName"]) ??
-        "";
+      const lastName = extractXmlTagValue(block, ["last_name", "lastName"]) ?? "";
+      const displayName = extractXmlTagValue(block, ["member_full", "memberFull", "name", "full_name"]) ?? lastName;
       const voteCast = extractXmlTagValue(block, ["vote_cast", "voteCast", "vote_position", "votePosition"]) ?? "";
 
       if (!id || !displayName || !voteCast) return null;
 
+      let bioguideId = senateBioguideIdOf(id);
+      if (!bioguideId) {
+        unknownIds.push(id);
+        const firstName = extractXmlTagValue(block, ["first_name", "firstName"]) ?? "";
+        bioguideId = await newSenatorByName({ firstName, lastName, state: state ?? "" }, voteDay);
+        if (bioguideId) matchedByName += 1;
+      }
+
       return {
-        bioguideId: await resolveSenateBioguideId(id, displayName, state),
+        bioguideId: bioguideId ?? id.toUpperCase(),
         displayName,
         party: extractXmlTagValue(block, ["party"]),
         state,
         votePosition: normalizeXmlVotePosition(voteCast),
       } as OfficialVoteMember;
-    })
-  ).filter((member): member is OfficialVoteMember => Boolean(member));
+    },
+  );
+
+  if (unknownIds.length > 0) {
+    logger.warn("Senate member ids the checked-in table does not know (npm run update:senate-member-ids)", {
+      event: "senate_member_id_unknown",
+      unknownIds,
+      matchedByName,
+      keptRaw: unknownIds.length - matchedByName,
+    });
+    emitEmbeddedMetric(METRIC_NAMESPACE, "SenateMemberIdUnknown", unknownIds.length);
+  }
+  return members.filter((member): member is OfficialVoteMember => Boolean(member));
+};
 
 const buildSenateVoteFromXml = async (
   xml: string,
   ref: { actionDate?: string; actionCode?: string; resultText?: string },
 ): Promise<OfficialChamberVote> => {
-  const members = await parseSenateMembers(xml);
+  // Not modify_date, which can be long after the vote: who served is a matter of the vote's own day.
+  const voteDay = voteRecordDayOf(
+    normalizeVoteDate(extractXmlTagValue(xml, ["vote_date", "voteDate"]), ref.actionDate),
+  );
+  const members = await parseSenateMembers(xml, voteDay);
   const counts = countVotesByPosition(members);
   const resultText =
     extractXmlTagValue(xml, ["vote_result_text", "voteResultText", "vote_result", "voteResult", "question"]) ??

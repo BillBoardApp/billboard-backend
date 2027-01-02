@@ -155,6 +155,15 @@ const rawBillPayload = (sponsors: string[], cosponsors: string[]) => ({
   },
 });
 
+/** Every put and delete of a vote profile row, in the order sent. */
+const voteProfileRequests = (): BatchRequest[] =>
+  mockDdbSend.mock.calls.flatMap(
+    ([cmd]: [FakeDdbCommand]) => cmd?.input?.RequestItems?.CongressMemberVoteProfiles ?? [],
+  );
+const membersListReads = () =>
+  mockDdbSend.mock.calls.filter(([cmd]: [FakeDdbCommand]) => cmd?.input?.TableName === "CongressMembersManifest")
+    .length;
+
 // Single-version raw bills (no previous version), keyed by S3 key.
 const mockRawBills = (payloadsByKey: Record<string, unknown>) => {
   mockS3Send.mockImplementation((cmd: FakeS3Command) => {
@@ -650,7 +659,7 @@ describe("congressMemberStats handler", () => {
     );
   });
 
-  it("canonicalizes Senate short member ids through the member manifest when writing vote profile rows", async () => {
+  it("credits Senate member ids through the checked-in table when writing vote profile rows", async () => {
     const key = "processed-bills/BILLS-119sconres7.json";
     const payload = {
       schemaVersion: 1,
@@ -694,24 +703,6 @@ describe("congressMemberStats handler", () => {
       if (input.IndexName === "BillGuidIndex" && input.TableName === "CongressMemberVoteProfiles") {
         return { Items: [] };
       }
-      if (input.TableName === "CongressMembersManifest") {
-        return {
-          Items: [
-            {
-              bioguideId: { S: "A000382" },
-              name: { S: "Angela D. Alsobrooks" },
-              chamber: { S: "Senate" },
-              state: { S: "MD" },
-            },
-            {
-              bioguideId: { S: "B001288" },
-              name: { S: "John Barrasso" },
-              chamber: { S: "Senate" },
-              state: { S: "WY" },
-            },
-          ],
-        };
-      }
       return {};
     });
 
@@ -719,6 +710,7 @@ describe("congressMemberStats handler", () => {
     const res = await handler(event);
 
     expect(res).toEqual({ batchItemFailures: [] });
+    expect(membersListReads()).toBe(0);
     expect(mockDdbSend).toHaveBeenCalledWith(
       expect.objectContaining({
         input: expect.objectContaining({
@@ -736,7 +728,7 @@ describe("congressMemberStats handler", () => {
               expect.objectContaining({
                 PutRequest: {
                   Item: expect.objectContaining({
-                    bioguideId: { S: "B001288" },
+                    bioguideId: { S: "B001261" },
                     billGuid: { S: "BILLS-119sconres7" },
                     votePosition: { S: "Yea" },
                   }),
@@ -749,7 +741,7 @@ describe("congressMemberStats handler", () => {
     );
   });
 
-  it("overrides a mismatched canonical-looking Senate member id using the member manifest", async () => {
+  it("keeps a stored Bioguide ID, also when a senator of that name and state has another", async () => {
     const key = "processed-bills/BILLS-119s1383.json";
     const payload = {
       schemaVersion: 1,
@@ -817,7 +809,7 @@ describe("congressMemberStats handler", () => {
               expect.objectContaining({
                 PutRequest: {
                   Item: expect.objectContaining({
-                    bioguideId: { S: "A000382" },
+                    bioguideId: { S: "A000380" },
                     billGuid: { S: "BILLS-119s1383" },
                     votePosition: { S: "Nay" },
                   }),
@@ -828,27 +820,11 @@ describe("congressMemberStats handler", () => {
         }),
       }),
     );
-    expect(mockDdbSend).toHaveBeenCalledWith(
-      expect.objectContaining({
-        input: expect.objectContaining({
-          RequestItems: expect.objectContaining({
-            CongressMemberVoteProfiles: expect.arrayContaining([
-              expect.objectContaining({
-                DeleteRequest: {
-                  Key: {
-                    bioguideId: { S: "A000380" },
-                    billGuid: { S: "BILLS-119s1383" },
-                  },
-                },
-              }),
-            ]),
-          }),
-        }),
-      }),
-    );
+    // One put, and no delete of the row it already had.
+    expect(voteProfileRequests().map((request) => request.PutRequest?.Item.bioguideId.S)).toEqual(["A000380"]);
   });
 
-  it("canonicalizes Senate lis ids for accented and suffixed member names when writing vote profile rows", async () => {
+  it("credits the stored senator, not a successor with the same surname and state, and keeps an unknown member id", async () => {
     const key = "processed-bills/BILLS-119s2296.json";
     const payload = {
       schemaVersion: 1,
@@ -865,8 +841,8 @@ describe("congressMemberStats handler", () => {
         senate: {
           actionDate: "2025-10-09T20:59:00.000Z",
           members: [
-            { bioguideId: "S363", displayName: "King (I-ME)", state: "ME", votePosition: "Yea" },
-            { bioguideId: "S409", displayName: "Lujan (D-NM)", state: "NM", votePosition: "Yea" },
+            { bioguideId: "P000901", displayName: "Sample (R-SC)", state: "SC", votePosition: "Yea" },
+            { bioguideId: "S9901", displayName: "Example (D-MD)", state: "MD", votePosition: "Yea" },
           ],
         },
       },
@@ -896,16 +872,16 @@ describe("congressMemberStats handler", () => {
         return {
           Items: [
             {
-              bioguideId: { S: "K000383" },
-              name: { S: "Angus S. King Jr." },
+              bioguideId: { S: "Z000901" },
+              name: { S: "Robin Sample" },
               chamber: { S: "Senate" },
-              state: { S: "ME" },
+              state: { S: "SC" },
             },
             {
-              bioguideId: { S: "L000570" },
-              name: { S: "Ben Ray Luján" },
+              bioguideId: { S: "Z000902" },
+              name: { S: "Robin Example" },
               chamber: { S: "Senate" },
-              state: { S: "NM" },
+              state: { S: "MD" },
             },
           ],
         };
@@ -917,32 +893,7 @@ describe("congressMemberStats handler", () => {
     const res = await handler(event);
 
     expect(res).toEqual({ batchItemFailures: [] });
-    expect(mockDdbSend).toHaveBeenCalledWith(
-      expect.objectContaining({
-        input: expect.objectContaining({
-          RequestItems: expect.objectContaining({
-            CongressMemberVoteProfiles: expect.arrayContaining([
-              expect.objectContaining({
-                PutRequest: {
-                  Item: expect.objectContaining({
-                    bioguideId: { S: "K000383" },
-                    billGuid: { S: "BILLS-119s2296" },
-                  }),
-                },
-              }),
-              expect.objectContaining({
-                PutRequest: {
-                  Item: expect.objectContaining({
-                    bioguideId: { S: "L000570" },
-                    billGuid: { S: "BILLS-119s2296" },
-                  }),
-                },
-              }),
-            ]),
-          }),
-        }),
-      }),
-    );
+    expect(voteProfileRequests().map((request) => request.PutRequest?.Item.bioguideId.S)).toEqual(["P000901", "S9901"]);
   });
 
   describe("idempotent counters and partial batch failures (REL-07, REL-02, REL-17)", () => {
@@ -1771,90 +1722,6 @@ describe("re-checking the latest processed version after the writes", () => {
   });
 });
 
-describe("Senate member lookup refresh (REL-46)", () => {
-  const TTL_MS = 60 * 60 * 1000;
-  const key = "processed-bills/BILLS-119sconres7.json";
-  const payload = {
-    schemaVersion: 1,
-    kind: "processed",
-    storedAt: "2026-03-19T00:00:00.000Z",
-    guid: "BILLS-119sconres7",
-    civicProfile: { individualVsCommunity: 0.7 },
-    officialVotes: {
-      lastSyncedAt: "2026-03-19T12:00:00.000Z",
-      source: "congress_api",
-      completeness: "complete",
-      senate: {
-        actionDate: "2025-02-21T18:15:00.000Z",
-        members: [{ bioguideId: "S428", displayName: "Alsobrooks (D-MD)", state: "MD", votePosition: "Nay" }],
-      },
-    },
-  };
-  const manifestScans = () =>
-    mockDdbSend.mock.calls.filter(([cmd]: [FakeDdbCommand]) => cmd?.input?.TableName === "CongressMembersManifest")
-      .length;
-  let nowMs = 0;
-
-  beforeEach(() => {
-    nowMs = Date.UTC(2027, 0, 3, 12, 0, 0);
-    jest.spyOn(Date, "now").mockImplementation(() => nowMs);
-    mockS3Send.mockImplementation((cmd: FakeS3Command) => {
-      const input = cmd?.input ?? {};
-      if (input.Prefix === key) {
-        return {
-          Versions: [{ Key: key, VersionId: "v1", IsLatest: true, LastModified: new Date().toISOString() }],
-          DeleteMarkers: [],
-          IsTruncated: false,
-        };
-      }
-      if (input.Key === key) return { Body: jsonReadable(payload) };
-      throw new Error("Unexpected S3 request: " + JSON.stringify(input));
-    });
-    mockDdbSend.mockImplementation((cmd: FakeDdbCommand) => {
-      const input = cmd?.input ?? {};
-      if (input.TableName === "CongressMembersManifest") {
-        return {
-          Items: [
-            {
-              bioguideId: { S: "A000382" },
-              name: { S: "Angela D. Alsobrooks" },
-              chamber: { S: "Senate" },
-              state: { S: "MD" },
-            },
-          ],
-        };
-      }
-      if (input.IndexName === "BillGuidIndex") return { Items: [] };
-      return {};
-    });
-  });
-
-  it("reuses the lookup within the TTL", async () => {
-    await handler(sqsWrappedS3Keys([key]) as unknown as SQSEvent);
-    nowMs += TTL_MS - 1;
-    await handler(sqsWrappedS3Keys([key]) as unknown as SQSEvent);
-    expect(manifestScans()).toBe(1);
-  });
-
-  it("retries on the next call after a failed scan", async () => {
-    const base = mockDdbSend.getMockImplementation();
-    mockDdbSend.mockImplementationOnce((cmd) => {
-      if (cmd?.input?.TableName === "CongressMembersManifest") throw new Error("scan failed");
-      return base?.(cmd);
-    });
-    await handler(sqsWrappedS3Keys([key]) as unknown as SQSEvent).catch(() => undefined);
-    await handler(sqsWrappedS3Keys([key]) as unknown as SQSEvent).catch(() => undefined);
-    expect(manifestScans()).toBe(2);
-  });
-
-  it("scans again once the lookup is older than the TTL", async () => {
-    await handler(sqsWrappedS3Keys([key]) as unknown as SQSEvent);
-    nowMs += TTL_MS + 1;
-    await handler(sqsWrappedS3Keys([key]) as unknown as SQSEvent);
-    expect(manifestScans()).toBe(2);
-  });
-});
-
 describe("the members' roll-call record (UX-39d)", () => {
   const key = "processed-bills/BILLS-119hr2312.json";
   const HOUSE_TEXT = "On passage Passed by the Yeas and Nays: 220 - 210 (Roll no. 61).";
@@ -1885,7 +1752,7 @@ describe("the members' roll-call record (UX-39d)", () => {
       senate: {
         // A Senate vote read from its XML: the Senate's day and clock time, stored in ISO form.
         actionDate: "2026-03-05T23:30:00.000Z",
-        members: [{ bioguideId: "S123", displayName: "Smith", state: "NY", votePosition: "Nay" }],
+        members: [{ bioguideId: "S270", displayName: "Smith", state: "NY", votePosition: "Nay" }],
       },
     },
     ...overrides,
@@ -1936,13 +1803,6 @@ describe("the members' roll-call record (UX-39d)", () => {
         return {};
       }
       if (input.IndexName) return { Items: [] };
-      if (input.TableName === "CongressMembersManifest") {
-        return {
-          Items: [
-            { bioguideId: { S: "S000148" }, name: { S: "Sam Smith" }, chamber: { S: "Senate" }, state: { S: "NY" } },
-          ],
-        };
-      }
       return {};
     });
     return state;
@@ -2034,7 +1894,7 @@ describe("the members' roll-call record (UX-39d)", () => {
       houseRow("B000002", "Nay"),
       houseRow("C000003", "Present"),
       houseRow("D000004", "Not Voting"),
-      // The Senate's lis id, resolved to the bioguide id through the members manifest; its day is the Senate's own,
+      // The Senate's lis id, resolved to the bioguide id through the checked-in table; its day is the Senate's own,
       // with no time zone applied to the clock time.
       senateRow,
     ]);
@@ -2183,7 +2043,7 @@ describe("the members' roll-call record (UX-39d)", () => {
         officialVotes: {
           lastSyncedAt: "2026-02-02T12:00:00.000Z",
           house: { members: [{ bioguideId: "A000001", votePosition: "Yea" }] },
-          senate: { actionDate: "March 5", members: [{ bioguideId: "S123", state: "NY", votePosition: "Nay" }] },
+          senate: { actionDate: "March 5", members: [{ bioguideId: "S270", state: "NY", votePosition: "Nay" }] },
         },
       }),
     );
