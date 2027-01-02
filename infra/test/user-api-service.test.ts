@@ -1075,7 +1075,7 @@ describe("UserAPIServiceStack", () => {
       });
     });
 
-    test("may scan UserPII, read and claim snapshots, read devices and drop an endpoint, and publish to endpoints only", () => {
+    test("may scan UserPII, read and claim snapshots, read devices and drop an endpoint, and publish to the app's endpoints", () => {
       expect(storeActions(roleStatements("WeeklyBriefPush"))).toEqual({
         "table/UserDevices": ["dynamodb:Query", "dynamodb:UpdateItem"],
         "table/UserPII": ["dynamodb:Scan"],
@@ -1085,8 +1085,10 @@ describe("UserAPIServiceStack", () => {
         .filter((statement) => actionsOf(statement).some((action) => action.startsWith("sns:")));
       expect(snsStatements).toHaveLength(1);
       expect(actionsOf(snsStatements[0])).toEqual(["sns:Publish"]);
-      expect(JSON.stringify(snsStatements[0].Resource)).toMatch(/:endpoint\/APNS\//);
-      expect(JSON.stringify(snsStatements[0].Resource)).not.toMatch(/:app\/APNS\//);
+      // Both, as UserNotifier has: with the endpoints alone, SNS refused the Weekly Brief push (AuthorizationError).
+      expect(snsStatements[0].Resource).toHaveLength(2);
+      expect(JSON.stringify(snsStatements[0].Resource)).toMatch(/:endpoint\/APNS\/BillboardApnsProduction\/\*/);
+      expect(JSON.stringify(snsStatements[0].Resource)).toMatch(/:app\/APNS\/BillboardApnsProduction"/);
       // Its metrics are EMF log lines; it needs no PutMetricData, KMS, secrets or Cognito access.
       expect(roleStatements("WeeklyBriefPush").flatMap(actionsOf)
         .filter((action) => /^(cloudwatch|kms|secretsmanager|cognito-idp|sqs):/.test(action))
